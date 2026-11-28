@@ -4,9 +4,9 @@ id: DL-0080
 title: "Import New Product: the app's screen for an SBOM and its scan (#287, #290)"
 type: process
 status: draft
-version: "0.2.0"
+version: "0.2.1"
 date: "2026-11-27"
-updated: "2026-11-27"
+updated: "2026-11-28"
 record: DL-0080
 human_owner: Clovier
 bears_on: [DL-0068, DL-0077, DL-0078]
@@ -46,21 +46,26 @@ All of it is in `apps/desktop/src/`, on top of #290's screens (DL-0077):
 
 ## Choices open to review
 
-- **Bytes, not text.** The screen reads each file with `arrayBuffer()` and sends it in base64,
-  encoded in chunks, never through `text()`. The engine therefore sees the file's exact bytes,
-  records the file's own digest, and refuses what the command line refuses.
+- **Original file bytes.** The screen reads one bounded slice at a time, checks for
+  cancellation between slices, and encodes the exact bytes in base64. The importer records
+  the digest of the selected file.
 - **Checked before reading.** Each file is checked against the importer's 64 MiB limit before
   it is read. The engine refuses a larger request before reading it, which a browser may report
   only as a failed request, so the screen says so first.
-- **One import at a time.** Import is disabled while one runs, Back cancels it and ignores its
-  late answer, and an empty platform is sent as null.
+- **One current import.** The screen captures both files and the trimmed platform before
+  validation and reading. Editing any input clears the result and cancels the running request.
+  Back and leaving for the workspace cancel the request too. Only the current request can
+  publish a result or hand its YAML to the project creation step.
 - **A refusal keeps the input.** The chosen files stay. The importer's message and every note
   are shown as the importer words them, and a platform the importer's text suggests is offered
   for the platform field. A `validation_error` marks the field it names, `not_enabled` keeps the
   screen disabled and says importing is not available, and `busy` and `request_timeout` allow a
   retry.
-- **No Authorization header.** The route's contract names none: it answers only the app's
-  origins and local processes, and writes nothing.
+- **Verified native connection.** The Tauri host checks the calling window and owns the
+  session key from #291. The native import first proves the engine's identity with a fresh
+  challenge on loopback. An app-owned engine with importing enabled keeps that socket open
+  for one upload. The request reuses that socket and carries no bearer token. Cancelling
+  closes the socket, and verification failure leaves the file bytes in the app.
 - **A project from the result** goes through the host's step with the model's text and the name
   the user gives (DL-0077's `create-project` from `{model_text, name}`).
 
@@ -69,15 +74,11 @@ All of it is in `apps/desktop/src/`, on top of #290's screens (DL-0077):
 - **The engine route** is #297 (DL-0078). #268's importer is merged, and #297 is on `main`
   waiting for review. Until it merges, the engine has no `POST /import/sbom`, and the screen
   shows that the import failed.
-- **Turning the route on in the app:** the desktop launcher starts the engine without
-  `--enable-import`, as it starts it without `--projects`, so in the packaged app the engine
-  answers `not_enabled` and the screen stays disabled until the team turns them on (DL-0078's
-  one switch).
-- **The host's step** that saves the model's text and starts a project from it (DL-0077).
-- **Showing imported projects:** #289's refreshModel needs the reviewer's Party in the model,
-  and an imported model has none. Since #291's 1a01456 the host can add its verified reviewer as
-  a Party on the first save (`allow_party_creation`); whether an imported project can be shown
-  before that save is still to be checked end to end (DL-0077).
+- **Turning the route on in the app:** the desktop launcher needs #291's `--projects` wiring
+  and #297's `--enable-import` support to provide the verified import session. The import
+  screen reports the session as unavailable until both dependencies are enabled.
+- **Project creation in the packaged app** relies on the workspace host wiring in #291
+  and the project storage from #288 (DL-0077).
 
 ## How it was checked
 
@@ -95,6 +96,19 @@ All of it is in `apps/desktop/src/`, on top of #290's screens (DL-0077):
   preview is unchanged).
 - A headless Chrome tour of a Vite development server with the mock: the screen's result with
   its platform warning, then a project created from it. The refusal is covered by the unit tests.
+
+### PR #296 review follow-up
+
+- Import regressions cover changing either file or the platform during reads and uploads,
+  input edits after success, Back and reopening, late success and error responses, and project
+  creation from the current result. Validation returns focus to the error summary.
+- Native socket tests cover an independent engine receiving zero upload bytes and a verified
+  engine receiving both payloads on the proved connection.
+- An isolated Tauri build exercised #291 (`08bd8fc`) and #297 (`c542dd9`). The engine
+  reported the original file digests for SBOM-only and combined imports, including two 64 MiB
+  files. Changing the platform during a request closed the native socket. A standalone import
+  engine received zero POSTs and zero upload bytes. A separate workspace integration check
+  created and reopened an imported project at v001 without adding a reviewer Party.
 
 ## What a human accepted
 

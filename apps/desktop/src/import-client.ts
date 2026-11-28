@@ -5,8 +5,6 @@
 // matches the file; it never carries a local path. Kept in its own files
 // (import-*.ts) so it can ship separately from #290.
 
-import { DEFAULT_ENGINE_URL } from "./engine";
-
 /** The command line's limit for each file, which the engine also applies. */
 export const IMPORT_FILE_LIMIT_BYTES = 64 * 1024 * 1024;
 export const IMPORT_FILE_LIMIT_TEXT = "64 MiB";
@@ -23,6 +21,11 @@ export interface ImportRequest {
   scan: ImportFileBytes | null;
   platform: string | null;
 }
+
+export type ImportTransport = (
+  request: ImportRequest,
+  signal?: AbortSignal,
+) => Promise<{ status: number; body: unknown }>;
 
 export interface ImportResult {
   model_text: string;
@@ -126,59 +129,72 @@ export function platformProblem(value: string): string | null {
  * three, so the pieces join into one valid base64 text. Never file.text(),
  * which would decode and re-encode the bytes.
  */
-export async function fileBase64(file: Pick<Blob, "arrayBuffer">): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const chunk = 3 * 0x2000;
+export async function fileBase64(file: Pick<Blob, "size" | "slice">, signal?: AbortSignal): Promise<string> {
+  const blockSize = 3 * 0x10000;
+  const chunkSize = 3 * 0x2000;
   const parts: string[] = [];
-  for (let offset = 0; offset < bytes.length; offset += chunk) {
-    const piece = bytes.subarray(offset, offset + chunk);
-    parts.push(btoa(String.fromCharCode.apply(null, piece as unknown as number[])));
+  signal?.throwIfAborted();
+  for (let offset = 0; offset < file.size; offset += blockSize) {
+    const bytes = new Uint8Array(await file.slice(offset, offset + blockSize).arrayBuffer());
+    signal?.throwIfAborted();
+    for (let start = 0; start < bytes.length; start += chunkSize) {
+      const piece = bytes.subarray(start, start + chunkSize);
+      parts.push(btoa(String.fromCharCode.apply(null, piece as unknown as number[])));
+    }
   }
   return parts.join("");
 }
 
 export class SbomImportClient {
-  constructor(
-    private readonly baseUrl: string = DEFAULT_ENGINE_URL,
-    private readonly fetchImpl: typeof fetch = (input, init) => globalThis.fetch(input, init),
-  ) {}
+  constructor(private readonly transport: ImportTransport = nativeImport) {}
 
   async importSbom(request: ImportRequest, signal?: AbortSignal): Promise<ImportResult> {
+    signal?.throwIfAborted();
     const body: ImportRequest = {
       sbom: { name: request.sbom.name, base64: request.sbom.base64 },
       scan: request.scan ? { name: request.scan.name, base64: request.scan.base64 } : null,
       platform: request.platform?.trim() ? request.platform.trim() : null,
     };
-    let response: Response;
-    try {
-      response = await this.fetchImpl(new URL("/import/sbom", `${this.baseUrl.replace(/\/$/, "")}/`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-      });
-    } catch (error) {
-      if (isAbort(error)) throw error;
-      // The engine refuses an oversized request before reading it, which a webview reports as this.
-      throw new ImportError("network_error", "Could not reach the local engine, or it closed the connection.");
-    }
-    let answer: unknown;
-    try {
-      answer = await response.json();
-    } catch (error) {
-      if (isAbort(error)) throw error;
-      if (!response.ok) throw importErrorFrom(response.status, undefined);
-      throw new ImportError("malformed_response", "The engine's import answer could not be read: it is not JSON.");
-    }
-    if (!response.ok) throw importErrorFrom(response.status, answer);
-    return parseImportResult(answer);
+    const response = await this.transport(body, signal);
+    signal?.throwIfAborted();
+    if (response.status !== 200) throw importErrorFrom(response.status, response.body);
+    return parseImportResult(response.body);
   }
 }
 
+const unverifiedEngine = () => new ImportError(
+  "unverified_engine",
+  "The verified local engine for this desktop app is unavailable. No files were sent.",
+);
+
+const nativeImport: ImportTransport = async (request, signal) => {
+  const { invoke, isTauri, Resource } = await import("@tauri-apps/api/core");
+  signal?.throwIfAborted();
+  if (!isTauri()) throw unverifiedEngine();
+
+  let resource: InstanceType<typeof Resource>;
+  try {
+    resource = new Resource(await invoke<number>("open_import_connection"));
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error === "not_enabled") throw new ImportError("not_enabled", "Importing is disabled in the app's verified engine.");
+    throw unverifiedEngine();
+  }
+  let closed: Promise<void> | undefined;
+  const close = () => { closed ??= resource.close().catch(() => {}); };
+  signal?.addEventListener("abort", close, { once: true });
+  try {
+    signal?.throwIfAborted();
+    return await invoke<Awaited<ReturnType<ImportTransport>>>("upload_import", { connection: resource.rid, request });
+  } catch {
+    signal?.throwIfAborted();
+    throw new ImportError("network_error", "The verified local engine closed the import connection or returned an unreadable answer.");
+  } finally {
+    signal?.removeEventListener("abort", close);
+    close();
+  }
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isAbort(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
 }

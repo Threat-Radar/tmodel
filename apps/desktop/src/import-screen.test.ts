@@ -44,6 +44,15 @@ function screen({ importSbom, available = true }: {
 const sbomFile = () => new File(['{"bomFormat":"CycloneDX"}'], "alpine-3.24.2.cdx.json", { type: "application/json" });
 const scanFile = () => new File(['{"matches":[]}'], "alpine-3.24.2.grype.json", { type: "application/json" });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, failed) => { resolve = done; reject = failed; });
+  return { promise, resolve, reject };
+}
+
+const successful = () => parseImportResult(responses.success.body);
+
 describe("Import New Product screen", () => {
   it("replaces the home screen and returns to it, focus and all", () => {
     const s = screen();
@@ -73,13 +82,14 @@ describe("Import New Product screen", () => {
     const s = screen();
     s.view.chooseFile("sbom", sbomFile());
     expect(s.element.text).toContain("Chosen: alpine-3.24.2.cdx.json (25 bytes)");
-    const huge = { name: "huge.cdx.json", size: IMPORT_FILE_LIMIT_BYTES + 1, arrayBuffer: vi.fn() } as unknown as File;
+    const slice = vi.fn();
+    const huge = { name: "huge.cdx.json", size: IMPORT_FILE_LIMIT_BYTES + 1, slice } as unknown as File;
     s.view.chooseFile("sbom", huge);
     expect(s.element.text).toContain("each file can be at most 64 MiB");
     expect(s.sbom.getAttribute("aria-invalid")).toBe("true");
     await s.view.submit();
     expect(s.client.importSbom).not.toHaveBeenCalled();
-    expect((huge as unknown as { arrayBuffer: ReturnType<typeof vi.fn> }).arrayBuffer).not.toHaveBeenCalled();
+    expect(slice).not.toHaveBeenCalled();
     expect(s.alert().hidden).toBe(false);
   });
 
@@ -87,10 +97,12 @@ describe("Import New Product screen", () => {
     const s = screen();
     await s.view.submit();
     expect(s.alert().innerHTML).toContain("Choose the SBOM file to import.");
+    expect(s.doc.activeElement).toBe(s.alert());
     s.view.chooseFile("sbom", sbomFile());
     s.platform.value = "arm64";
     await s.view.submit();
     expect(s.alert().innerHTML).toContain("Write the platform as OS/ARCH or OS/ARCH/VARIANT");
+    expect(s.doc.activeElement).toBe(s.alert());
     expect(s.client.importSbom).not.toHaveBeenCalled();
   });
 
@@ -98,7 +110,7 @@ describe("Import New Product screen", () => {
     const s = screen({ importSbom: async () => parseImportResult(responses.warning.body) });
     s.view.chooseFile("sbom", sbomFile());
     s.view.chooseFile("scan", scanFile());
-    s.platform.value = "linux/amd64";
+    s.platform.value = " linux/amd64 ";
     await s.view.submit();
     expect(s.requests[0]).toEqual({
       sbom: { name: "alpine-3.24.2.cdx.json", base64: btoa('{"bomFormat":"CycloneDX"}') },
@@ -115,6 +127,7 @@ describe("Import New Product screen", () => {
     expect(html).toContain('data-import-action="use-platform" data-platform="linux/arm64/v8"');
     s.view.handleClick(target({ "data-import-action": "use-platform", "data-platform": "linux/arm64/v8" }));
     expect(s.platform.value).toBe("linux/arm64/v8");
+    expect(s.result().hidden).toBe(true);
     expect(s.doc.activeElement).toBe(s.platform);
     expect(s.status()).toContain("Import again to use it.");
   });
@@ -176,8 +189,10 @@ describe("Import New Product screen", () => {
     s.view.chooseFile("sbom", sbomFile());
     await s.view.submit();
     expect(s.alert().innerHTML).toContain("Importing is not available in this app:");
-    expect(s.alert().innerHTML).toContain("tmodel serve --enable-import");
+    expect(s.alert().innerHTML).toContain("the engine started by this app");
     expect(s.button().disabled).toBe(true);
+    s.view.chooseFile("sbom", sbomFile());
+    expect(s.alert().hidden).toBe(false);
     await s.view.submit();
     expect(s.client.importSbom).toHaveBeenCalledOnce();
   });
@@ -230,5 +245,134 @@ describe("Import New Product screen", () => {
     await running;
     expect(s.result().hidden).toBe(true);
     expect(s.alert().hidden).toBe(true);
+  });
+
+  it("rejects empty files without reading the other input or sending a request", async () => {
+    const s = screen();
+    const sbom = sbomFile();
+    const read = vi.spyOn(sbom, "slice");
+    s.view.chooseFile("sbom", sbom);
+    s.view.chooseFile("scan", new File([], "empty.json"));
+    await s.view.submit();
+    expect(s.alert().innerHTML).toContain("empty.json is empty");
+    expect(s.doc.activeElement).toBe(s.alert());
+    expect(read).not.toHaveBeenCalled();
+    expect(s.client.importSbom).not.toHaveBeenCalled();
+  });
+
+  it.each(["sbom", "scan", "platform"] as const)("clears a successful result and blocks creating a project after editing %s", async (kind) => {
+    const s = screen();
+    s.view.chooseFile("sbom", sbomFile());
+    s.view.chooseFile("scan", scanFile());
+    await s.view.submit();
+    expect(s.result().hidden).toBe(false);
+    if (kind === "platform") {
+      s.platform.value = "linux/amd64";
+      s.platform.dispatch("input");
+    } else {
+      s.view.chooseFile(kind, kind === "scan" ? undefined : sbomFile());
+    }
+    expect(s.result().hidden).toBe(true);
+    expect(s.result().innerHTML).toBe("");
+    expect(s.status()).toBe("");
+    await s.view.create();
+    expect(s.createProject).not.toHaveBeenCalled();
+  });
+
+  it.each(["sbom", "scan", "platform", "Back", "navigation"] as const)("abandons file reads on %s and never starts their request", async (change) => {
+    const s = screen();
+    s.view.open(s.home.as(), s.opener.as());
+    const read = deferred<ArrayBuffer>();
+    const sbom = sbomFile();
+    const slice = vi.spyOn(sbom, "slice").mockReturnValueOnce({ arrayBuffer: () => read.promise } as Blob);
+    s.view.chooseFile("sbom", sbom);
+    const originalScan = scanFile();
+    const scanRead = vi.spyOn(originalScan, "slice");
+    s.view.chooseFile("scan", originalScan);
+    const pending = s.view.submit();
+    expect(slice).toHaveBeenCalledOnce();
+    if (change === "sbom") s.view.chooseFile("sbom", sbomFile());
+    if (change === "scan") s.view.chooseFile("scan", undefined);
+    if (change === "platform") {
+      s.platform.value = "arm64";
+      s.platform.dispatch("input");
+    }
+    if (change === "Back") s.view.close();
+    if (change === "navigation") s.view.hide();
+    expect(s.progress().hidden).toBe(true);
+    read.resolve(new ArrayBuffer(1));
+    await pending;
+    expect(scanRead).not.toHaveBeenCalled();
+    expect(s.client.importSbom).not.toHaveBeenCalled();
+    expect(s.alert().hidden).toBe(true);
+    expect(s.result().hidden).toBe(true);
+  });
+
+  it("uses one validated snapshot and keeps a newer request active while older requests settle", async () => {
+    const old = deferred<ReturnType<typeof successful>>();
+    const middle = deferred<ReturnType<typeof successful>>();
+    const current = deferred<ReturnType<typeof successful>>();
+    const s = screen();
+    s.client.importSbom.mockReturnValueOnce(old.promise).mockReturnValueOnce(middle.promise).mockReturnValueOnce(current.promise);
+    s.view.chooseFile("sbom", sbomFile());
+    s.view.chooseFile("scan", scanFile());
+    const first = s.view.submit();
+    await tick();
+    // Replace the inputs twice while the transports still owe us an answer.
+    s.view.chooseFile("sbom", new File(["current"], "new.cdx.json"));
+    expect(s.client.importSbom.mock.calls[0][1]?.aborted).toBe(true);
+    const second = s.view.submit();
+    await tick();
+    s.view.chooseFile("scan", undefined);
+    s.platform.value = " linux/amd64 ";
+    s.platform.dispatch("input");
+    expect(s.client.importSbom.mock.calls[1][1]?.aborted).toBe(true);
+    const third = s.view.submit();
+    await tick();
+    expect(s.client.importSbom.mock.calls[2][0]).toEqual({
+      sbom: { name: "new.cdx.json", base64: btoa("current") }, scan: null, platform: "linux/amd64",
+    });
+    middle.reject(new ImportError("not_enabled", "Stale answer"));
+    await second;
+    expect(s.progress().hidden).toBe(false);
+    expect(s.button().disabled).toBe(true);
+    expect(s.alert().hidden).toBe(true);
+    expect(s.result().hidden).toBe(true);
+    await s.view.create();
+    expect(s.createProject).not.toHaveBeenCalled();
+
+    current.resolve({ ...successful(), model_text: "current YAML", suggested_name: "current" });
+    await third;
+    old.resolve({ ...successful(), model_text: "outdated YAML" });
+    await first;
+    await s.view.create();
+    expect(s.createProject).toHaveBeenCalledExactlyOnceWith("current", "current YAML");
+  });
+
+  it("keeps a cancelled request from updating the screen after reopening", async () => {
+    const response = deferred<ReturnType<typeof successful>>();
+    const s = screen({ importSbom: () => response.promise });
+    s.view.open(s.home.as(), s.opener.as());
+    s.view.chooseFile("sbom", sbomFile());
+    const pending = s.view.submit();
+    await tick();
+    s.view.close();
+    s.view.open(s.home.as(), s.opener.as());
+    response.resolve(successful());
+    await pending;
+    expect(s.client.importSbom.mock.calls[0][1]?.aborted).toBe(true);
+    expect(s.result().hidden).toBe(true);
+    expect(s.doc.activeElement?.id).toBe("import-title");
+  });
+
+  it("shows a clear error when the verified native engine is unavailable", async () => {
+    const s = screen({ importSbom: async () => {
+      throw new ImportError("unverified_engine", "The verified local engine for this desktop app is unavailable. No files were sent.");
+    } });
+    s.view.chooseFile("sbom", sbomFile());
+    await s.view.submit();
+    expect(s.alert().innerHTML).toContain("The verified local engine for this desktop app is unavailable. No files were sent.");
+    expect(s.doc.activeElement).toBe(s.alert());
+    expect(s.result().hidden).toBe(true);
   });
 });

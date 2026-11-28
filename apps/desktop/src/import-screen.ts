@@ -21,7 +21,7 @@ import {
   type ImportResult,
 } from "./import-client";
 import importStyles from "./import-screen.css?inline";
-import { importMockFetch } from "./import-mock";
+import { mockImport } from "./import-mock";
 import type { ProjectSource } from "./project-workspace";
 import { html, type SafeHtml } from "./safe-html";
 
@@ -35,6 +35,12 @@ export interface ImportScreenOptions {
 }
 
 type FileKind = "sbom" | "scan";
+
+interface ImportInputs {
+  sbom?: File;
+  scan?: File;
+  platform: string | null;
+}
 
 interface FileField {
   input: HTMLInputElement;
@@ -51,13 +57,14 @@ export class ImportScreen {
   private readonly platform: HTMLInputElement;
   private readonly platformError: HTMLElement;
   private readonly importButton: HTMLButtonElement;
+  private readonly back: HTMLButtonElement;
   private readonly progress: HTMLElement;
   private readonly status: HTMLElement;
   private readonly alert: HTMLElement;
   private readonly result: HTMLElement;
   private busy?: "import" | "create";
   private unavailable?: string;
-  private imported?: ImportResult;
+  private imported?: { inputs: ImportInputs; result: ImportResult };
   private request?: AbortController;
   private from?: HTMLElement;
   private returnFocus?: HTMLElement;
@@ -136,7 +143,8 @@ export class ImportScreen {
     this.platform.spellcheck = false;
     this.platform.placeholder = "linux/arm64/v8";
     this.platform.setAttribute("aria-describedby", "import-platform-help import-platform-error");
-    this.platform.addEventListener("input", () => this.clearError(this.platform, this.platformError));
+    this.platform.addEventListener("input", () => this.platformChanged());
+    this.platform.addEventListener("change", () => this.platformChanged());
     const platformHelp = make("p", "import-help", "OS/ARCH[/VARIANT], for example linux/arm64/v8. Needed when neither the SBOM nor the scan records the platform.");
     platformHelp.id = "import-platform-help";
     this.platformError = make("p", "field-error");
@@ -148,10 +156,10 @@ export class ImportScreen {
     const actions = make("div", "import-actions");
     this.importButton = make("button", "primary-button", "Import");
     this.importButton.type = "submit";
-    const back = make("button", "review-secondary", "Back");
-    back.type = "button";
-    back.addEventListener("click", () => this.close());
-    actions.append(this.importButton, back);
+    this.back = make("button", "review-secondary", "Back");
+    this.back.type = "button";
+    this.back.addEventListener("click", () => this.close());
+    actions.append(this.importButton, this.back);
     this.progress = make("div", "import-progress");
     this.progress.hidden = true;
     this.progress.tabIndex = -1;
@@ -191,86 +199,96 @@ export class ImportScreen {
 
   /** Back to the screen it was opened from; a running import is cancelled. */
   close(): void {
-    this.request?.abort();
-    this.element.hidden = true;
+    if (this.busy === "create") return;
+    this.hide();
     if (this.from) this.from.hidden = false;
     this.returnFocus?.focus();
   }
 
   /** Leaves for the workspace, which the project now shows. */
   hide(): void {
-    this.request?.abort();
+    this.cancelImport();
     this.element.hidden = true;
   }
 
   chooseFile(kind: FileKind, file: File | undefined, clearInput = false): void {
+    if (this.busy === "create") return;
     const field = this.fields[kind];
     if (clearInput) field.input.value = "";
     field.file = file;
+    this.inputsChanged();
     field.chosen.textContent = file ? `Chosen: ${file.name} (${sizeText(file.size)})` : "";
     if (field.clear) field.clear.hidden = !file;
     this.clearError(field.input, field.error);
-    if (file && file.size > IMPORT_FILE_LIMIT_BYTES) {
-      this.showFieldError(field.input, field.error, `${file.name} is ${sizeText(file.size)}; each file can be at most ${IMPORT_FILE_LIMIT_TEXT}.`);
-    }
+    const problem = file && fileProblem(file);
+    if (problem) this.showFieldError(field.input, field.error, problem);
   }
 
   usePlatform(value: string): void {
+    if (this.busy === "create") return;
     this.platform.value = value;
-    this.clearError(this.platform, this.platformError);
+    this.platformChanged();
     this.platform.focus();
     this.status.textContent = `The platform is set to ${value}. Import again to use it.`;
   }
 
   async submit(): Promise<void> {
     if (this.busy || this.unavailable) return;
-    const sbom = this.fields.sbom.file;
-    const scan = this.fields.scan.file;
+    const inputs = this.captureInputs();
+    const { sbom, scan, platform } = inputs;
+    this.clearResult();
+    this.clearAlert();
+    this.status.textContent = "";
     const problems: string[] = [];
     if (!sbom) problems.push(this.showFieldError(this.fields.sbom.input, this.fields.sbom.error, "Choose the SBOM file to import."));
-    for (const kind of ["sbom", "scan"] as const) {
-      const file = this.fields[kind].file;
-      if (file && file.size > IMPORT_FILE_LIMIT_BYTES) {
-        problems.push(this.showFieldError(this.fields[kind].input, this.fields[kind].error, `${file.name} is ${sizeText(file.size)}; each file can be at most ${IMPORT_FILE_LIMIT_TEXT}.`));
-      }
+    for (const [kind, file] of [["sbom", sbom], ["scan", scan]] as const) {
+      const field = this.fields[kind];
+      if (!file) continue;
+      this.clearError(field.input, field.error);
+      const problem = fileProblem(file);
+      if (problem) problems.push(this.showFieldError(field.input, field.error, problem));
     }
-    const platformError = platformProblem(this.platform.value);
+    this.clearError(this.platform, this.platformError);
+    const platformError = platformProblem(platform ?? "");
     if (platformError) problems.push(this.showFieldError(this.platform, this.platformError, platformError));
     if (problems.length || !sbom) {
       this.showAlert(html`<p>Fix ${problems.length === 1 ? "this" : "these"} before importing:</p><ul>${problems.map((problem) => html`<li>${problem}</li>`)}</ul>`);
+      this.alert.focus();
       return;
     }
-    this.setBusy("import");
-    this.clearAlert();
-    this.result.hidden = true;
-    this.imported = undefined;
     const controller = new AbortController();
     this.request = controller;
+    this.setBusy("import");
+    const current = () => this.request === controller && this.matchesInputs(inputs);
     try {
-      const [sbomBytes, scanBytes] = await Promise.all([fileBase64(sbom), scan ? fileBase64(scan) : Promise.resolve(null)]);
+      const sbomBytes = await fileBase64(sbom, controller.signal);
+      const scanBytes = scan ? await fileBase64(scan, controller.signal) : null;
+      if (!current()) return;
       const result = await this.options.client.importSbom({
         sbom: { name: sbom.name, base64: sbomBytes },
         scan: scan && scanBytes !== null ? { name: scan.name, base64: scanBytes } : null,
-        platform: this.platform.value.trim() || null,
+        platform,
       }, controller.signal);
-      if (controller.signal.aborted) return;
-      this.imported = result;
+      if (!current()) return;
+      this.imported = { inputs, result };
       this.renderResult(result);
       this.status.textContent = `Imported ${result.product ?? "the product"}${result.warnings.length ? ` with ${result.warnings.length} ${result.warnings.length === 1 ? "warning" : "warnings"}` : ""}.`;
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (!current()) return;
       this.importFailed(error);
     } finally {
-      if (this.request === controller) this.request = undefined;
-      this.setBusy(undefined);
+      if (this.request === controller) {
+        this.request = undefined;
+        this.setBusy(undefined);
+      }
     }
     if (this.imported) this.focusResult();
     else if (!this.alert.hidden) this.alert.focus();
   }
 
   async create(): Promise<void> {
-    const result = this.imported;
-    if (!result || this.busy) return;
+    if (!this.imported || this.busy || !this.matchesInputs(this.imported.inputs)) return;
+    const { result } = this.imported;
     const availability = this.options.projects();
     if (!availability.available) {
       this.status.textContent = `Creating a project is not available: ${availability.reason}`;
@@ -302,6 +320,45 @@ export class ImportScreen {
     else if (action === "focus-platform") this.platform.focus();
   }
 
+  private captureInputs(): ImportInputs {
+    return {
+      sbom: this.fields.sbom.file,
+      scan: this.fields.scan.file,
+      platform: this.platform.value.trim() || null,
+    };
+  }
+
+  private matchesInputs(inputs: ImportInputs): boolean {
+    const current = this.captureInputs();
+    return inputs.sbom === current.sbom && inputs.scan === current.scan && inputs.platform === current.platform;
+  }
+
+  private platformChanged(): void {
+    this.clearError(this.platform, this.platformError);
+    this.inputsChanged();
+  }
+
+  private inputsChanged(): void {
+    this.cancelImport();
+    this.clearResult();
+    if (!this.unavailable) this.clearAlert();
+    this.status.textContent = "";
+  }
+
+  private cancelImport(): void {
+    const request = this.request;
+    if (!request) return;
+    this.request = undefined;
+    request.abort();
+    this.setBusy(undefined);
+  }
+
+  private clearResult(): void {
+    this.imported = undefined;
+    this.result.hidden = true;
+    this.result.replaceChildren();
+  }
+
   private importFailed(error: unknown): void {
     if (!(error instanceof ImportError)) {
       this.showAlert(html`<p>The import failed unexpectedly: ${error instanceof Error ? error.message : String(error)}. Your files are still chosen.</p>${retry()}`);
@@ -328,9 +385,11 @@ ${error.notes.length ? html`<ul class="import-notes">${error.notes.map((note) =>
       case "not_enabled":
       case "not_found":
         this.unavailable = error.message;
-        this.setBusy(undefined);
         this.showAlert(html`<p><strong>Importing is not available in this app:</strong> ${error.message}</p>
-<p>The engine must be started with importing turned on (tmodel serve --enable-import). For now, import from a terminal with tmodel import-sbom SBOM --scan SCAN --platform OS/ARCH -o MODEL.yaml.</p>`);
+<p>Importing must be enabled in the engine started by this app. You can also run tmodel import-sbom SBOM --scan SCAN --platform OS/ARCH -o MODEL.yaml in a terminal.</p>`);
+        return;
+      case "unverified_engine":
+        this.showAlert(html`<p>${error.message} ${kept} Restart the desktop app and try again.</p>${retry()}`);
         return;
       case "busy":
         this.showAlert(html`<p>${error.message} Another import is still running. ${kept} Try again in a moment.</p>${retry()}`);
@@ -378,6 +437,14 @@ ${result.warnings.length ? html`<section class="import-warnings" aria-labelledby
   private setBusy(busy: "import" | "create" | undefined): void {
     const wasFocused = (this.importButton.ownerDocument?.activeElement ?? null) === this.importButton;
     this.busy = busy;
+    this.back.disabled = busy === "create";
+    this.platform.disabled = busy === "create";
+    for (const field of Object.values(this.fields)) field.input.disabled = busy === "create";
+    if (this.fields.scan.clear) this.fields.scan.clear.disabled = busy === "create";
+    const name = this.result.querySelector<HTMLInputElement>("#import-project-name");
+    if (name) name.disabled = busy === "create";
+    const create = this.result.querySelector<HTMLButtonElement>('[data-import-action="create"]');
+    if (create) create.disabled = busy === "create";
     this.progress.hidden = busy !== "import";
     // The engine runs one import at a time: no second request while one runs.
     this.importButton.disabled = busy !== undefined || this.unavailable !== undefined;
@@ -424,6 +491,12 @@ function fieldLabel(field: string): string {
   return field === "sbom" ? "SBOM file" : field === "scan" ? "Vulnerability scan" : field === "platform" ? "Platform" : field;
 }
 
+function fileProblem(file: File): string | null {
+  if (file.size === 0) return `${file.name} is empty.`;
+  if (file.size > IMPORT_FILE_LIMIT_BYTES) return `${file.name} is ${sizeText(file.size)}; each file can be at most ${IMPORT_FILE_LIMIT_TEXT}.`;
+  return null;
+}
+
 export function sizeText(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
@@ -443,7 +516,7 @@ export function createImportScreen(
   const mock = import.meta.env.DEV && parameters.get("projectSource") === "mock";
   return new ImportScreen({
     documentRoot,
-    client: new SbomImportClient(undefined, mock ? importMockFetch : undefined),
+    client: new SbomImportClient(mock ? mockImport : undefined),
     createProject: (name, text) => projects.createProject({ kind: "model-text", name, text }),
     projects: () => ({ available: projects.projectsAvailable(), reason: projects.unavailableReason() }),
     mock,

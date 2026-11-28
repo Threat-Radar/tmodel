@@ -176,7 +176,7 @@ class EngineHandler(BaseHTTPRequestHandler):
                 500, {"error": {"code": "internal_error", "message": "Review operation failed."}}
             )
 
-    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def _send_json(self, status: int, payload: dict[str, Any], *, keep_alive: bool = False) -> None:
         try:
             body = json.dumps(payload).encode("utf-8")
         except (TypeError, ValueError):
@@ -185,6 +185,8 @@ class EngineHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        if keep_alive:
+            self.send_header("Connection", "keep-alive")
         origin = self.headers.get("Origin")
         if origin in ALLOWED_ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
@@ -212,7 +214,16 @@ class EngineHandler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query, keep_blank_values=True)
                 if set(query) != {"challenge"} or len(query["challenge"]) != 1:
                     raise ReviewError("validation_error", "Provide exactly one host challenge.")
-                self._send_json(200, proof(query["challenge"][0]))
+                answer = proof(query["challenge"][0])
+                keep_alive = self.headers.get("X-Tmodel-Import") == "1" and getattr(
+                    self, "import_enabled", False
+                )
+                if keep_alive:
+                    # The native uploader must send its POST on the socket it verified.
+                    # Only this opt-in host probe can keep an HTTP/1.0 connection open.
+                    self.connection.settimeout(30)
+                    self.close_connection = False
+                self._send_json(200, answer, keep_alive=keep_alive)
                 return
             route = ROUTES.get(url.path)
             if route is None:
