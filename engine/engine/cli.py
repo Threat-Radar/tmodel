@@ -1,9 +1,10 @@
 """`tmodel` command line — the agentic surface over the same engine the GUI uses.
 
-  tmodel serve [--projects] [--enable-ai]
+  tmodel serve [--projects] [--enable-import] [--enable-ai]
                                start the local engine (loopback only); --projects also
-                               serves the project folders the host opens (#288), and
-                               --enable-ai the app's AI-proposed attack paths (#302)
+                               serves the project folders the host opens (#288),
+                               --enable-import the app's Import New Product screen
+                               (#287), and --enable-ai its AI-proposed attack paths (#302)
   tmodel health [--json]       ask the running engine whether it is healthy
   tmodel version [--json]      ask the running engine for its version
   tmodel risk FILE --matrix annex-h-table-h8 [--goal G] [--json]
@@ -149,12 +150,17 @@ def _print_paths(payload: dict[str, Any]) -> None:
         print(f"{payload['file']}: {payload['steps']} steps; threats:")
         for threat in payload["threats"]:
             print(f"  {threat}" + ("" if threat in reviewed else "  [not reviewed]"))
+        if payload.get("assets"):
+            print("assets:")
+            for asset in payload["assets"]:
+                print(f"  {asset}")
         return
     paths = payload["paths"]
     print(f"{payload['goal']}: {len(paths)} path{'s' if len(paths) != 1 else ''}")
     for i, path in enumerate(paths, 1):
         steps = " -> ".join(_short(s) for s in path["steps"])
-        print(f"  {i}. {steps}{_review_note(path.get('review', {}))}")
+        threat = f" [{path['threat']}]" if path.get("threat") else ""
+        print(f"  {i}.{threat} {steps}{_review_note(path.get('review', {}))}")
 
 
 def _paths(args: argparse.Namespace) -> int:
@@ -662,7 +668,7 @@ def _accept(args: argparse.Namespace) -> int:
 
 
 def _import_sbom(args: argparse.Namespace) -> int:
-    from engine import import_sbom  # a file-to-file step: never reachable from the API
+    from engine import import_sbom  # file to file; the app's route is api/import_route.py (#287)
 
     try:
         result = import_sbom.run(
@@ -737,6 +743,7 @@ def _serve(args: argparse.Namespace) -> int:
         server.serve(
             port=args.port,
             exit_with_parent=args.exit_with_parent,
+            import_enabled=args.enable_import,
             host_token=host_token,
             ai_enabled=args.enable_ai,
         )
@@ -752,6 +759,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     serve = sub.add_parser("serve", help="start the local engine (127.0.0.1 only)")
     serve.add_argument("--port", type=int, default=None, help="port (default 47811; 0 = any)")
+    serve.add_argument(
+        "--enable-import",
+        action="store_true",
+        help="answer POST /import/sbom, the app's Import New Product screen (#287); off by default",
+    )
     serve.add_argument(
         "--exit-with-parent",
         action="store_true",
@@ -783,7 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
     paths.add_argument(
         "file", help="model file, e.g. spec/vectors/mvp-01-software-doc-service.yaml"
     )
-    paths.add_argument("--goal", default=None, help="step or threat id; omit to list threats")
+    paths.add_argument("--goal", default=None, help="asset, step or threat id; omit to list goals")
     _add_transport(paths)
     paths.set_defaults(func=_paths)
 
@@ -922,7 +934,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-o",
         "--output",
         required=True,
-        help="the model file to write, e.g. spec/vectors/pv-05-NAME.yaml",
+        help="the model file to write, e.g. spec/vectors/im-01-NAME.yaml (#281)",
     )
     imported.add_argument("--report", help="write the import report here instead of printing it")
     imported.add_argument(

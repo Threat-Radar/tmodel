@@ -569,6 +569,56 @@ def test_other_paths_pass_through(routes):
     assert status == 200 and body["status"] == "ok"
 
 
+def test_an_import_then_a_draft_on_one_server_with_every_route_on(monkeypatch, tmp_path, ollama):
+    # serve() stacks the AI routes in front of #288's workspace routes and #287's import
+    # route, and each passes the others' paths on: the app imports a product, then asks
+    # for attack paths on the model the import gave it.
+    import base64
+
+    from workspace_support import EXAMPLE, TOKEN, Clock, Tokens, projects, use_examples
+
+    from engine.api.workspace import install_workspace_routes
+    from engine.model_workspace import ProjectWorkspace
+
+    use_examples(monkeypatch, tmp_path)
+    workspace = ProjectWorkspace(schema_check=False, clock=Clock(), token=Tokens())
+    workspace.create_project(projects(tmp_path) / "Project", source_file=EXAMPLE)
+    httpd = make_server("127.0.0.1", 0, import_enabled=True)
+    install_workspace_routes(httpd, workspace, TOKEN)
+    install_ai_routes(httpd, AiService(llm=ollama.llm(), catalogs=CATALOGS))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    origin = {"Origin": ORIGIN}
+
+    def encoded(name):
+        data = (FIXTURES / name).read_bytes()
+        return {"name": name, "base64": base64.b64encode(data).decode("ascii")}
+
+    try:
+        upload = {
+            "sbom": encoded("alpine-3.24.2.cdx.json"),
+            "scan": encoded("alpine-3.24.2.grype.json"),
+            "platform": "linux/arm64/v8",
+        }
+        status, _, imported = call(base, "/import/sbom", upload, headers=origin)
+        assert status == 200 and imported["counts"]["assertions"] == 45
+        status, _, drafted = call(
+            base, "/ai/attack-paths", {"model_text": imported["model_text"]}, headers=origin
+        )
+        assert status == 200 and drafted["summary"]["attack_paths"] >= 1
+        assert len(yaml.safe_load(drafted["model_text"])["assertions"]) > 45
+        for path in ("/import/sbom", "/ai/attack-paths"):
+            asked = {**origin, "Access-Control-Request-Method": "POST"}
+            assert call(base, path, method="OPTIONS", headers=asked)[0] == 204
+        bearer = {"Authorization": f"Bearer {TOKEN}"}
+        status, _, listed = call(base, "/workspace/models", headers=bearer)
+        assert status == 200 and listed["count"] == 1
+        assert call(base, "/ai/status")[2]["ready"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_the_ai_routes_share_no_helper_with_the_handlers_behind_them():
     # serve() puts them in front of the workspace routes and the engine's handler in one
     # class, so a helper with the same name would replace one of theirs.
