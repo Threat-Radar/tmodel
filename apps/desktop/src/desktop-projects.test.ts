@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import mvp02 from "./fixtures/report-input-mvp-02.json";
-import { FakeDocument, type FakeElement } from "./fake-dom.test-support";
+import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
 import { DesktopProjects, PROJECT_NOTICE, ProjectAttackPathView, ProjectReportView, projectBackend } from "./desktop-projects";
 import { renderModelReport } from "./report-render";
 import { buildModelReport } from "./model-report";
 import type { ModelReportInput } from "./model-types";
 import { NO_HOST_REASON } from "./project-host";
 import { EngineProjectWorkspace } from "./project-workspace";
+import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
 import type { PathViewElements } from "./path-view";
 // @ts-expect-error The app deliberately does not install @types/node; Vitest runs this in Node.
 import { readFileSync } from "node:fs";
@@ -74,7 +75,7 @@ describe("desktop projects wiring (#290)", () => {
       showModel: vi.fn(),
       reopenExample: vi.fn(),
     });
-    expect(workspace.children.map((child) => child.tagName)).toEqual(["header", "section", "nav", "section", "section", "p"]);
+    expect(workspace.children.map((child) => child.tagName)).toEqual(["header", "section", "nav", "section", "section"]);
     const column = side.children[0];
     expect(column.className).toBe("path-side");
     expect(column.children.map((child) => child.tagName)).toEqual(["aside", "section"]);
@@ -83,6 +84,56 @@ describe("desktop projects wiring (#290)", () => {
     // Read-only by default: the project bar, navigation and review panel all start hidden.
     expect((projects.chrome.bar as unknown as FakeElement).hidden).toBe(true);
     expect((projects.workbench.element as unknown as FakeElement).hidden).toBe(true);
+  });
+
+  it("reopens through the workspace after Close and keeps drafts isolated by project", async () => {
+    const doc = new FakeDocument();
+    const workspace = doc.createElement("main");
+    const header = doc.createElement("header");
+    const summary = doc.createElement("aside");
+    const welcome = doc.createElement("main");
+    const start = doc.createElement("button");
+    doc.body.append(welcome, workspace);
+    welcome.append(start);
+    workspace.append(header, summary);
+    start.addEventListener("click", () => welcome.remove());
+    const backend = new MockProjectBackend();
+    const projects = new DesktopProjects({
+      documentRoot: doc.as(), workspace: workspace.as(), header: header.as(), pathSummary: summary.as(),
+      backend: { workspace: backend.workspace, session: MOCK_SESSION, engineBase: MOCK_ENGINE_BASE, fetch: backend.fetch, mock: false, ready: Promise.resolve() },
+      appPanels: [], pathView: pathView(doc), navigation: { activate: vi.fn(), currentView: undefined },
+      showModel: vi.fn(), reopenExample: vi.fn(),
+    });
+    const home = projects.installHome(welcome.as(), start.as());
+    await home.handleClick(target({ "data-home-action": "project" }));
+    expect(welcome.isConnected).toBe(false);
+    const project = projects.controller.openProjectVersions?.project.id;
+    projects.workbench.pathChanged("path:a");
+    projects.controller.navigate("review");
+    await tick();
+    projects.workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, { value: "First project draft" }));
+    const close = (projects.chrome.bar as unknown as FakeElement).querySelector(".project-close")!;
+    close.click();
+    const actions = header.querySelector(".workspace-project-actions")!;
+    expect(actions.hidden).toBe(false);
+    const [open, openFile] = actions.children;
+    expect([open.textContent, openFile.textContent]).toEqual(["Open Project", "Open Threat Model"]);
+    expect(doc.activeElement).toBe(open);
+    expect(actions.text).toContain("1 unsaved change kept until you quit tmodel");
+    openFile.click();
+    await tick();
+    expect(projects.controller.openProjectVersions?.project.kind).toBe("file");
+    await projects.createProject({ kind: "example", file: "different.yaml", title: "Different project" });
+    projects.controller.navigate("review");
+    await tick();
+    expect(projects.workbench.unsavedCount).toBe(0);
+    expect(projects.workbench.unsavedEverywhere).toBe(1);
+    open.click();
+    await tick();
+    expect(projects.controller.openProjectVersions?.project.id).toBe(project);
+    expect(projects.workbench.unsavedCount).toBe(1);
+    expect(doc.activeElement?.id).toBe("project-bar-name");
+    expect((projects.workbench.element as unknown as FakeElement).text).toContain("First project draft");
   });
 
   it("says what a project version is in the report header, and leaves an example's header alone", () => {

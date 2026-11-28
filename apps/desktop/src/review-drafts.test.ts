@@ -100,7 +100,7 @@ describe("review drafts", () => {
     const draft = draftFor(context);
     setFeasibility(context, draft, "path:a", "high");
     setImpact(context, draft, "risk:r", "privacy", "major");
-    const saved = snapshot(draft);
+    const saved = snapshot(draft, planSave(context, draft, REVIEW_MATRIX).request);
     setImpact(context, draft, "risk:r", "privacy", "severe");
     clearSaved(draft, saved);
     expect(draft.feasibility.size).toBe(0);

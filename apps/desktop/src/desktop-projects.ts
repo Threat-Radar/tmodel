@@ -129,6 +129,11 @@ export class DesktopProjects {
     style.textContent = projectStyles;
     documentRoot.head.append(style);
     const client = new ReviewApiClient(backend.session, backend.engineBase, backend.fetch);
+    const projectActions = documentRoot.createElement("div");
+    projectActions.className = "workspace-project-actions";
+    projectActions.hidden = !backend.workspace.status().available || !client.hasSession;
+    const openProject = documentRoot.createElement("button");
+    const openThreatModel = documentRoot.createElement("button");
     this.chrome = new ProjectChrome(options.workspace, options.appPanels, {
       selectVersion: (id) => void this.controller.viewVersion(id),
       navigate: (page) => this.controller.navigate(page),
@@ -141,6 +146,7 @@ export class DesktopProjects {
       activate: (view) => options.navigation.activate(view),
       currentView: () => options.navigation.currentView,
       reopenExample: () => options.reopenExample(this.lastExample ?? this.examples[0]),
+      focusOpenProject: () => openProject.focus(),
       enterWorkspace: () => {
         for (const callback of this.beforeEnter) callback();
         this.enterWorkspace();
@@ -150,9 +156,35 @@ export class DesktopProjects {
     this.controller.attach(this.workbench);
     options.pathView.onPathShown = (pathId) => this.workbench.pathChanged(pathId);
 
+    let opening = false;
+    const addOpenAction = (button: HTMLButtonElement, label: string, open: () => Promise<boolean>) => {
+      button.type = "button";
+      button.className = "review-secondary";
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        if (opening) return;
+        opening = true;
+        this.chrome.announce("");
+        try {
+          await open();
+        } catch (error) {
+          this.chrome.announce(error instanceof Error ? error.message : String(error));
+        } finally {
+          opening = false;
+        }
+      });
+      projectActions.append(button);
+    };
+    addOpenAction(openProject, "Open Project", () => this.controller.openProject());
+    addOpenAction(openThreatModel, "Open Threat Model", () => this.controller.openThreatModel());
+    this.chrome.announcer.className = "workspace-project-status";
+    projectActions.append(this.chrome.announcer);
+    options.header.append(projectActions);
+    void backend.ready.then(() => { projectActions.hidden = !this.controller.projectsAvailable(); });
+
     // The project bar and side navigation follow the header; the Risk Score panel joins the views.
     options.header.after(this.chrome.bar, this.chrome.navigation);
-    options.workspace.append(this.chrome.riskPanel, this.chrome.announcer);
+    options.workspace.append(this.chrome.riskPanel);
     // The review panel sits under the path summary in the attack-path view's side column.
     const side = documentRoot.createElement("div");
     side.className = "path-side";

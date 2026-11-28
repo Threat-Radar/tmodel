@@ -1,0 +1,21 @@
+{
+  "path": "path:a",
+  "contexts": [
+    {
+      "threat": "threat:t",
+      "label": "Primary threat",
+      "route": "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf",
+      "assertion": "assertion:path",
+      "riskScore": "risk:r",
+      "safety": 3
+    },
+    {
+      "threat": "threat:secondary",
+      "label": "Secondary threat",
+      "route": "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf",
+      "assertion": "assertion:secondary",
+      "riskScore": "risk:secondary",
+      "safety": 2
+    }
+  ]
+}

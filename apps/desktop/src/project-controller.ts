@@ -42,6 +42,7 @@ export interface ProjectAppHooks {
   reopenExample(): void;
   /** Leaves the home screen, if it is still shown. */
   enterWorkspace(): void;
+  focusOpenProject?(): void;
 }
 
 interface ShownVersion {
@@ -128,7 +129,14 @@ export class ProjectController implements ReviewWorkbenchHost {
     try {
       const versions = await run();
       if (!versions) return false;
-      return await this.open(versions);
+      const previous = this.versions?.project;
+      const unsaved = previous ? this.workbench?.unsavedForProject(previous.id) ?? 0 : 0;
+      const opened = await this.open(versions);
+      this.chrome.focusProject();
+      if (previous && previous.id !== versions.project.id && unsaved) {
+        this.chrome.announce(keptDrafts(previous.name, unsaved));
+      }
+      return opened;
     } catch (error) {
       throw new Error(`Could not ${what}: ${message(error)}`);
     } finally {
@@ -138,12 +146,14 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   /** Shows a project at its current version (or `versionId`). */
   async open(versions: ProjectVersions, versionId?: string): Promise<boolean> {
+    if (this.workbench?.isSaving) return false;
     const checked = checkProjectVersions(versions);
     const wanted = versionId ?? currentVersion(checked).id;
     if (this.versions?.project.id !== checked.project.id) this.shown = undefined;
     this.versions = checked;
     this.error = undefined;
     this.notice = undefined;
+    this.chrome.announce("");
     this.chrome.enter();
     this.hooks.enterWorkspace();
     this.navigate(this.chrome.currentPage);
@@ -163,15 +173,16 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   retry(): void {
     if (this.retryVersion) void this.load(this.retryVersion);
+    else if (this.error) void this.refreshVersions();
   }
 
   close(): void {
     if (!this.versions) return;
-    if (this.workbench?.isSaving) {
-      this.chrome.announce("Wait for the save to finish before closing the project.");
+    if (this.busy || this.workbench?.isSaving) {
+      this.chrome.announce("Wait for the current action to finish before closing the project.");
       return;
     }
-    const unsaved = this.workbench?.unsavedCount ?? 0;
+    const unsaved = this.workbench?.unsavedForProject(this.versions.project.id) ?? 0;
     const name = this.versions.project.name;
     this.loads.cancel();
     this.versions = undefined;
@@ -182,9 +193,8 @@ export class ProjectController implements ReviewWorkbenchHost {
     this.workbench?.setMode("view");
     this.workbench?.targetChanged();
     this.hooks.reopenExample();
-    this.chrome.announce(unsaved
-      ? `Closed ${name}. Its ${unsaved} unsaved ${unsaved === 1 ? "change is" : "changes are"} kept until you quit tmodel; reopen the project to save them.`
-      : `Closed ${name}.`);
+    this.chrome.announce(unsaved ? keptDrafts(name, unsaved) : `Closed ${name}.`);
+    this.hooks.focusOpenProject?.();
   }
 
   private async load(versionId: string): Promise<boolean> {
@@ -200,23 +210,25 @@ export class ProjectController implements ReviewWorkbenchHost {
     this.error = undefined;
     this.retryVersion = undefined;
     this.renderChrome();
+    this.workbench?.targetChanged();
     try {
       const views = await this.client.refreshModel(
         { model_id: versions.project.id, revision: versionId, matrix: REVIEW_MATRIX },
         request.signal,
       );
-      if (!this.loads.isCurrent(request) || this.versions !== versions) return false;
-      this.loads.complete(request);
-      await this.show(version, views);
-      return true;
+      if (!this.loads.isCurrent(request) || this.versions?.project.id !== versions.project.id) return false;
+      await this.show(findVersion(this.versions, versionId) ?? version, views);
+      return this.loads.isCurrent(request);
     } catch (error) {
       if (isAbort(error) || !this.loads.isCurrent(request)) return false;
-      this.loads.complete(request);
       this.loading = undefined;
       this.error = `Could not open ${versionLabel(version)}: ${message(error)}${this.shown ? ` ${versionLabel(this.shown.version)} is still shown.` : ""}`;
       this.retryVersion = versionId;
       this.renderChrome();
+      this.workbench?.targetChanged();
       return false;
+    } finally {
+      this.loads.complete(request);
     }
   }
 
@@ -261,7 +273,8 @@ export class ProjectController implements ReviewWorkbenchHost {
       kind: versions.project.kind,
       versions,
       version: shown.version,
-      editable: versions.project.editable && shown.version.current,
+      editable: versions.project.editable && shown.version.current && !this.loading,
+      loading: this.loading !== undefined,
       views: shown.views,
       report: shown.report,
     };
@@ -297,15 +310,16 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   async loadVersion(versionId: string): Promise<boolean> {
     if (!findVersion(this.versions, versionId)) await this.refreshVersions();
-    return this.load(versionId);
+    return this.viewVersion(versionId);
   }
 
-  async refreshVersions(): Promise<void> {
+  async refreshVersions(openLatest = false): Promise<ProjectVersions | undefined> {
     const versions = this.versions;
-    if (!versions) return;
+    if (!versions || this.workbench?.isSaving) return undefined;
     try {
       const next = checkProjectVersions(await this.workspace.listVersions(versions.project.id));
-      if (this.versions !== versions) return;
+      if (this.versions !== versions || this.workbench?.isSaving) return undefined;
+      if (next.project.id !== versions.project.id) throw new Error("The workspace returned another project's versions.");
       this.versions = next;
       const shown = this.shown && findVersion(next, this.shown.version.id);
       if (this.shown && shown) this.shown = { ...this.shown, version: shown };
@@ -313,9 +327,13 @@ export class ProjectController implements ReviewWorkbenchHost {
       this.error = undefined;
       this.renderChrome();
       this.workbench?.targetChanged();
+      if (openLatest && !await this.viewVersion(currentVersion(next).id)) return undefined;
+      return next;
     } catch (error) {
+      if (this.versions !== versions) return undefined;
       this.error = `Could not reload the version list: ${message(error)}`;
       this.renderChrome();
+      return undefined;
     }
   }
 
@@ -410,10 +428,14 @@ export class ProjectController implements ReviewWorkbenchHost {
       error: this.error,
       notice: this.notice,
       riskSummaries: this.summaries(versions.project.id),
-      unsaved: this.workbench?.unsavedCount ?? 0,
+      unsaved: this.workbench?.unsavedForProject(versions.project.id) ?? 0,
       saving: this.workbench?.isSaving ?? false,
     });
   }
+}
+
+function keptDrafts(name: string, count: number): string {
+  return `${name} has ${count} unsaved ${count === 1 ? "change" : "changes"} kept until you quit tmodel. Reopen the project to recover them.`;
 }
 
 /** The version list after a save when the workspace cannot list it: the saved version is current. */

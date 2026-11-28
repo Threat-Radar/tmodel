@@ -39,7 +39,7 @@ export class RouteDraft {
 }
 
 export function routeKey(threatId: string, routeId: string): string {
-  return `${threatId}\u0000${routeId}`;
+  return JSON.stringify([threatId, routeId]);
 }
 
 /** The reviewer's own review of an assertion: the one a save corrects. */
@@ -252,10 +252,36 @@ export function clearSaved(draft: RouteDraft, saved: RouteDraft): void {
   }
 }
 
-export function snapshot(draft: RouteDraft): RouteDraft {
+/** Copies only the input actually submitted, excluding omitted draft entries. */
+export function snapshot(draft: RouteDraft, request: SaveRequest): RouteDraft {
   const copy = new RouteDraft(draft.threatId, draft.routeId, draft.baseRevision);
-  for (const [id, entry] of draft.reviews) copy.reviews.set(id, { ...entry });
-  for (const [id, rating] of draft.feasibility) copy.feasibility.set(id, rating);
-  for (const [id, changed] of draft.impacts) copy.impacts.set(id, new Map(changed));
+  for (const { assertion_id: id } of request.reviews ?? []) {
+    copy.reviews.set(id, { ...draft.reviews.get(id) });
+  }
+  for (const { attack_path_id: id, rating } of request.feasibility ?? []) copy.feasibility.set(id, rating);
+  for (const { risk_score_id: id, values } of request.impacts ?? []) {
+    copy.impacts.set(id, new Map(IMPACT_CATEGORIES.flatMap((category) =>
+      category in values ? [[category, values[category] ?? null] as const] : [])));
+  }
   return copy;
+}
+
+/** Checks the submitted values against the first revision after the expected revision. */
+export function recordsSave(context: ReviewContext, reviewerId: string, request: SaveRequest): boolean {
+  return context.reviewer_id === reviewerId
+    && (request.reviews ?? []).every((update) => {
+      const review = ownReview(context, update.assertion_id);
+      return review !== undefined
+        && (update.review_id === undefined || review.id === update.review_id)
+        && review.review_status === update.verdict
+        && review.justification === update.rationale
+        && (update.annotation === undefined || review.description === update.annotation);
+    })
+    && (request.feasibility ?? []).every((update) => context.attack_paths.some((path) =>
+      path.id === update.attack_path_id && path.attack_feasibility === update.rating))
+    && (request.impacts ?? []).every((update) => context.risk_scores.some((score) =>
+      score.id === update.risk_score_id && score.damage_scenario === update.damage_scenario_id
+      && score.for_stakeholder === update.stakeholder_id
+      && IMPACT_CATEGORIES.every((category) => !(category in update.values)
+        || (score.impact[category] ?? null) === update.values[category])));
 }

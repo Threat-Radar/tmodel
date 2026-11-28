@@ -20,6 +20,11 @@
 
 .project-mock-banner { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: 1px dashed var(--warning-border); border-radius: var(--radius-control); background: var(--warning-bg); color: var(--warning-text); font-size: 0.76rem; font-weight: var(--weight-semibold); }
 
+.workspace-project-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.workspace-project-actions[hidden] { display: none; }
+.workspace-project-status { flex-basis: 100%; margin: 0; color: var(--text-secondary); font-size: 0.76rem; }
+.workspace-project-status:empty { position: absolute; }
+
 /* The project view: header, side navigation, then the shown view. */
 .app-shell.is-project { display: grid; grid-template-columns: minmax(9.5rem, 12.5rem) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); column-gap: var(--space-4); }
 .app-shell.is-project > :is(.preview-banner, .project-mock-banner, .app-header, .project-bar) { grid-column: 1 / -1; }
