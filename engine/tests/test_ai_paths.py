@@ -9,6 +9,7 @@ none.
 
 from __future__ import annotations
 
+import copy
 import functools
 import json
 import os
@@ -23,7 +24,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine import ai_paths, cli, import_sbom, propose
+from engine import ai_paths, cli, import_sbom, model_workspace, propose
 from engine.api import server
 from engine.api.ai_routes import AiRoutes, AiService, install_ai_routes
 from engine.api.server import EngineHandler, make_server
@@ -34,6 +35,15 @@ from engine.llm import LlmError, Ollama
 FIXTURES = Path(__file__).parent / "fixtures" / "sbom-import"
 MODEL = "qwen3.5:9b"
 DIGEST = "56671c2ab938" + "0" * 52
+# How Ollama lists a cloud model under a local name (`remote_model`, `remote_host`): its
+# local entry holds no weights. Illustrative; the field names are Ollama's.
+CLOUD_ENTRY = {
+    "name": MODEL,
+    "digest": "c" * 64,
+    "size": 384,
+    "remote_model": "gpt-oss:120b",
+    "remote_host": "https://ollama.com:443",
+}
 ORIGIN = "tauri://localhost"
 
 
@@ -125,9 +135,10 @@ def good_answer(schema):
 class FakeOllama:
     """A local server answering /api/version, /api/tags and /api/chat."""
 
-    def __init__(self, answers=None, installed=True):
+    def __init__(self, answers=None, installed=True, entry=None):
         self.answers = list(answers or [])  # each: a callable(schema) -> answer, or a dict
         self.installed = installed
+        self.entry = entry or {"name": MODEL, "digest": DIGEST, "size": 6550000000}
         self.requests = []
         fake = self
 
@@ -147,8 +158,7 @@ class FakeOllama:
                 if self.path == "/api/version":
                     self._send(200, {"version": "0.33.2"})
                 elif self.path == "/api/tags":
-                    models = [{"name": MODEL, "digest": DIGEST, "size": 6550000000}]
-                    self._send(200, {"models": models if fake.installed else []})
+                    self._send(200, {"models": [fake.entry] if fake.installed else []})
                 else:
                     self._send(404, {"error": "not found"})
 
@@ -156,6 +166,9 @@ class FakeOllama:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.requests.append(body)
                 answer = fake.answers.pop(0) if fake.answers else good_answer
+                if isinstance(answer, dict) and "__reply__" in answer:  # Ollama's whole reply
+                    self._send(200, answer["__reply__"])
+                    return
                 if isinstance(answer, tuple):  # (raw content, done_reason)
                     content, done = answer
                 else:
@@ -232,6 +245,7 @@ def test_status_names_the_installed_model(ollama):
     assert status["model"] == {
         "name": MODEL,
         "installed": True,
+        "local": True,
         "digest": DIGEST,
         "size_bytes": 6550000000,
     }
@@ -741,6 +755,7 @@ def build_contract():
     clock = lambda: dt.datetime(2026, 11, 28, 9, 0, tzinfo=dt.UTC)  # noqa: E731
     fake = FakeOllama([contract_answer])
     missing = FakeOllama(installed=False)
+    remote = FakeOllama(entry=CLOUD_ENTRY)
     failing = FakeOllama([{"paths": []}] * 3)
     servers = []
     try:
@@ -753,12 +768,14 @@ def build_contract():
         ready = start(AiService(llm=fake.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
         off = start(None)
         absent = start(AiService(llm=missing.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
+        cloud = start(AiService(llm=remote.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
         busy_service = AiService(llm=fake.llm(), catalogs=CONTRACT_CATALOGS, clock=clock)
         busy = start(busy_service)
         bad = start(AiService(llm=failing.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
         e = out["examples"]
         e["status_ready"] = _exchange(ready, "GET", "/ai/status")
         e["status_model_missing"] = _exchange(absent, "GET", "/ai/status")
+        e["status_model_not_local"] = _exchange(cloud, "GET", "/ai/status")
         e["status_not_enabled"] = _exchange(off, "GET", "/ai/status")
         e["attack_paths"] = _exchange(ready, "POST", "/ai/attack-paths", request)
         e["error_not_enabled"] = _exchange(off, "POST", "/ai/attack-paths", request)
@@ -781,7 +798,7 @@ def build_contract():
         for httpd in servers:
             httpd.shutdown()
             httpd.server_close()
-        for f in (fake, missing, failing):
+        for f in (fake, missing, remote, failing):
             f.close()
     text_out = json.dumps(out, indent=1, ensure_ascii=False) + "\n"
     text_out = re.sub(r"http://127\.0\.0\.1:\d+", "http://127.0.0.1:11434", text_out)
@@ -796,3 +813,470 @@ def test_the_contract_examples_are_what_the_routes_answer():
         "engine/examples/ai-proposals/contract.json is stale: after an agreed change, run "
         "TMODEL_UPDATE_FIXTURES=1 pytest tests/test_ai_paths.py"
     )
+
+
+# kriishnaa-18's review of #303 --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["gemma4:cloud", "gpt-oss:120b-cloud", "Qwen3-Coder:480B-CLOUD"])
+def test_a_cloud_model_name_is_refused_before_any_call(name):
+    with pytest.raises(ValueError, match="Ollama's servers"):
+        Ollama(model=name)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        CLOUD_ENTRY,
+        {"name": MODEL, "digest": DIGEST, "size": 6550000000, "remote_host": "https://x:443"},
+        {"name": MODEL, "digest": DIGEST, "size": 6550000000, "remote_model": "big:1t"},
+        {"name": MODEL, "digest": DIGEST, "size": 384},  # a cloud model copied to this name
+        {"name": MODEL, "digest": DIGEST},
+    ],
+    ids=["cloud", "remote host", "remote model", "no weights", "no size"],
+)
+def test_a_model_that_is_not_on_this_machine_is_not_ready(entry):
+    fake = FakeOllama(entry=entry)
+    try:
+        status = fake.llm().status()
+        assert (status["ready"], status["reason"]) == (False, "model_not_local")
+        assert status["model"]["installed"] and status["model"]["local"] is False
+        assert "Ollama's servers" in fake.llm().setup_steps("model_not_local")[0]
+    finally:
+        fake.close()
+
+
+def test_a_draft_never_sends_the_model_to_a_model_that_is_not_local(model_text):
+    fake = FakeOllama(entry=CLOUD_ENTRY)
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(model_text, fake)
+        assert exc.value.code == "ai_unavailable" and exc.value.problems == ["model_not_local"]
+        assert fake.requests == []  # no prompt, so none of the product's data, was sent
+    finally:
+        fake.close()
+
+
+def test_a_chat_checks_again_just_before_it_sends(ollama):
+    llm = ollama.llm()
+    assert llm.status()["ready"]
+    ollama.entry = CLOUD_ENTRY  # the model is swapped for a cloud one after the status
+    with pytest.raises(LlmError) as exc:
+        llm.chat_json("components and CVEs", {"type": "object"})
+    assert exc.value.code == "model_not_local" and ollama.requests == []
+
+
+def test_the_route_says_how_to_use_a_local_model(model_text):
+    fake = FakeOllama(entry=CLOUD_ENTRY)
+    httpd, base = serve_ai(AiService(llm=fake.llm(), catalogs=CATALOGS))
+    try:
+        status, _, body = call(base, "/ai/attack-paths", {"model_text": model_text})
+        assert (status, body["error"]["code"]) == (503, "ai_unavailable")
+        assert body["error"]["problems"] == ["model_not_local"]
+        assert "Ollama's servers" in body["error"]["setup"][0]
+        assert fake.requests == []
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        fake.close()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"party_kind": "person", "name": "A reviewer"},
+        {"party_kind": "software_agent", "name": "Another tool"},
+    ],
+    ids=["person", "another agent"],
+)
+def test_a_party_that_has_the_agents_id_is_never_credited(model_text, ollama, other):
+    agent = ai_paths.agent_party(MODEL)["id"]
+    doc = yaml.safe_load(model_text)
+    doc["parties"].append({"id": agent, **other})
+    drafted = yaml.safe_load(run_draft(yaml.safe_dump(doc, sort_keys=False), ollama).model_text)
+    parties = {p["id"]: p for p in drafted["parties"]}
+    assert parties[agent] == {"id": agent, **other}  # left as it was
+    new = parties[f"{agent}-2"]
+    assert new["party_kind"] == "software_agent" and new["name"].startswith(MODEL)
+    ai = [a for a in drafted["assertions"] if a["id"] not in {x["id"] for x in doc["assertions"]}]
+    assert ai and {a["asserted_by"] for a in ai} == {f"{agent}-2"}
+
+
+MALFORMED = [
+    [1, 2],
+    "paths",
+    {"paths": "x"},
+    {"paths": [1, None, "s", []]},
+    {"paths": [{"name": ["x"], "threat": 5, "damage": None, "steps": [None, 3]}]},
+    {"paths": [{"name": "a", "threat": "b", "damage": "c", "steps": "s"}]},
+    {
+        "paths": [
+            {
+                "name": "a",
+                "threat": "b",
+                "damage": "c",
+                "steps": [
+                    {"exploits": ["C1 W1"], "name": "x"},
+                    {"exploits": {"k": 1}, "name": "y"},
+                ],
+            }
+        ]
+    },
+    {
+        "paths": [
+            {
+                "name": "\u0000\u0001",
+                "threat": "\u200b",
+                "damage": "c",
+                "steps": [{"exploits": 7, "name": "\u0000"}, {"name": None}],
+            }
+        ]
+    },
+]
+
+
+@pytest.mark.parametrize("answer", MALFORMED, ids=[f"shape-{i}" for i in range(len(MALFORMED))])
+def test_a_malformed_answer_is_refused_and_never_breaks_the_draft(model_text, answer):
+    fake = FakeOllama([answer] * ai_paths.MAX_ATTEMPTS)
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(model_text, fake)
+        assert exc.value.code == "generation_failed" and exc.value.problems
+    finally:
+        fake.close()
+
+
+def test_any_answer_shape_is_checked_without_an_error(model_text):
+    # Random answers built from the real choices and odd values: check_answer never
+    # raises, and to_patch accepts every answer check_answer lets through.
+    import random
+
+    doc = yaml.safe_load(model_text)
+    ctx = ai_paths.build_context(doc, CATALOGS)
+    rng = random.Random(7)
+    choices = list(ctx.choices)
+    odd = [None, 0, -1, 2.5, True, "", " ", "\u0000", "x" * 300, [], {}, ["C1"], {"a": 1}]
+
+    def value(depth=0):
+        roll = rng.random()
+        if roll < 0.3:
+            return rng.choice(choices)
+        if roll < 0.55 or depth > 2:
+            return rng.choice(odd)
+        if roll < 0.8:
+            return [value(depth + 1) for _ in range(rng.randint(0, 5))]
+        return {k: value(depth + 1) for k in rng.sample(["name", "exploits", "x"], 2)}
+
+    def step():
+        if rng.random() < 0.15:
+            return value()
+        return {
+            "exploits": value() if rng.random() < 0.3 else rng.choice(choices),
+            "name": value() if rng.random() < 0.3 else "Step",
+        }
+
+    def path():
+        if rng.random() < 0.1:
+            return value()
+        fields = {
+            k: (value() if rng.random() < 0.3 else f"{k} text")
+            for k in ("name", "threat", "damage")
+        }
+        return {**fields, "steps": [step() for _ in range(rng.randint(0, 5))]}
+
+    accepted = 0
+    for _ in range(400):
+        answer = {"paths": [path() for _ in range(rng.randint(0, 4))]}
+        if rng.random() < 0.05:
+            answer = value()
+        problems, _ = ai_paths.check_answer(answer, ctx, ai_paths.MAX_PATHS)
+        if not problems:
+            accepted += 1
+            ai_paths.to_patch(answer, ctx, doc, model=MODEL, digest=DIGEST, target="m.yaml")
+    assert accepted  # some answers passed, so to_patch ran on them
+
+
+def _layouts(text):
+    doc = yaml.safe_load(text)
+    return {
+        "imported": text,
+        "saved project version": model_workspace._dump(doc).decode("utf-8"),
+        "JSON": json.dumps(doc, indent=1),
+        "flow lists": yaml.safe_dump(doc, default_flow_style=None, sort_keys=False, width=60),
+        "commented saved version": "# a note on the model\n\n"
+        + model_workspace._dump(doc).decode("utf-8"),
+        "byte order mark and document start": "\ufeff# a note on the model\n---\n"
+        + model_workspace._dump(doc).decode("utf-8"),
+    }
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "imported",
+        "saved project version",
+        "JSON",
+        "flow lists",
+        "commented saved version",
+        "byte order mark and document start",
+    ],
+)
+def test_a_draft_keeps_every_record_whatever_the_layout(model_text, ollama, layout):
+    # kriishnaa-18's review: on a saved project version the text edit wrote invalid YAML.
+    text = _layouts(model_text)[layout]
+    before = yaml.safe_load(text)
+    drafted = run_draft(text, ollama)
+    after = yaml.safe_load(drafted.model_text)  # reads back
+    assert set(before) <= set(after)
+    for key, value in before.items():
+        if isinstance(value, list):
+            assert after[key][: len(value)] == value, key  # every record, in order, unchanged
+        else:
+            assert after[key] == value, key
+    added = {k: after[k][len(before.get(k) or []) :] for k in after}
+    assert added["attack_paths"] and added["assertions"]
+    if layout == "commented saved version":
+        assert drafted.model_text.startswith("# a note on the model\n")
+    if layout == "byte order mark and document start":
+        assert drafted.model_text.startswith("# a note on the model\n---\n")
+    if layout == "imported":  # the importer's own layout is edited in place: comments stay
+        assert drafted.model_text.startswith(model_text.split("\n", 1)[0])
+        assert drafted.model_text.startswith(
+            model_text.rstrip("\n").rsplit("\nassertions:", 1)[0][:200]
+        )
+
+
+def test_a_model_that_would_not_read_back_is_refused(monkeypatch):
+    # No model PyYAML reads is known to fail this; the check still stands in front of
+    # the answer, so a writer that went wrong would never hand back a damaged model.
+    text = "components:\n- id: component:a\n"  # PyYAML's layout: the edit cannot be used
+    record = {"objects": {"components": [{"id": "component:b"}]}, "assertions": []}
+    assert ai_paths.merged_text(text, yaml.safe_load(text), record)  # rewritten whole
+    monkeypatch.setattr(ai_paths, "_dump", lambda doc: "components: [\n")
+    with pytest.raises(ai_paths.AiError) as exc:
+        ai_paths.merged_text(text, yaml.safe_load(text), record)
+    assert exc.value.code == "validation_error"
+
+
+def test_a_collection_that_is_not_a_list_is_refused():
+    text = "assertions:\n  a: 1\n"
+    record = {"objects": {}, "assertions": [{"id": "assertion:x"}]}
+    with pytest.raises(ai_paths.AiError, match="assertions is not a list"):
+        ai_paths.merged_text(text, yaml.safe_load(text), record)
+
+
+def test_save_redraft_and_review_keep_every_record(model_text, ollama, tmp_path):
+    # Generation, saving as a project version, a second draft on the saved version, and
+    # a person's acceptance or rejection, which alone decides the review state (#269).
+    from workspace_support import Clock, Tokens, projects
+
+    from engine.model_workspace import ProjectWorkspace
+    from engine.paths import enumerate_paths
+    from engine.risk_routes import rated_routes
+
+    source = tmp_path / "im-alpine.yaml"
+    source.write_text(model_text, encoding="utf-8")
+    workspace = ProjectWorkspace(schema_check=False, clock=Clock(), token=Tokens())
+    opened = workspace.open_file(source)
+    folder = projects(tmp_path) / "Alpine"
+    model_id = workspace.create_project(folder, model_id=opened["model_id"])["model_id"]
+
+    def current():
+        state = workspace.open_model(model_id)
+        return state["revision"], state["document"]
+
+    def saved_text():  # the file the workspace wrote for the newest version
+        written = [p for p in folder.rglob("*.yaml") if p.name != model_workspace.ORIGINAL]
+        return max(written, key=lambda p: p.stat().st_mtime_ns).read_text(encoding="utf-8")
+
+    revision, original = current()
+    first = run_draft(model_text, ollama)  # the import, as the app first drafts on it
+    workspace.save_version(model_id, revision, yaml.safe_load(first.model_text), "AI proposals 1")
+    revision, after_first = current()
+    second = run_draft(saved_text(), ollama)  # PyYAML's layout, as the project stores it
+    workspace.save_version(model_id, revision, yaml.safe_load(second.model_text), "AI proposals 2")
+    _, final = current()
+
+    for earlier in (original, after_first):
+        for key, items in earlier.items():
+            if isinstance(items, list):
+                assert final[key][: len(items)] == items, key
+    ids = [o["id"] for items in final.values() if isinstance(items, list) for o in items]
+    assert len(ids) == len(set(ids))  # no id used twice across the two drafts
+    agent = ai_paths.agent_party(MODEL)["id"]
+    assert [p["id"] for p in final["parties"]].count(agent) == 1  # one agent, reused
+
+    path = next(p for p in final["attack_paths"] if p["id"].startswith("attack-path:ai-"))
+    link = next(
+        a
+        for a in final["assertions"]
+        if a["predicate"] == "realizes_threat" and a["subject"] == path["id"]
+    )
+    threat = link["object"]
+
+    def review_of(doc):
+        graph = AttackGraph.from_dict(doc)
+        return [r.review for r in enumerate_paths(graph, threat) if r.authored_path == path["id"]]
+
+    assert review_of(final) and not any(r.reviewed for r in review_of(final))  # a proposal
+    ratings = {p["id"]: p.get("attack_feasibility") for p in final["attack_paths"]}
+    routes = rated_routes(AttackGraph.from_dict(final), threat, ratings)
+    assert routes and all("feasibility_missing" in r["problems"] for r in routes)  # no risk yet
+
+    def reviewed(verdict, justification="Checked against the scan."):
+        doc = copy.deepcopy(final)
+        doc["parties"].append(
+            {"id": "party:reviewer", "name": "A reviewer", "party_kind": "person"}
+        )
+        for a in doc["assertions"]:
+            if a["id"] == link["id"]:
+                a["assertion_status"] = verdict
+        doc.setdefault("reviews", []).append(
+            {
+                "id": "review:ai-path",
+                "reviews": link["id"],
+                "reviewer": "party:reviewer",
+                "review_status": verdict,
+                "justification": justification,
+            }
+        )
+        return doc
+
+    assert all(r.reviewed for r in review_of(reviewed("accepted")))
+    assert not any(r.reviewed for r in review_of(reviewed("accepted", justification=" ")))
+    rejected = review_of(reviewed("rejected"))
+    assert rejected and not any(r.reviewed for r in rejected)
+    assert {r.review_status for r in rejected} == {"rejected"}
+
+
+# The second Claude Code review of these fixes -----------------------------------------------
+
+
+def test_the_client_never_goes_through_a_proxy(monkeypatch, ollama):
+    # urllib sends even a loopback request to a proxy set in the environment or the
+    # system settings; the prompt holds the product's components and CVEs.
+    seen = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            seen.append(self.path)
+            self.send_response(502)
+            self.end_headers()
+
+        do_POST = do_GET  # noqa: N815
+
+    proxy = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{proxy.server_address[1]}")
+        for name in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        llm = ollama.llm()
+        assert llm.status()["ready"]
+        ollama.answers = [{"paths": []}]
+        assert llm.chat_json("components and CVEs", {"type": "object"})[0] == {"paths": []}
+        assert seen == [] and len(ollama.requests) == 1  # straight to Ollama
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+
+
+def test_a_model_that_fails_the_checks_is_refused_before_any_prompt(model_text):
+    doc = yaml.safe_load(model_text)
+    doc["assertions"].append(
+        {
+            "id": "assertion:dangling",
+            "subject": "component:nowhere",
+            "predicate": "propagates_to",
+            "object": "component:elsewhere",
+            "assertion_status": "proposed",
+            "asserted_by": "party:grype",
+        }
+    )
+    fake = FakeOllama()
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(yaml.safe_dump(doc, sort_keys=False), fake)
+        assert exc.value.code == "validation_error" and exc.value.problems
+        assert fake.requests == []  # three runs of the model would have been for nothing
+    finally:
+        fake.close()
+
+
+def _odd(model_text, change):
+    doc = yaml.safe_load(model_text)
+    change(doc)
+    return yaml.safe_dump(doc, sort_keys=False)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda t: _odd(t, lambda d: d.update(parties=5)),
+        lambda t: _odd(t, lambda d: d.update(components=5)),
+        lambda t: _odd(t, lambda d: d["components"][0].pop("id")),
+        lambda t: _odd(t, lambda d: d.update(attack_patterns=[{"catalog_ref": "CAPEC-1"}])),
+        lambda t: _odd(t, lambda d: d["assertions"][0].update(object=["a", "b"])),
+        lambda t: t + "# \ud800\n",
+        lambda t: t + "deep: " + "[" * 1200 + "]" * 1200 + "\n",
+        lambda t: model_workspace._dump(yaml.safe_load(t)).decode() + "extra: !!omap [{a: 1}]\n",
+    ],
+    ids=[
+        "parties a number",
+        "components a number",
+        "a component without an id",
+        "a pattern without an id",
+        "an assertion's object a list",
+        "a lone surrogate",
+        "nesting 1200 deep",
+        "flush-left lists and an !!omap",
+    ],
+)
+def test_an_odd_model_is_refused_before_any_prompt(model_text, make):
+    fake = FakeOllama()
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(make(model_text), fake)
+        assert exc.value.code == "validation_error" and fake.requests == []
+    finally:
+        fake.close()
+
+
+def test_the_route_refuses_a_lone_surrogate_as_a_bad_request(routes):
+    raw = b'{"model_text": "components: []\\n# \\ud800"}'
+    status, _, body = call(routes, "/ai/attack-paths", raw=raw)
+    assert (status, body["error"]["code"]) == (422, "validation_error")
+
+
+def test_a_reply_that_is_not_ollamas_shape_is_refused(ollama):
+    ollama.answers = [{"__reply__": {"message": "not an object", "done_reason": "stop"}}]
+    with pytest.raises(LlmError) as exc:
+        ollama.llm().chat_json("x", {"type": "object"})
+    assert exc.value.code == "bad_answer"
+
+
+def test_the_status_when_off_says_what_setting_is_refused(monkeypatch):
+    monkeypatch.setenv("TMODEL_AI_MODEL", "gemma4:cloud")
+    httpd, base = serve_ai(None)
+    try:
+        status, _, body = call(base, "/ai/status")
+        assert (status, body["reason"]) == (200, "not_enabled")
+        assert "Ollama's servers" in body["setup"][0]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_an_earlier_drafts_agent_is_reused_wherever_it_is(model_text, ollama):
+    agent = ai_paths.agent_party(MODEL)
+    doc = yaml.safe_load(model_text)
+    doc["parties"].append({**agent, "id": agent["id"] + "-2"})  # the base id is free now
+    drafted = yaml.safe_load(run_draft(yaml.safe_dump(doc, sort_keys=False), ollama).model_text)
+    ids = [p["id"] for p in drafted["parties"]]
+    assert agent["id"] not in ids and ids.count(agent["id"] + "-2") == 1
+    new = [a for a in drafted["assertions"] if a["id"] not in {x["id"] for x in doc["assertions"]}]
+    assert {a["asserted_by"] for a in new} == {agent["id"] + "-2"}

@@ -60,7 +60,7 @@ class AiService:
 
     def status(self) -> dict[str, Any]:
         out = {"enabled": True, **self.llm.status()}
-        out["setup"] = None if out["ready"] else self.llm.setup_steps()
+        out["setup"] = None if out["ready"] else self.llm.setup_steps(out["reason"])
         return out
 
     def attack_paths(self, request: Mapping[str, Any]) -> dict[str, Any]:
@@ -94,14 +94,25 @@ class AiService:
 
 
 def _not_enabled_status() -> dict[str, Any]:
-    llm = Ollama()
+    start = "Start the engine with: tmodel serve --enable-ai"
+    try:
+        llm = Ollama()
+    except ValueError as exc:  # a TMODEL_OLLAMA_URL or TMODEL_AI_MODEL the engine refuses
+        return {
+            "enabled": False,
+            "ready": False,
+            "reason": "not_enabled",
+            "ollama": {"url": None, "running": None, "version": None},
+            "model": {"name": None, "installed": None},
+            "setup": [f"Change the engine's settings: {exc}.", start],
+        }
     return {
         "enabled": False,
         "ready": False,
         "reason": "not_enabled",
         "ollama": {"url": llm.url, "running": None, "version": None},
         "model": {"name": llm.model, "installed": None},
-        "setup": ["Start the engine with: tmodel serve --enable-ai", *llm.setup_steps()],
+        "setup": [start, *llm.setup_steps()],
     }
 
 
@@ -164,7 +175,8 @@ class AiRoutes:
             if exc.problems:
                 body["problems"] = exc.problems[:20]
             if exc.code == "ai_unavailable" and self.ai is not None:
-                body["setup"] = self.ai.llm.setup_steps()
+                reason = exc.problems[0] if exc.problems else None
+                body["setup"] = self.ai.llm.setup_steps(reason)
             return ERROR_STATUS.get(exc.code, 503), {"error": body}
         except Exception:  # never a traceback or a path in the answer
             return 500, INTERNAL_ERROR

@@ -37,7 +37,7 @@ from typing import Any
 import yaml
 
 from engine import accept, core, propose
-from engine.llm import LlmError, Ollama
+from engine.llm import READY_MESSAGES, LlmError, Ollama
 
 PROMPT_VERSION = "attack-paths/v1"
 MAX_PATHS = 10
@@ -341,11 +341,16 @@ def check_answer(answer: Any, ctx: Context, max_paths: int) -> tuple[list[str], 
             continue
         keys = []
         for m, step in enumerate(steps, 1):
-            if not isinstance(step, dict) or step.get("exploits") not in ctx.choices:
+            exploits = step.get("exploits") if isinstance(step, dict) else None
+            if not isinstance(exploits, str) or exploits not in ctx.choices:
                 problems.append(f"{where}, step {m}: exploits is not one of the choices")
                 continue
             name = step.get("name")
-            if not isinstance(name, str) or not name.strip() or len(name) > TEXT_LIMIT:
+            if (
+                not isinstance(name, str)
+                or not _one_line(name, TEXT_LIMIT + 1).strip()
+                or len(name) > TEXT_LIMIT
+            ):
                 problems.append(
                     f"{where}, step {m}: give a name of at most {TEXT_LIMIT} characters"
                 )
@@ -382,6 +387,29 @@ def agent_party(model: str) -> dict[str, Any]:
     }
 
 
+def _agent_party_id(doc: Mapping[str, Any], party: Mapping[str, Any], taken: set[str]) -> str:
+    """The id of the agent's Party: an existing Party is used only when it is this same
+    software agent (its kind and name), so a person or another agent who happens to
+    have the id is never credited with the model's Assertions (kriishnaa-18's review);
+    otherwise the first free id after it, `party:ai-<model>-2` and so on. An earlier
+    draft's agent is reused at whatever id it was given."""
+    base = str(party["id"])
+    own = re.compile(rf"{re.escape(base)}(?:-(\d+))?")
+    reusable = [
+        (int(match.group(1) or 1), p["id"])
+        for p in doc.get("parties") or []
+        if (match := own.fullmatch(str(p.get("id"))))
+        and p.get("party_kind") == party["party_kind"]
+        and p.get("name") == party["name"]
+    ]
+    if reusable:
+        return min(reusable)[1]
+    candidate, n = base, 2
+    while candidate in taken:
+        candidate, n = f"{base}-{n}", n + 1
+    return candidate
+
+
 def to_patch(
     answer: Mapping[str, Any],
     ctx: Context,
@@ -404,7 +432,9 @@ def to_patch(
         "attack_steps": [],
         "attack_paths": [],
     }
+    party = {**party, "id": _agent_party_id(doc, party, taken)}
     if party["id"] not in taken:
+        taken.add(party["id"])
         add = {"parties": [party], **add}
     assertions: list[dict[str, Any]] = []
     pattern_ids = {
@@ -518,6 +548,142 @@ def to_patch(
     }
 
 
+class _Dumper(yaml.SafeDumper):
+    def ignore_aliases(self, data: Any) -> bool:
+        return True  # shared values in full, as a saved project version is written
+
+
+def _dump(doc: Mapping[str, Any]) -> str:
+    return yaml.dump(
+        dict(doc),
+        Dumper=_Dumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        width=2**31 - 1,  # no folded lines: each value reads back as written
+    )
+
+
+def _header(text: str) -> str:
+    """The comment lines a model file starts with, such as the importer's header, past
+    a byte order mark and with a `---` document start among them."""
+    lines: list[str] = []
+    for line in text.lstrip("\ufeff").splitlines():
+        start = line.rstrip() == "---" and "---" not in lines
+        if line.startswith("#") or not line.strip() or start:
+            lines.append("---" if start else line)
+        else:
+            break
+    return "\n".join(lines).rstrip() + "\n" if any(lines) else ""
+
+
+def merged_text(model_text: str, doc: Mapping[str, Any], record: Mapping[str, Any]) -> str:
+    """The model with the proposals added, as text that reads back to exactly the
+    model's own records followed by the new ones (kriishnaa-18's review).
+
+    The text is edited in place when it can be, so its comments and layout stay. That
+    edit expects `  - id:` lists, as the importer and the examples write them; a saved
+    project version is written by PyYAML, whose lists are not indented, and another
+    writer may use other layouts. So the result is read back and compared with what it
+    must hold; when it differs, or the edit fails, the whole model is written again from
+    its records, with the comments it starts with. Raises AiError if even that would
+    not read back as it must."""
+    additions: dict[str, list[Any]] = {}
+    for coll, items in (record.get("objects") or {}).items():
+        additions.setdefault(coll, []).extend(items)
+    additions.setdefault("assertions", []).extend(record.get("assertions") or [])
+    expected = dict(doc)
+    for coll, items in additions.items():
+        if not items:
+            continue
+        if not isinstance(doc.get(coll) or [], list):
+            raise AiError("validation_error", f"The model's {coll} is not a list.")
+        expected[coll] = [*(doc.get(coll) or []), *items]
+
+    def reads_back(text: str) -> bool:
+        try:
+            return yaml.safe_load(text) == expected
+        except (yaml.YAMLError, RecursionError):
+            return False
+
+    try:
+        edited = accept.apply_text(
+            model_text,
+            {"objects": record.get("objects") or {}},
+            {"assertions": list(record.get("assertions") or [])},
+        )
+    except (accept.AcceptError, yaml.YAMLError, ValueError, KeyError, RecursionError):
+        edited = None
+    if edited is not None and reads_back(edited):
+        return edited
+    try:
+        rewritten = _header(model_text) + _dump(expected)
+    except (yaml.YAMLError, RecursionError, ValueError, TypeError):
+        rewritten = ""  # a value PyYAML cannot write, such as the pairs of !!omap
+    if not rewritten or not reads_back(rewritten):
+        raise AiError(
+            "validation_error",
+            "The model cannot be written back with the proposals as it was read, so "
+            "nothing was drafted.",
+        )
+    return rewritten
+
+
+# The collections a draft reads or adds to: each a list of objects with an id.
+COLLECTIONS = (
+    "parties",
+    "components",
+    "weaknesses",
+    "vulnerabilities",
+    "attack_patterns",
+    "damage_scenarios",
+    "threat_instances",
+    "attack_steps",
+    "attack_paths",
+    "assertions",
+)
+ADDED = ("parties", *COLLECTIONS[4:9])  # the collections a draft adds objects to
+
+
+def check_model(model_text: str, doc: Mapping[str, Any]) -> None:
+    """Refuse, before any prompt, a model a draft could not be added to: one whose
+    collections are not lists of objects with ids, that fails the checks a proposal
+    must pass (they would refuse every answer: three runs of the local LLM for
+    nothing), or that could not be written back with new objects in it (a dry run of
+    merged_text). Raises AiError."""
+    for coll in COLLECTIONS:
+        items = doc.get(coll)
+        if items is None:
+            continue
+        if not isinstance(items, list) or not all(
+            isinstance(o, dict) and isinstance(o.get("id"), str) and o["id"] for o in items
+        ):
+            raise AiError(
+                "validation_error", f"The model's {coll} must be a list of objects with ids."
+            )
+    for a in doc.get("assertions") or []:
+        for key in ("subject", "predicate", "object"):
+            if a.get(key) is not None and not isinstance(a[key], str):
+                raise AiError("validation_error", f"{a['id']}: its {key} must be text.")
+    try:
+        propose.validate(doc, propose.model_kind("model.yaml"), {})
+    except propose.ProposalError as exc:
+        problems = [line.strip() for line in str(exc).splitlines()[1:] or [str(exc)]]
+        raise AiError(
+            "validation_error",
+            "The model fails the checks a proposal must pass, so nothing was asked of the "
+            "local LLM. Fix these first.",
+            problems,
+        ) from exc
+    taken = set(propose._ids(doc))
+    placeholders = {coll: [{"id": _free(f"{coll}:ai-dry-run", taken)}] for coll in ADDED}
+    merged_text(
+        model_text,
+        doc,
+        {"objects": placeholders, "assertions": [{"id": _free("assertion:ai-dry-run", taken)}]},
+    )
+
+
 @dataclass
 class Draft:
     model_text: str
@@ -575,14 +741,19 @@ def draft(
     """The model with the LLM's attack paths added as proposals. Raises AiError."""
     if not isinstance(max_paths, int) or not 1 <= max_paths <= MAX_PATHS:
         raise AiError("validation_error", f"max_paths must be between 1 and {MAX_PATHS}.")
-    if len(model_text.encode("utf-8")) > MAX_MODEL_BYTES:
+    try:
+        size = len(model_text.encode("utf-8"))
+    except UnicodeEncodeError as exc:  # a lone surrogate, which JSON can carry
+        raise AiError("validation_error", "The model's text is not valid Unicode.") from exc
+    if size > MAX_MODEL_BYTES:
         raise AiError("validation_error", "The model is too large to draft for.")
     try:
         doc = yaml.safe_load(model_text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError) as exc:
         raise AiError("validation_error", "The model is not YAML.") from exc
     if not isinstance(doc, dict):
         raise AiError("validation_error", "The model is not a mapping of collections.")
+    check_model(model_text, doc)  # before any prompt: what would fail anyway fails now
     llm = llm or Ollama()
     catalogs = catalogs or Catalogs()
     try:
@@ -599,7 +770,9 @@ def draft(
         )
     status = llm.status()
     if not status["ready"]:
-        raise AiError("ai_unavailable", "The local LLM is not ready.", [status["reason"]])
+        reason = status["reason"]
+        message = READY_MESSAGES[reason].format(model=llm.model, url=llm.url)
+        raise AiError("ai_unavailable", message, [reason])
     digest = str(status["model"].get("digest") or "")
     schema = answer_schema(ctx, max_paths)
     problems: list[str] = []
@@ -613,7 +786,7 @@ def draft(
             except LlmError as exc:
                 if exc.code == "generation_timeout":
                     raise AiError("generation_timeout", exc.message) from exc
-                if exc.code in ("ollama_not_running", "model_missing"):
+                if exc.code in READY_MESSAGES:  # not running, missing, or not local
                     raise AiError("ai_unavailable", exc.message, [exc.code]) from exc
                 problems = [exc.message]
                 continue
@@ -627,11 +800,7 @@ def draft(
             except propose.ProposalError as exc:
                 problems = [line.strip() for line in str(exc).splitlines()[1:] or [str(exc)]]
                 continue
-            text = accept.apply_text(
-                model_text,
-                {"objects": record["objects"]},
-                {"assertions": record["assertions"]},
-            )
+            text = merged_text(model_text, doc, record)
             return Draft(
                 model_text=text,
                 patch=patch,

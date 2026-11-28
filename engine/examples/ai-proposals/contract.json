@@ -20,6 +20,7 @@
     "model": {
      "name": "qwen3.5:9b",
      "installed": true,
+     "local": true,
      "digest": "56671c2ab9380000000000000000000000000000000000000000000000000000",
      "size_bytes": 6550000000
     },
@@ -49,6 +50,36 @@
     "setup": [
      "Install Ollama from https://ollama.com/download and open it.",
      "In Terminal, run: ollama pull qwen3.5:9b"
+    ]
+   }
+  },
+  "status_model_not_local": {
+   "request": {
+    "method": "GET",
+    "path": "/ai/status",
+    "body": null
+   },
+   "status": 200,
+   "answer": {
+    "enabled": true,
+    "ready": false,
+    "reason": "model_not_local",
+    "ollama": {
+     "url": "http://127.0.0.1:11434",
+     "running": true,
+     "version": "0.33.2"
+    },
+    "model": {
+     "name": "qwen3.5:9b",
+     "installed": true,
+     "local": false,
+     "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "size_bytes": 384
+    },
+    "setup": [
+     "qwen3.5:9b runs on Ollama's servers, not on this Mac, so the engine does not use it.",
+     "In Terminal, run: ollama pull qwen3.5:9b",
+     "Then start the engine with TMODEL_AI_MODEL=qwen3.5:9b (or leave it unset)."
     ]
    }
   },
@@ -186,7 +217,7 @@
    "answer": {
     "error": {
      "code": "ai_unavailable",
-     "message": "The local LLM is not ready.",
+     "message": "Ollama has no model 'qwen3.5:9b'.",
      "problems": [
       "model_missing"
      ],

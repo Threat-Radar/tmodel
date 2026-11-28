@@ -4,11 +4,19 @@ The engine talks only to an Ollama server on this machine: the URL must name a l
 host, so a model's prompt (a product's components, CVEs and CWEs) never leaves it. Two
 calls are used, both over Ollama's HTTP API:
 
-- `status()`: is Ollama running, and is the model installed (`GET /api/version`,
-  `GET /api/tags`)? It never raises; it says what is missing.
+- `status()`: is Ollama running, and is the model installed and on this machine
+  (`GET /api/version`, `GET /api/tags`)? It never raises; it says what is missing.
 - `chat_json(prompt, schema)`: one chat turn whose answer must fit `schema`, a JSON
   Schema that Ollama's `format` enforces while the model writes (`POST /api/chat`). The
   temperature is 0 and the seed fixed, so a draft can be repeated.
+
+Ollama can also run "cloud" models on ollama.com through the same local server, so a
+loopback URL alone would not keep a prompt here (kriishnaa-18's review of #303). A model
+is used only when it is local: its name has no `cloud` tag (`gemma4:cloud`,
+`gpt-oss:120b-cloud`), its entry in `/api/tags` names no `remote_host` or
+`remote_model` (the fields Ollama documents for a remote model), and it is at least
+1 MiB, as weights are (a cloud model's local entry holds none; this also catches one
+copied under a local name). `chat_json` checks again before it sends a prompt.
 
 The model is unloaded after each answer (`keep_alive: 0`): a 9B model holds about 7 GB
 while it is loaded, which the user's other apps need back. `TMODEL_OLLAMA_URL`,
@@ -33,15 +41,34 @@ DEFAULT_SEED = 7
 DEFAULT_CONTEXT = 8192  # tokens: the prompt (about 4,000) and the answer, with room
 DEFAULT_ANSWER = 4096  # tokens the answer may use
 STATUS_TIMEOUT_S = 3.0
+MIN_LOCAL_BYTES = 1024 * 1024  # a model's weights; a cloud model's local entry has none
 SETUP_STEPS = (
     "Install Ollama from https://ollama.com/download and open it.",
     "In Terminal, run: ollama pull {model}",
 )
+LOCAL_STEPS = (
+    "{model} runs on Ollama's servers, not on this Mac, so the engine does not use it.",
+    f"In Terminal, run: ollama pull {DEFAULT_MODEL}",
+    f"Then start the engine with TMODEL_AI_MODEL={DEFAULT_MODEL} (or leave it unset).",
+)
+
+
+READY_MESSAGES = {
+    "ollama_not_running": "Ollama is not running at {url}.",
+    "model_missing": "Ollama has no model {model!r}.",
+    "model_not_local": "{model!r} runs on Ollama's servers, not on this machine.",
+}
+
+
+# Never through a proxy: urllib would send even a loopback request, the prompt with the
+# product's components and CVEs, to one set in http_proxy or the system settings (the
+# second Claude Code review of #303). engine/client.py does the same for the engine.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class LlmError(Exception):
     """The local LLM could not answer. `code` is one of ollama_not_running,
-    model_missing, generation_timeout or bad_answer."""
+    model_missing, model_not_local, generation_timeout or bad_answer."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -61,6 +88,20 @@ def _loopback_url(url: str) -> str:
     return url.rstrip("/")
 
 
+def is_cloud_name(model: str) -> bool:
+    """Whether a model's name says it runs on ollama.com: a `cloud` tag, as in
+    `gemma4:cloud`, or a tag ending in `-cloud`, as in `gpt-oss:120b-cloud`."""
+    tag = model.rsplit(":", 1)[1].strip().lower() if ":" in model else ""
+    return tag == "cloud" or tag.endswith("-cloud")
+
+
+def _is_remote(entry: dict[str, Any]) -> bool:
+    """Whether a model's `/api/tags` entry is not on this machine."""
+    size = entry.get("size")
+    has_weights = type(size) is int and size >= MIN_LOCAL_BYTES
+    return bool(entry.get("remote_host") or entry.get("remote_model")) or not has_weights
+
+
 @dataclass
 class Ollama:
     """An Ollama server on this machine and the model to ask."""
@@ -72,6 +113,11 @@ class Ollama:
 
     def __post_init__(self) -> None:
         self.url = _loopback_url(self.url)
+        if is_cloud_name(self.model):  # before any prompt: `serve --enable-ai` fails fast
+            raise ValueError(
+                f"{self.model!r} runs on Ollama's servers, not this machine; the AI "
+                "proposals use only local models"
+            )
 
     def _call(self, path: str, body: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
         data = None if body is None else json.dumps(body).encode("utf-8")
@@ -82,7 +128,7 @@ class Ollama:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _OPENER.open(request, timeout=timeout) as response:
                 answer = json.loads(response.read())
         except TimeoutError as exc:
             raise LlmError(
@@ -105,8 +151,9 @@ class Ollama:
             raise LlmError("bad_answer", "Ollama's answer was not a JSON object.")
         return answer
 
-    def setup_steps(self) -> list[str]:
-        return [step.format(model=self.model) for step in SETUP_STEPS]
+    def setup_steps(self, reason: str | None = None) -> list[str]:
+        steps = LOCAL_STEPS if reason == "model_not_local" else SETUP_STEPS
+        return [step.format(model=self.model) for step in steps]
 
     def status(self) -> dict[str, Any]:
         """Whether a draft can run now, and if not, why. Never raises."""
@@ -130,13 +177,25 @@ class Ollama:
             ):
                 model.update(
                     installed=True,
+                    local=not _is_remote(entry),
                     digest=str(entry.get("digest") or ""),
                     size_bytes=entry.get("size"),
                 )
                 break
-        out["ready"] = model["installed"]
-        out["reason"] = None if model["installed"] else "model_missing"
+        if not model["installed"]:
+            out["reason"] = "model_missing"
+        elif not model["local"]:
+            out["reason"] = "model_not_local"
+        else:
+            out["ready"], out["reason"] = True, None
         return out
+
+    def require_local(self) -> None:
+        """Raise LlmError unless the model is installed and on this machine, now."""
+        status = self.status()
+        if not status["ready"]:
+            code = status["reason"]
+            raise LlmError(code, READY_MESSAGES[code].format(model=self.model, url=self.url))
 
     def chat_json(
         self,
@@ -162,6 +221,7 @@ class Ollama:
             },
             "messages": [{"role": "user", "content": prompt}],
         }
+        self.require_local()  # right before the product's data goes into a prompt
         started = time.monotonic()
         reply = self._call("/api/chat", body, self.timeout)
         stats = {
@@ -172,7 +232,8 @@ class Ollama:
         }
         if reply.get("done_reason") == "length":
             raise LlmError("bad_answer", "The answer ran past its length limit.")
-        content = (reply.get("message") or {}).get("content")
+        message = reply.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
             raise LlmError("bad_answer", "Ollama's answer had no message.")
         try:

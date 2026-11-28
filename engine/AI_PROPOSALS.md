@@ -13,7 +13,16 @@ in [DL-0082](../design-log/0082-ai-attack-paths/README.md).
 3. Start the engine with `tmodel serve --enable-ai`. The app's launcher does not pass
    this switch yet (DL-0078's one switch).
 
-`tmodel ai-status` says whether Ollama is running and the model installed.
+Only a model on this Mac is used. Ollama can also run "cloud" models on ollama.com
+through the same local server, so the engine refuses a model whose name has a `cloud`
+tag (`gemma4:cloud`, `gpt-oss:120b-cloud`), whose entry in Ollama's list names a
+`remote_host` or `remote_model`, or which is under 1 MiB (no weights: a cloud model
+copied under a local name). It checks again just before each prompt is sent, and it
+never sends through a proxy, even one set in `http_proxy` or the Mac's settings. What
+it cannot see: an Ollama reached through a tunnel to another machine (`ssh -L`) looks
+local, so do not point `TMODEL_OLLAMA_URL` at one.
+
+`tmodel ai-status` says whether Ollama is running and the model installed and local.
 `TMODEL_OLLAMA_URL` (a loopback URL only), `TMODEL_AI_MODEL` and `TMODEL_AI_KEEP_ALIVE`
 change the defaults. The engine also needs the pinned CWE and CAPEC releases
 (`TMODEL_CWE_CATALOG`, `TMODEL_CAPEC_CATALOG`), as the weakness and attack pattern
@@ -43,7 +52,9 @@ follows the setup steps.
 ```
 
 `reason` is `null` when `ready` is true, and otherwise `not_enabled`,
-`ollama_not_running` or `model_missing`. `setup` is `null` when ready.
+`ollama_not_running`, `model_missing` or `model_not_local` (the model runs on Ollama's
+servers; `setup` then says how to use a local one). An installed model's entry also
+says `"local": true` or `false`. `setup` is `null` when ready.
 
 ### `POST /ai/attack-paths`
 
@@ -93,7 +104,7 @@ minutes. Then save `model_text` as the project's next version (for example "AI p
 | 403 | `permission_denied` | a foreign Host or Origin |
 | 404 | `not_found` | another `/ai/` path |
 | 503 | `not_enabled` | the engine started without `--enable-ai` |
-| 503 | `ai_unavailable` | Ollama is not running or the model is missing; `problems` and `setup` say which |
+| 503 | `ai_unavailable` | Ollama is not running, the model is missing, or it is not on this Mac (`model_not_local`); `problems` and `setup` say which. No prompt was sent |
 | 503 | `busy` | another draft is running; one runs at a time |
 | 504 | `generation_timeout` | no answer within five minutes |
 | 500 | `internal_error` | anything else; the answer never holds a path or a traceback |
@@ -102,7 +113,9 @@ minutes. Then save `model_text` as the project's next version (for example "AI p
 
 The shape of mvp-01's AI-proposed path, so Review & Edit lists each one:
 
-- a `software_agent` Party for the model (`party:ai-qwen3-5-9b`), once;
+- a `software_agent` Party for the model (`party:ai-qwen3-5-9b`), once. A Party that
+  already has that id but is not this agent, such as a person, is never credited: the
+  agent then takes the next free id (`party:ai-qwen3-5-9b-2`);
 - for each path: a `damage_scenario`, a `threat_instance` that realizes it, the
   `attack_steps` chained by `precedes`, and an `attack_path` with `realizes_threat`;
 - the CAPEC `attack_patterns` the steps use, when the model has none for them;
@@ -113,6 +126,24 @@ The shape of mvp-01's AI-proposed path, so Review & Edit lists each one:
   weakness is `exploited_by` its pattern when the model did not say so already.
 
 No `attack_feasibility`, rating, risk score or review is written: those are a person's.
+Until a person rates a route, the risk calculation answers `feasibility_missing` for it,
+and until a person accepts the path's `realizes_threat` Assertion with a justification,
+the path is not reviewed (#269's rules); a person's rejection keeps it out.
+
+Every record the model already holds is kept as it was: the answer's `model_text` reads
+back to exactly the model's own records, followed by the new ones. The text is edited in
+place when it can be, so its comments and layout stay; a layout that cannot be (a saved
+project version, which PyYAML writes with lists flush left, JSON, or flow lists) is
+written again from its records, with the comments the file starts with. That rewrite
+drops comments further down and writes values in PyYAML's spelling (`yes` as `true`,
+`0123` as `83`), which read as the same values, as a saved project version already does.
+Drafting again on a saved version keeps both drafts' records, and no id is used twice.
+
+Before any prompt, the model is checked: its collections must be lists of objects with
+ids, it must pass the checks a proposal must pass (otherwise every answer would be
+refused, three runs of the model for nothing), and a dry run must show the proposals can
+be written into it. A model that fails is answered `validation_error`, and nothing is
+sent to Ollama.
 
 ## Limits
 
@@ -122,4 +153,7 @@ No `attack_feasibility`, rating, risk score or review is written: those are a pe
 - A weakness offers at most 8 related patterns: the likeliest and most severe first.
 - A component with no vulnerability linked to a weakness, or a weakness that the CWE
   release relates to no pattern (itself or its parents, two levels up), gives no choices.
-- The packaged app does not bundle the CAPEC release yet (#294's review).
+- The packaged app bundles the pinned CAPEC release (#304), so drafting works there once
+  the launcher passes `--enable-ai`.
+- Saving a draft as the project's next version, and recording a person's accept or
+  reject, are the app's and #291's review operations; the route writes nothing.

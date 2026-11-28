@@ -4,9 +4,9 @@ id: DL-0082
 title: "AI-proposed attack paths: a local LLM drafts attack paths for an imported model, as proposals (#302)"
 type: process
 status: draft
-version: "0.1.0"
+version: "0.2.0"
 date: "2026-11-27"
-updated: "2026-11-27"
+updated: "2026-11-28"
 record: DL-0082
 human_owner: Clovier
 bears_on: [DEC-001a]
@@ -43,7 +43,7 @@ answers only if time allows. The frontend is kriishnaa-18's, from a contract pos
   `tmodel serve --enable-ai`.
 - `engine/AI_PROPOSALS.md`: the interface for the app; `engine/examples/ai-proposals/`:
   a synthetic imported model and `contract.json`, every answer of the routes.
-- `engine/tests/test_ai_paths.py`: 43 tests against a stand-in Ollama (a local HTTP
+- `engine/tests/test_ai_paths.py`: 89 tests against a stand-in Ollama (a local HTTP
   server answering as Ollama 0.33 does) and stand-in catalogs, so CI needs no model.
 
 ## Choices the agent made, open to review
@@ -100,11 +100,97 @@ answers only if time allows. The frontend is kriishnaa-18's, from a contract pos
     behind it, after #297 found a `_read_body` of the workspace routes replacing the import
     route's.
 
+## With #297 on main, and kriishnaa-18's review (2026-11-28)
+
+#297's import route merged first. `serve()` and `tmodel serve` conflicted as text, each
+adding a switch, and both are kept; the text merge had left `serve()` with two `*`
+markers, a syntax error, now one. The AI routes wrap #288's workspace routes, which wrap
+the import route's handler. `test_an_import_then_a_draft_on_one_server_with_every_route_on`
+imports the alpine SBOM and drafts attack paths for its model on one server.
+
+kriishnaa-18 then asked for changes, with four blockers. Three are fixed here; the fourth
+needs the team.
+
+- **Existing records, on a saved project version.** Reproduced: the alpine import, saved
+  as a project version (`model_workspace._dump`, PyYAML), drafted to invalid YAML, as the
+  text edit (`accept.apply_text`) places new items as `  - id:` under lists PyYAML writes
+  flush left. `merged_text` now reads every result back and compares it with what it must
+  hold: the model's own records, unchanged and in order, followed by the new ones. When
+  the edited text differs, or the edit fails, the model is written again from its records
+  (as the workspace writes a version), with the comments the file starts with; if even
+  that would not read back, the draft is refused (`validation_error`) and nothing is
+  returned. The importer's layout is still edited in place, so its comments stay.
+  - Rejected: **changing `accept.apply_text`** to read each layout. It is also the human
+    `tmodel accept` path, and a check on the result covers every layout, known or not.
+  - Rejected: **always writing the model again.** It would drop the comments of every
+    imported model, the importer's header among them.
+- **Local only.** A loopback URL did not keep a prompt here: Ollama also runs "cloud"
+  models on ollama.com through the same local server (its documentation names them with a
+  `:cloud` tag and marks a remote model with `remote_model` and `remote_host` in
+  `/api/tags`; both fields are in the installed Ollama 0.33.2). The engine now refuses a
+  model whose name has a `cloud` tag (at start, so `serve --enable-ai` fails fast), whose
+  entry names a remote host or model, or which is under 1 MiB (a local entry with no
+  weights; this also catches a cloud model copied under a local name). `status()` answers
+  `model_not_local`, with setup steps for a local model, and `chat_json` checks again just
+  before it sends a prompt. A test swaps the model for a cloud one between the status and
+  the chat, and no prompt reaches the stand-in.
+- **Provenance.** Reproduced: a person with the id `party:ai-qwen3-5-9b` was credited with
+  every Assertion of a draft. The agent's Party is now reused only when it is the same
+  software agent (its kind and name); otherwise the agent takes the next free id
+  (`party:ai-qwen3-5-9b-2`). **Malformed answers:** a step whose `exploits` was a list or
+  an object raised `TypeError` (a 500); every check is now type-safe, a malformed answer
+  goes back to the model like any refused one, and a step name of only unprintable
+  characters is refused. A test runs 400 random answers built from the real choices and
+  odd values through the checks, and every accepted one through `to_patch`, with no error.
+- **Saving to a project, and review.** Not built here: an authenticated, revision-checked
+  operation that saves the proposals as the project's next version overlaps #291's review
+  operations (paria03), as the review says, and is the team's to settle. What this change
+  does test, with the workspace on main: a draft saved with `save_version`, drafted again
+  on the version the workspace wrote and saved again keeps every record of both, uses no
+  id twice and keeps one agent Party; the AI's path is not reviewed until a person accepts
+  its `realizes_threat` Assertion with a justification, a blank justification does not
+  count, a person's rejection keeps it out (#269's rules, `review.py`), and the risk
+  calculation answers `feasibility_missing` for its routes until a person rates them.
+
+Each new test fails on the merge before these fixes (`c1cb897`), except eight guards that
+pass on both: seven malformed answers the old checks already refused, and the importer's
+own layout.
+
+A second review of these fixes, by another Claude Code agent, found one more way for
+data to leave the Mac and five smaller problems. Each was reproduced here first.
+
+- **Proxies.** `urllib` sends even a request to `127.0.0.1` to a proxy set in `http_proxy`
+  or the Mac's settings: with a stand-in proxy set, it received the status calls and the
+  chat with the prompt. The client now opens URLs with no proxy handler, as
+  `engine/client.py` already did for the engine. The test fails when the old opener is put
+  back. (This Mac has no proxy set, so nothing was sent anywhere.)
+- **A model that fails the checks** cost three runs of the model: each answer was refused
+  for the model's own fault, which the model cannot fix. **Odd shapes** (`parties: 5`, a
+  component or pattern without an id, an assertion whose object is a list, a lone
+  surrogate) answered 500, some after the model had run. `check_model` now refuses all of
+  them before any prompt: collections must be lists of objects with ids, the model must
+  pass `propose.validate`, and a dry run of `merged_text` must succeed. With the check
+  turned off, seven of its nine tests fail.
+- **A reply that is not Ollama's shape** (`message` not an object) raised
+  `AttributeError`; it is now `bad_answer`.
+- **`GET /ai/status` with AI off** answered 500 when `TMODEL_AI_MODEL` named a cloud model;
+  it now says which setting is refused.
+- **The header comments** were lost after a byte order mark or a `---` line; both are kept.
+- **An earlier draft's agent at `-2`** was not reused once the base id was free; the agent
+  is now found at any `-<n>` id.
+
+Kept as they are, and written down above: the full rewrite drops comments further down
+and normalizes YAML 1.1 spellings, as `save_version` does; nesting up to 450 levels
+drafts and deeper is refused before any prompt; an Ollama reached through a tunnel looks
+local. `engine/examples/ai-proposals/contract.json` gains `status_model_not_local`
+and the model's `local`, and the missing-model message now names the model.
+
 ## How it was checked
 
-- **Tests:** `tests/test_ai_paths.py`, 43 passed. The engine suite with Python 3.13 and no
-  pyoxigraph: 1321 passed, 15 skipped, with `tests/test_store.py` and
-  `tests/test_store_library.py` left out, as both need pyoxigraph (CI installs it). `ruff format --check` and `ruff check` pass on every file this
+- **Tests:** `tests/test_ai_paths.py`, 89 passed. The engine suite with Python 3.13 and no
+  pyoxigraph, on main with #297 and #304: 1496 passed, 17 skipped, with
+  `tests/test_store.py` and `tests/test_store_library.py` left out, as both need
+  pyoxigraph (CI installs it). `ruff format --check` and `ruff check` pass on every file this
   change touches; the 7 `ruff check` findings left are main's (`model_graph.py`,
   `store/facade.py`, `tara.py`).
 - **The pipeline with a stand-in model** on the alpine fixture, the real CWE 4.20 and
@@ -168,8 +254,9 @@ them.
 
 - **The desktop launcher** must start the engine with `--enable-ai` (with `--enable-import`
   and `--projects`, DL-0078's one switch).
-- **The packaged app bundles no CAPEC release** (only the CWE one, ADR-0014), so a draft
-  there answers `ai_unavailable` until it does.
+- **An authenticated, revision-checked save** of a draft as the project's next version,
+  with #291's review operations (kriishnaa-18's review; for the team and paria03).
+- The packaged app's CAPEC release: done, #304 bundles it (2026-11-28).
 - **Better paths:** a worked example from mvp-01 in the prompt, and a check that each step
   enables the next.
 - **A score for comparing models and prompts:** the alpine import and two or three
