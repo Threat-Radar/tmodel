@@ -95,6 +95,7 @@ export class ProjectChrome {
     this.eyebrow.textContent = "Project";
     this.name = make("h2", "project-bar-name");
     this.name.id = "project-bar-name";
+    this.name.tabIndex = -1;
     title.append(this.eyebrow, this.name);
     const version = make("div", "project-bar-version");
     const label = make("label");
@@ -210,6 +211,10 @@ export class ProjectChrome {
     this.riskHeading.focus();
   }
 
+  focusProject(): void {
+    this.name.focus();
+  }
+
   announce(text: string): void {
     this.announcer.textContent = text;
   }
@@ -269,13 +274,18 @@ export function renderVersionHistory(
   riskSummaries: ReadonlyMap<string, VersionRiskSummary>,
 ): string {
   const rows = [...versions.versions].reverse().map((version) => {
-    const summary = version.riskSummary ?? riskSummaries.get(version.id) ?? null;
+    const calculated = riskSummaries.get(version.id);
+    const summary = version.riskSummary && {
+      ...version.riskSummary,
+      assessments: version.riskSummary.assessments ?? calculated?.assessments ?? null,
+      incomplete: version.riskSummary.incomplete ?? calculated?.incomplete ?? null,
+    };
     const date = formatVersionDate(version.date);
     const shown = version.id === viewing;
     return html`<tr${shown ? html` class="is-viewing"` : ""}>
 <th scope="row"><button type="button" class="version-button" data-project-version="${version.id}"${shown ? html` aria-current="true"` : ""}>${versionLabel(version)}</button>${version.current ? html` <span class="version-chip is-current">Current</span>` : ""}${shown ? html` <span class="version-chip">Viewing</span>` : ""}</th>
 <td>${version.description ?? "No description recorded"}</td>
-<td>${riskSummaryText(summary)}</td>
+<td>${riskSummaryText(summary ?? calculated ?? null)}</td>
 <td>${date.datetime ? html`<time datetime="${date.datetime}">${date.text}</time>` : date.text}</td>
 </tr>`;
   });

@@ -159,5 +159,9 @@ describe("versions and risk summaries", () => {
     // A recorded summary in any other shape is not shown as one.
     expect(riskSummaryFromMetadata({ matrix: "annex-h-table-h8" })).toBeNull();
     expect(riskSummaryFromMetadata({ derived_risk: { safety: "high" } })).toBeNull();
+    const stored = riskSummaryFromMetadata({ derived_risk: { safety: 3 }, assessments: 2, incomplete: 1 });
+    expect(riskSummaryText(stored)).toBe("Safety 3 (highest of 2 assessments, 1 incomplete)");
+    expect(riskSummaryFromMetadata({ derived_risk: {}, assessments: 0, incomplete: 0 }))
+      .toEqual({ categories: [], assessments: 0, incomplete: 0 });
   });
 });

@@ -4,14 +4,16 @@
 // version, and each failure keep the unsaved input.
 import { describe, expect, it, vi } from "vitest";
 import contract from "../../../engine/examples/human-review/contract.json";
+import sharedPath from "./fixtures/shared-attack-path.json";
 import type { AppView } from "./app-navigation";
 import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
 import type { ModelSummary } from "./model-types";
 import { ProjectController } from "./project-controller";
-import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
+import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend, retag } from "./project-mock";
 import { ProjectChrome } from "./project-view";
 import { NO_REVIEW_SESSION, ReviewApiClient, type ReviewSessionSource } from "./review-client";
 import { ReviewWorkbench } from "./review-workbench";
+import { routeKey } from "./review-drafts";
 import { projectVersionLabel } from "./revision-api";
 
 /** The mock host's first project, as #288 names projects: project: and 32 hex digits. */
@@ -59,6 +61,8 @@ function harness({ session = MOCK_SESSION, backend = new MockProjectBackend(), f
     body: () => region("review-body").innerHTML,
     changes: () => region("review-changes").innerHTML,
     alert: () => region("review-alert"),
+    recovery: () => region("review-notice"),
+    route: () => region("review-route").children[1],
     status: () => region("review-status").textContent,
     save: () => region("review-actions").children[0],
     bar: () => (chrome.bar as unknown as FakeElement).text,
@@ -110,7 +114,7 @@ describe("Review & Edit (#290)", () => {
     expect(form).toContain('id="review-p0-feasibility"');
     expect(form).toContain('data-category="privacy"');
     expect(form).toContain("Route feasibility");
-    expect(form).toContain("applies to this route only");
+    expect(form).toContain("Threats that share the path also share this rating.");
     expect(form).toContain("Scenario impact");
     expect(form).toContain("applies to every route of this threat");
     review(h);
@@ -122,6 +126,69 @@ describe("Review & Edit (#290)", () => {
     await tick();
     expect(saves(h)).toHaveLength(1);
     expect(saves(h)[0].body).toEqual({ ...contract.save.request, model_id: ID, expected_revision: "v001" });
+  });
+
+  it("lists both threat contexts for a shared attack path and isolates their drafts and risks", async () => {
+    const [primary, secondary] = sharedPath.contexts;
+    const backend = new MockProjectBackend();
+    const secondaryContext = retag(contract.context.response, ID, "v001");
+    secondaryContext.threat.id = secondary.threat;
+    secondaryContext.assertions[0].id = secondary.assertion;
+    secondaryContext.assertions[0].object = secondary.threat;
+    secondaryContext.risk_scores[0].id = secondary.riskScore;
+    secondaryContext.risk_scores[0].threat = secondary.threat;
+    const secondaryAssessment = secondaryContext.calculated_risk.assessments[0];
+    secondaryAssessment.id = secondary.riskScore;
+    secondaryAssessment.threat = secondary.threat;
+    secondaryAssessment.routes[0].derived_risk.safety = secondary.safety;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const request = JSON.parse(String(init?.body ?? "{}"));
+      if (path === "/reviews/context" && request.threat_id === secondary.threat) {
+        return Response.json(retag(secondaryContext, ID, request.revision, ID));
+      }
+      const response = await backend.fetch(input, init);
+      if (path !== "/reviews/refresh" && path !== "/reviews/changes") return response;
+      const answer = await response.json();
+      answer.risk.assessments.push(answer.risk.assessments[0], secondaryAssessment);
+      answer.risk.count = answer.risk.assessments.length;
+      for (const graph of [answer.graph, answer.report_data.graph]) {
+        graph.nodes.find((node: { id: string }) => node.id === primary.threat).label = primary.label;
+        graph.nodes.push({ id: secondary.threat, label: secondary.label, domain_type: "ThreatInstance", properties: {} });
+      }
+      return Response.json(answer);
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    const selector = h.route();
+    expect(selector.innerHTML.match(/<option/g)).toHaveLength(2);
+    expect(selector.innerHTML).toContain(primary.label);
+    expect(selector.innerHTML).toContain(secondary.label);
+    review(h);
+    selector.value = routeKey(secondary.threat, secondary.route);
+    h.workbench.handleChange(selector.as());
+    await tick();
+    expect(h.body()).toContain(secondary.assertion);
+    expect(h.body()).toContain(`Safety ${secondary.safety}`);
+    expect(h.body()).not.toContain(primary.assertion);
+    expect(h.body()).not.toContain("Synthetic contract example");
+    h.workbench.handleInput(target({ "data-review-field": "rationale", "data-target": secondary.assertion }, { value: "Secondary draft" }));
+    selector.value = routeKey(primary.threat, primary.route);
+    h.workbench.handleChange(selector.as());
+    await tick();
+    expect(h.body()).toContain("Synthetic contract example");
+    expect(h.body()).toContain(`Safety ${primary.safety}`);
+    await h.workbench.save();
+    await tick();
+    expect(saves(h)[0].body).toMatchObject({
+      threat_id: primary.threat, route_id: primary.route, reviews: [{ assertion_id: primary.assertion }],
+    });
+    expect(h.workbench.unsavedCount).toBe(1);
+    selector.value = routeKey(secondary.threat, secondary.route);
+    h.workbench.handleChange(selector.as());
+    await tick();
+    expect(h.body()).toContain("Secondary draft");
+    expect(h.body()).not.toContain("Correct your review");
   });
 
   it("refreshes every view from the saved version and shows the recalculated risk", async () => {
@@ -208,27 +275,85 @@ describe("Review & Edit (#290)", () => {
     expect(h.bar()).toContain("Version 3 (Current)");
   });
 
-  it("keeps the input when the engine cannot be reached or its answer cannot be read", async () => {
+  it.each(["network", "garbage"])("reconciles a committed save when the frontend gets %s instead of the response", async (mode) => {
     const backend = new MockProjectBackend();
-    let mode: "ok" | "network" | "garbage" = "ok";
-    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (new URL(String(input)).pathname === "/reviews/changes") {
-        if (mode === "network") throw new TypeError("Failed to fetch");
-        if (mode === "garbage") return new Response(JSON.stringify({ model_id: ID }), { status: 200 });
-      }
-      return backend.fetch(input, init);
-    }) as typeof fetch;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await backend.fetch(input, init);
+      if (new URL(String(input)).pathname !== "/reviews/changes") return response;
+      if (mode === "network") throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ model_id: ID }), { status: 200 });
+    };
     const h = harness({ backend, fetchImpl });
     await openForReview(h);
     review(h);
-    mode = "network";
+    rate(h);
     await h.workbench.save();
-    expect(h.alert().innerHTML).toContain("Could not reach the local engine.");
-    mode = "garbage";
+    expect(h.recovery().text).toContain("could not confirm whether a new version was saved");
+    expect(h.recovery().text).not.toContain("Nothing was saved");
+    expect(h.workbench.unsavedCount).toBe(3);
+    expect(backend.models.get(ID)?.versions).toHaveLength(2);
+    expect(h.controller.target()?.version.id).toBe("v001");
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
     await h.workbench.save();
-    expect(h.alert().innerHTML).toContain("cannot tell whether a new version was saved");
-    expect(h.alert().innerHTML).toContain('data-review-action="refresh-versions"');
+    expect(saves(h)).toHaveLength(1);
+    h.controller.close();
+    expect(await h.controller.openProject()).toBe(true);
+    h.controller.navigate("review");
+    await tick();
+    expect(h.workbench.unsavedCount).toBe(3);
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    await tick();
+    expect(h.status()).toContain("Version history contains your submitted changes");
+    expect(h.controller.target()?.version.id).toBe("v002");
+    expect(h.workbench.unsavedCount).toBe(0);
+    await h.workbench.save();
+    expect(saves(h)).toHaveLength(1);
+  });
+
+  it("requires a history check before retrying when the original revision is still current", async () => {
+    const backend = new MockProjectBackend();
+    let loseResponse = true;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (loseResponse && new URL(String(input)).pathname === "/reviews/changes") throw new TypeError("Failed to fetch");
+      return backend.fetch(input, init);
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    review(h);
+    await h.workbench.save();
+    loseResponse = false;
+    await h.workbench.save();
+    expect(saves(h)).toHaveLength(0);
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    await tick();
+    expect(h.status()).toContain("ready to retry against that same version");
     expect(h.workbench.unsavedCount).toBe(1);
+    await h.workbench.save();
+    expect(saves(h)[0].body).toMatchObject({ expected_revision: "v001" });
+  });
+
+  it("keeps an unmatched draft without reapplying it over a newer revision", async () => {
+    const backend = new MockProjectBackend();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (new URL(String(input)).pathname === "/reviews/changes") throw new TypeError("Failed to fetch");
+      return backend.fetch(input, init);
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    review(h);
+    h.workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, { value: "Different rationale" }));
+    await h.workbench.save();
+    backend.addVersionElsewhere(ID);
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    await tick();
+    expect(h.recovery().text).toContain("could not match the attempted save");
+    expect(h.workbench.unsavedCount).toBe(1);
+    expect(h.controller.target()?.version.id).toBe("v002");
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    expect(h.body()).toContain("Different rationale");
+    expect(h.save().getAttribute("aria-disabled")).toBe("false");
+    expect(saves(h)).toHaveLength(0);
   });
 
   it("sends one save for a double click and takes no input while saving", async () => {
@@ -281,6 +406,53 @@ describe("Review & Edit (#290)", () => {
     const contexts = backend.requests.filter((request) => request.path === "/reviews/context").map((request) => request.body);
     expect(contexts).toEqual([expect.objectContaining({ revision: "v001" }), expect.objectContaining({ revision: "v002" })]);
     expect(h.body()).toContain("Correct your review");
+  });
+
+  it("completes a version load when the version list refreshes while its views are pending", async () => {
+    const backend = new MockProjectBackend();
+    let release!: () => void;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (new URL(String(input)).pathname === "/reviews/refresh" && JSON.parse(String(init?.body)).revision === "v002") {
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return backend.fetch(input, init);
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    backend.addVersionElsewhere(ID);
+    await h.controller.refreshVersions();
+    const loading = h.controller.viewVersion("v002");
+    expect(h.body()).toContain("Loading the selected version");
+    expect(h.body()).not.toContain("older version");
+    await h.controller.refreshVersions();
+    release();
+    expect(await loading).toBe(true);
+    expect(h.chrome.bar.getAttribute("aria-busy")).toBe("false");
+    expect(h.controller.target()).toMatchObject({ version: { id: "v002", current: true }, editable: true });
+  });
+
+  it("keeps an omitted assertion draft after saving a rating from the same draft", async () => {
+    const backend = new MockProjectBackend();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await backend.fetch(input, init);
+      if (new URL(String(input)).pathname !== "/reviews/context" || JSON.parse(String(init?.body)).revision === "v001") return response;
+      const body = await response.json();
+      return Response.json({ ...body, assertions: [], reviews: [] });
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    review(h);
+    backend.addVersionElsewhere(ID);
+    await h.controller.refreshVersions();
+    await h.controller.viewVersion("v002");
+    await tick();
+    h.workbench.handleChange(target({ "data-review-field": "feasibility", "data-target": "path:a" }, { value: "medium" }));
+    await h.workbench.save();
+    await tick();
+    expect(saves(h)[0].body).not.toHaveProperty("reviews");
+    expect(h.workbench.unsavedCount).toBe(1);
+    expect(h.changes()).toContain("assertion:path");
+    expect(h.status()).toContain("Draft changes for unavailable items were kept");
   });
 });
 
@@ -393,11 +565,28 @@ describe("review controls stay out of read-only views", () => {
     rate(h);
     h.controller.close();
     expect(h.controller.isOpen).toBe(false);
-    expect((h.chrome.announcer as unknown as FakeElement).textContent).toContain("2 unsaved changes are kept until you quit tmodel");
+    expect((h.chrome.announcer as unknown as FakeElement).textContent).toContain("2 unsaved changes kept until you quit tmodel");
     expect(h.reopenExample).toHaveBeenCalled();
     expect(await h.controller.openProject()).toBe(true);
     h.controller.navigate("review");
     await tick();
     expect(h.workbench.unsavedCount).toBe(2);
+  });
+
+  it("requires confirmation before discarding a route draft", async () => {
+    const h = harness();
+    await openForReview(h);
+    review(h);
+    const discard = target({ "data-review-action": "discard" });
+    h.workbench.handleClick(discard);
+    expect(h.status()).toContain("Press Confirm discard");
+    expect(h.workbench.unsavedCount).toBe(1);
+    h.controller.navigate("paths");
+    h.controller.navigate("review");
+    await tick();
+    h.workbench.handleClick(discard);
+    expect(h.workbench.unsavedCount).toBe(1);
+    h.workbench.handleClick(discard);
+    expect(h.workbench.unsavedCount).toBe(0);
   });
 });

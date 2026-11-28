@@ -247,8 +247,16 @@ export function toProjectVersions(model: WorkspaceModel, versions: WorkspaceVers
 export function riskSummaryFromMetadata(summary: unknown): VersionRiskSummary | null {
   if (!isRecord(summary) || !isRecord(summary.derived_risk)) return null;
   const entries = Object.entries(summary.derived_risk);
-  if (entries.length === 0 || !entries.every(([, value]) => value === null || (typeof value === "number" && Number.isFinite(value)))) return null;
-  return { categories: entries.map(([category, highest]) => ({ category, highest: highest as number | null })), assessments: null, incomplete: null };
+  const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const assessments = count(summary.assessments);
+  const incomplete = count(summary.incomplete);
+  if ((entries.length === 0 && assessments === null)
+    || !entries.every(([, value]) => value === null || (typeof value === "number" && Number.isFinite(value)))) return null;
+  return {
+    categories: entries.map(([category, highest]) => ({ category, highest: highest as number | null })),
+    assessments,
+    incomplete: incomplete !== null && (assessments === null || incomplete <= assessments) ? incomplete : null,
+  };
 }
 
 /** Refuses a version list the screens cannot show truthfully. */
@@ -314,7 +322,7 @@ export function riskSummaryText(summary: VersionRiskSummary | null): string {
   if (summary.assessments === null) return `${values} (recorded with the version)`;
   const count = `${summary.assessments} ${summary.assessments === 1 ? "assessment" : "assessments"}`;
   const incomplete = summary.incomplete ? `, ${summary.incomplete} incomplete` : "";
-  return `${values} (highest of ${count}${incomplete})`;
+  return values ? `${values} (highest of ${count}${incomplete})` : `${count}${incomplete}`;
 }
 
 export function categoryLabel(category: string): string {
