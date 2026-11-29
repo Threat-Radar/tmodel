@@ -199,3 +199,46 @@ A fresh environment confirmed that yaml, linkml and pyoxigraph were unavailable;
 all **8 packaged-engine tests passed** there against the engine from the built
 macOS app (93.60 seconds). Ruff lint/format and whitespace checks passed. Fresh
 hosted CI must validate the corrected head; the failed run is not reported green.
+
+
+## Integration with main after the import and catalog changes
+
+The user requested updating #291 for integration. Merged main at `ec3a9ca`,
+including the import route (#297), CAPEC table (#294), bundled CAPEC (#304),
+CWE 4.21 and the current dependency updates. Resolved the shared server and CLI
+conflicts by retaining both independent route configurations on one server:
+import uses its bounded upload reader and own preflight contract, while reviews
+retain native authentication, OS-bound reviewer identity and structured errors.
+Workspace routing continues to delegate to both handlers. The build keeps the
+CWE and CAPEC smoke checks as well as the project/schema startup smoke check.
+Regenerated the browser preview from the merged sources and pinned library.
+
+Added production-workspace regressions that import an actual SBOM/scan, create
+and refresh an imported project without a reviewer Party, then save a separate
+review and rating on that same server. They also verify that import can be
+turned off independently, that review saves still require authentication, and
+that the CLI forwards the import switch together with project credentials.
+
+The schema checker remains the unchanged #301 dependency (`8cb60a4`). Its open
+review findings are not fixed by this merge. Keep #291 in draft until the
+corrected dependency is integrated and reviewed. The frontend/native rehearsal
+with #295/#296 and authenticated AI proposal persistence with #303/#305 remain
+separate integration work; passing backend tests does not close those tasks.
+The first broader test run caught a startup-signature conflict: the older review
+branch accepted a fourth positional argument, while main requires switches by
+name. Restored main's keyword-only boundary; its existing regression and the
+complete targeted suite pass. No human implementation approval or new push
+authorization is recorded here.
+
+
+Validation of this integration update:
+
+- Full Python 3.13 engine suite without LinkML: **1,547 passed, 15 skipped**.
+- Combined import/workspace/review HTTP checks: **133 passed**. The ten real-workspace integration cases also pass with pinned LinkML enabled.
+- Rebuilt standalone engine: every build smoke check and **9 packaged tests passed**, including authenticated review/rating save, stale-save rejection and restart/reopen without system Python or LinkML.
+- **792 frontend tests**, type checking and production build passed.
+- **9 Rust tests**, Rust formatting and Clippy with warnings denied passed.
+- Debug macOS app bundle built; strict code-signature verification and bundled-notice check passed. Its engine payload matches the rebuilt executable after removing code-signature differences.
+- **124 publishing tests**, preview freshness, architecture validation, published identity/link guards, Ruff lint/format and authored whitespace checks passed.
+
+These are local results for the integration update. Fresh hosted CI must run after an authorized push; the previous PR head's CI is not evidence for this commit.

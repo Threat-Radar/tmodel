@@ -253,3 +253,20 @@ The default CLI returns workspace_failure for these operations unless the host
 explicitly configures projects and a verified identity. A token without a reviewer
 identity enables workspace operations only. The native app supplies both through
 its private session; an externally running engine receives no native write grant.
+
+
+## Integration with the import route
+
+`make_desktop_server` and `serve` accept `import_enabled` independently of the
+workspace token and verified reviewer identity. The CLI forwards `--enable-import`
+alongside `--projects`; optional Python startup switches remain keyword-only.
+Enabling import does not grant review permissions, and
+turning import off does not disable review saves. Both use the same loopback
+server and workspace registry. Import retains its separate body limit and CORS
+contract, while review operations still require the authenticated host session.
+
+An imported model can be opened and refreshed before any reviewer Party exists.
+Importing parts and vulnerabilities does not create threats, authored routes or
+risk ratings. This integration does not add AI proposal persistence: the AI
+backend must coordinate authenticated, revision-checked saving through the same
+workspace without dropping existing records or automatically accepting proposals.

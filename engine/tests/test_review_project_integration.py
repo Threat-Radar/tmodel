@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 import pytest
 import yaml
+from test_import_route import upload
 from test_workspace_api import call
 from workspace_support import EXAMPLE, EXAMPLES, TOKEN, fail_at, snapshot
 
@@ -236,6 +237,9 @@ def test_cli_uses_the_host_identity_only_when_projects_are_enabled(monkeypatch):
     monkeypatch.setenv("TMODEL_REVIEWER_ID", IDENTITY)
     assert main(["serve"]) == 0 and seen["reviewer_identity"] is None
     assert main(["serve", "--projects"]) == 0 and seen["reviewer_identity"] == IDENTITY
+    assert seen["import_enabled"] is False
+    assert main(["serve", "--projects", "--enable-import"]) == 0
+    assert seen["reviewer_identity"] == IDENTITY and seen["import_enabled"] is True
 
 
 def test_invalid_host_identity_fails_before_binding():
@@ -243,3 +247,46 @@ def test_invalid_host_identity_fails_before_binding():
         make_desktop_server(port=0, host_token=TOKEN, reviewer_identity="party:claimed-sponsor")
     with pytest.raises(ValueError, match="workspace"):
         make_desktop_server(port=0, reviewer_identity=IDENTITY)
+
+
+@pytest.mark.parametrize("import_enabled", [False, True])
+def test_import_and_review_share_one_server_without_changing_permissions(
+    tmp_path, source, import_enabled
+):
+    with running(import_enabled=import_enabled) as url:
+        # Each route keeps its own CORS contract, with no host token sent by import.
+        for path, expected in (
+            ("/import/sbom", "Content-Type"),
+            ("/reviews/changes", "Authorization, Content-Type"),
+        ):
+            status, headers, _ = call(
+                url, path, "OPTIONS", token=None, headers={"Origin": "tauri://localhost"}
+            )
+            assert status == 204
+            assert headers["Access-Control-Allow-Headers"] == expected
+        status, _, imported = call(url, "/import/sbom", "POST", upload(), token=None)
+        if import_enabled:
+            assert status == 200, imported
+            imported_source = tmp_path / "imported.yaml"
+            imported_source.write_text(imported["model_text"])
+            imported_id = project(url, tmp_path / "Imported project", imported_source)
+            status, _, views = call(
+                url,
+                "/reviews/refresh",
+                "POST",
+                {"model_id": imported_id, "revision": "v001", "matrix": MATRIX_ID},
+            )
+            assert status == 200, views
+            assert views["graph"]["model_id"] == imported_id
+            assert views["risk"]["assessments"] == []  # Import does not invent threats or ratings.
+        else:
+            assert status == 503 and imported["error"]["code"] == "not_enabled"
+        # Import being on or off must not disable authenticated review/rating saves.
+        model_id = project(url, tmp_path / "Reviewed project", source)
+        payload = changes(selection(url, model_id))
+        status, _, refused = call(url, "/reviews/changes", "POST", payload, token=None)
+        assert status == 403 and refused["error"]["code"] == "permission_denied"
+        status, _, saved = call(url, "/reviews/changes", "POST", payload)
+        assert status == 200, saved
+        assert saved["revision"] == "v002"
+        assert saved["risk"]["assessments"][0]["derived_risk"]["safety"] == 5
