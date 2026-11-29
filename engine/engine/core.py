@@ -82,8 +82,10 @@ MODEL_KINDS = (
     ("mvp-", "core", "Core example"),
     ("tv-", "worked", "Worked example with governance"),
     ("pv-", "proposal", "Proposal example (AI-drafted, unreviewed)"),
-    # Made by `tmodel import-sbom` from an image's SBOM and scan: tool-made, not AI-drafted (#281).
-    ("im-", "imported", "Imported starter model (from an SBOM, unreviewed)"),
+    # Made by `tmodel import-sbom` from an image's SBOM (and its scan, when one was given):
+    # tool-made, not AI-drafted (#281). The label names where it came from, never its review
+    # state, which its Reviews give and change (kriishnaa-18's review of #293).
+    ("im-", "imported", "Imported starter model (from an SBOM)"),
 )
 # Schema test harnesses live beside the models but are not models.
 HARNESS_SUFFIX = ".linkml.yaml"

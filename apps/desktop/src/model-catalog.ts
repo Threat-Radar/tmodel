@@ -77,7 +77,8 @@ export function modelSummaryLine(model: ModelSummary): string {
 export function modelReviewLabel(model: ModelSummary): string {
   const threats = model.counts.threats ?? 0;
   if (threats === 0) return "No threats";
-  // A proposal is AI-drafted and an imported model (#281) tool-made: neither is reviewed yet.
+  // A proposal is AI-drafted and an imported model (#281) tool-made: each says "Unreviewed"
+  // until a person's accepted review is recorded, from the model's Reviews, not its kind.
   const unreviewedKind = model.kind === "proposal" || model.kind === "imported";
   if (unreviewedKind && model.reviewed_threats === 0) return "Unreviewed";
   return `${model.reviewed_threats}/${threats} accepted`;

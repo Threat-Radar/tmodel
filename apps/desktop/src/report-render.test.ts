@@ -281,7 +281,11 @@ describe("renderer fixes from the #208 review", () => {
   });
 
   it("tells a proposal drafted from a published attack apart from an illustrative model", () => {
-    const proposal = exampleNotice({ model: { ...buildModelReport(MVP02).model, kind: "proposal" }, reviewers: [] });
+    const proposal = exampleNotice({
+      model: { ...buildModelReport(MVP02).model, kind: "proposal" },
+      reviewers: [],
+      vulnerabilities: [],
+    });
     expect(proposal).toContain("drafted by AI from published sources about a real product");
     expect(proposal).toContain("not a verified security assessment of the product it names");
     expect(proposal).toContain("No human review is recorded in it");
@@ -293,12 +297,27 @@ describe("renderer fixes from the #208 review", () => {
   });
 
   it("tells an imported starter model apart from a proposal drafted by AI (#281)", () => {
-    const imported = exampleNotice({ model: { ...buildModelReport(MVP02).model, kind: "imported" }, reviewers: [] });
+    const report = buildModelReport(MVP02);
+    const imported = exampleNotice({ model: { ...report.model, kind: "imported" }, reviewers: [],
+      vulnerabilities: report.vulnerabilities });
+    expect(report.vulnerabilities.length).toBeGreaterThan(0);
     expect(imported).toContain("imported by tmodel import-sbom from a container image's SBOM");
+    expect(imported).toContain("and its vulnerability scan");
     expect(imported).toContain("every link in it is proposed until a person reviews it");
     expect(imported).toContain("No human review is recorded in it");
     expect(imported).not.toContain("drafted by AI");
     expect(imported).not.toContain("illustrative threat model");
+  });
+
+  it("does not claim a scan for a model imported from an SBOM alone (#293 review)", () => {
+    // `tmodel import-sbom` without --scan: the model holds the image's parts and no vulnerabilities.
+    const report = buildModelReport(MVP02);
+    const sbomOnly = exampleNotice({ model: { ...report.model, kind: "imported" }, reviewers: [], vulnerabilities: [] });
+    expect(sbomOnly).toContain("imported by tmodel import-sbom from a container image's SBOM.");
+    expect(sbomOnly).not.toContain("and its vulnerability scan");
+    expect(sbomOnly).toContain("no vulnerability scan was given, or the scan found none");
+    expect(sbomOnly).toContain("not proven safe");
+    expect(sbomOnly).toContain("not a security assessment");
   });
 
   it("names imported models in the list's banner only when the list holds one (#281)", () => {
@@ -306,6 +325,7 @@ describe("renderer fixes from the #208 review", () => {
     expect(MODEL_LIST_NOTICE).not.toContain("import");
     const withImport = modelListNotice(["core", "imported"]);
     expect(withImport).toContain("or imported by tmodel import-sbom");
+    expect(withImport).toContain("with its vulnerability scan when one was given");
     expect(withImport).toContain("none of them is a security assessment");
     expect(withImport).toContain("The proposal examples were drafted by AI");
   });

@@ -64,6 +64,16 @@ jobs:
           python-version: "3.13"
       - name: Install pinned tools
         run: python -m pip install -r spec/schema/requirements.txt
+      - name: Every vector and extraction file holds a model (#281)
+        # linkml-validate answers "No issues found" for an empty or comments-only file
+        run: |
+          shopt -s nullglob
+          files=()
+          for f in spec/vectors/*.yaml research/0017-requirements-extraction/*.yaml; do
+            case "$f" in *.linkml.yaml) ;; *) files+=("$f") ;; esac
+          done
+          python3 spec/schema/check_model_content.py "${files[@]}"
+          python3 -B spec/schema/test_check_model_content.py
       - name: Generated files are up to date
         run: bin/gen-schema --check
       - name: MVP core vectors validate (core container)

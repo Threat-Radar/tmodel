@@ -4,9 +4,9 @@ id: DL-0079
 title: "Imported models: their own kind and label, by the im- prefix (#281)"
 type: process
 status: draft
-version: "0.1.0"
+version: "0.2.0"
 date: "2026-11-27"
-updated: "2026-11-27"
+updated: "2026-11-29"
 record: DL-0079
 human_owner: Clovier
 bears_on: [R-018]
@@ -26,7 +26,8 @@ in the report's banner?
 
 - **The kind:** `engine/engine/core.py` picks a model's kind from its file name (`MODEL_KINDS`).
   A file named `im-NN-*.yaml` is now the kind `imported`, labelled "Imported starter model (from
-  an SBOM, unreviewed)", and the list shows it after the proposals.
+  an SBOM)", and the list shows it after the proposals. (The first label also said
+  "unreviewed"; see the review changes below.)
 - **The report banner:** `apps/desktop/src/report-render.ts` gives an imported model its own
   notice: it was imported by `tmodel import-sbom` from a container image's SBOM and its
   vulnerability scan, every link in it is proposed until a person reviews it, and it is a
@@ -89,8 +90,45 @@ in the report's banner?
   in `canvas-layout.test.ts` failed, in one run of four; it fails at times on `main` too.
 - `bin/validate-archdoc` and `git diff --check`.
 
+## Review changes (2026-11-29)
+
+kriishnaa-18 reviewed `5d82c40`: the classification, the proposal operations, the graph, the
+schema step and the app's workflow work; two smaller points, and #292's guard:
+
+1. **An SBOM-only import claimed a scan.** `tmodel import-sbom` takes the SBOM alone (`--scan`
+   is optional), but the report's banner and the list's banner always said "from a container
+   image's SBOM and its vulnerability scan". Such an import holds no vulnerabilities, no
+   Assertions and no Parties (alpine's: 17 components and nothing else). The report's banner
+   now says a scan was used only when the model holds a scan's findings; with none, it says
+   the model names no known vulnerabilities because no scan was given or the scan found none,
+   since the model cannot tell which, and that a part with no known vulnerability is not
+   proven safe. The list's banner says "with its vulnerability scan when one was given".
+2. **The label kept "unreviewed" after a review.** The kind's label was fixed text,
+   "Imported starter model (from an SBOM, unreviewed)", shown in the picker and the report
+   whatever the model's Reviews said. It is now where the model came from only, "Imported
+   starter model (from an SBOM)"; its review state comes from its Reviews (the picker's
+   "Unreviewed" until a person's accepted review is recorded, then "1/2 accepted"; the
+   report's sentence about recorded reviews). The `pv-` label still says "AI-drafted,
+   unreviewed"; that is #281's earlier wording for the committed proposal vectors, left as
+   it is here.
+3. **An empty model passed the schema step** (#292's review): linkml-validate answers "No
+   issues found" for an empty or comments-only file. `spec/schema/check_model_content.py`
+   now runs first on every vector and extraction file (`im-` ones included) and refuses one
+   that holds no record; `spec/schema/test_check_model_content.py` covers the empty,
+   whitespace-only, comments-only, empty-mapping and record-less cases. #292 carries the
+   identical script, test and step, so the two merge cleanly in either order.
+
+Tests: the report's banner for an import with and without a scan's findings; the picker's
+state for an imported model before and after an accepted review, with the label unchanged;
+the engine's label and `reviewed_threats` once a person accepts a threat. The browser
+preview (`docs/app/`) is rebuilt for the new bundle. Two browser tests
+(`canvas-layout.test.ts`'s popover check and `risk-contrast.test.ts`'s light-mode text) fail
+on this Mac with or without the change; CI's frontend job runs them.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-27: chose the `im-` prefix ("im- prefix (Recommended)", over `sbom-` and over
   a marker in the file) and asked for the label to be built; the wording and code are Claude
   Code's draft until the pull request review accepts them.
+- @Clovier, 2026-11-29: "krishna also reviewed 292, and 293, could you check those fixes". The
+  review changes above are Claude Code's draft until the pull request review accepts them.

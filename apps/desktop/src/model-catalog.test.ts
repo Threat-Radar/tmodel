@@ -189,6 +189,21 @@ it("distinguishes an unreviewed proposal from a model with no accepted threat re
   expect(modelReviewLabel({ ...zeroAccepted, counts: {} })).toBe("No threats");
 });
 
+it("gives an imported model's review state from its reviews, apart from its origin (#293 review)", () => {
+  const imported = {
+    ...MODELS[0],
+    kind: "imported",
+    kind_label: "Imported starter model (from an SBOM)",
+    counts: { threats: 2 },
+  };
+  expect(modelReviewLabel({ ...imported, reviewed_threats: 0 })).toBe("Unreviewed");
+  // once a person's accepted review is recorded, the state follows it; the origin stays as it was
+  const reviewed = { ...imported, reviewed_threats: 1 };
+  expect(modelReviewLabel(reviewed)).toBe("1/2 accepted");
+  expect(modelSummaryLine(reviewed)).toContain("Imported starter model (from an SBOM) · 2 threats, 1 with an accepted review");
+  expect(modelSummaryLine(reviewed).toLowerCase()).not.toContain("unreviewed");
+});
+
 class FakeElement {
   children: FakeElement[] = [];
   textContent = "";
