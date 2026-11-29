@@ -1383,13 +1383,15 @@ def test_a_redirect_is_refused_not_followed():
 
     far, far_url = _serve(Far)
 
+    elsewhere = far_url + "/api/tags"  # a fixed place: a request's path never goes in a header
+
     class Redirect(_Quiet):
         def do_GET(self):  # noqa: N802
-            self._send(302, headers=[("Location", far_url + self.path)])
+            self._send(302, headers=[("Location", elsewhere)])
 
         def do_POST(self):  # noqa: N802
             self.rfile.read(int(self.headers["Content-Length"]))
-            self._send(307, headers=[("Location", far_url + self.path)])
+            self._send(307, headers=[("Location", elsewhere)])
 
     near, near_url = _serve(Redirect)
     try:
