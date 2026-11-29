@@ -4,9 +4,9 @@ id: DL-0084
 title: "AI proposal generation in the desktop project workspace"
 type: process
 status: draft
-version: "0.1.0"
+version: "0.1.1"
 date: "2026-11-28"
-updated: "2026-11-28"
+updated: "2026-11-29"
 record: DL-0084
 human_owner: kriishnaa-18
 defers_to: ARCH-0001
@@ -79,6 +79,16 @@ The authenticated proposal save and the human review save are separate operation
   parser also covers Ollama stopped, which the implementation returns with
   `ollama.running: false` and `model.installed: false`, plus invalid engine settings.
   Timeout and internal errors are tested against the documented error envelope.
+- **Rechecked against #303 at
+  [ad1699a](https://github.com/Threat-Radar/tmodel/tree/ad1699a)** (2026-11-29, Claude Code, at
+  @Clovier's request; integration step 1 below): the fixture is now a byte-for-byte copy of the
+  contract at that head. It adds one status, `model_unverified` (Ollama running and the model
+  installed and local, but its list gives no SHA-256 digest), which the parser read as an
+  unreadable answer; it now accepts it with its setup steps, the panel names it, and a test
+  reads every status answer the contract holds, so a reason the engine adds cannot slip past.
+  The draft answer's only change is `generated_by.prompt` (`attack-paths/v2`), which the
+  parser already took; its errors and their codes are unchanged. The review replay below is
+  regenerated from the new fixture (only the prompt version changes).
 - Review and risk data in `ai-proposals-revisions.json` comes from the same
   fixture’s request and response YAML through #296 base
   `a56154732978efcfbecde0422f47218963a46138` and its existing `ReviewService`.
