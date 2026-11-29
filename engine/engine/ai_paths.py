@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -38,12 +39,14 @@ import yaml
 
 from engine import accept, core, propose
 from engine.llm import READY_MESSAGES, LlmError, Ollama
+from engine.review import assertion_review_state, normalize_status, relationship_review_states
 
 PROMPT_VERSION = "attack-paths/v1"
 MAX_PATHS = 10
 DEFAULT_PATHS = 3
 MAX_CHOICES = 400  # bounds the prompt and the schema
 MAX_ATTEMPTS = 3
+DRAFT_SECONDS = 300.0  # the whole draft, every attempt: AI_PROPOSALS.md's five minutes
 MAX_MODEL_BYTES = 4 * 1024 * 1024
 PARENT_LEVELS = 2
 PATTERNS_PER_WEAKNESS = 8  # a broad weakness (CWE-20) relates to dozens
@@ -56,6 +59,7 @@ LIKELIHOOD_RANK = {"High": 0, "Medium": 1, "Low": 2}
 SEVERITY_RANK = {"Very High": 0, "High": 1, "Medium": 2, "Low": 3, "Very Low": 4}
 ABSTRACTION_RANK = {"Standard": 0, "Detailed": 1, "Meta": 2}
 CAPEC_ID = re.compile(r"CAPEC-\d+")
+CAPEC_REF = re.compile(r"\s*capec-0*([0-9]+)\s*", re.IGNORECASE)  # a catalog_ref as written
 CWE_ID = re.compile(r"CWE-\d+")
 # A numbering the model sometimes puts before a name ("Path 1: ..."); the order says it.
 NUMBERED = re.compile(r"^\s*(?:attack\s+)?(?:path|step)\s*\d+\s*[:.)-]\s*", re.IGNORECASE)
@@ -160,17 +164,84 @@ def _rank(capec: str, entry: Mapping[str, Any]) -> tuple[int, int, int, int]:
     )
 
 
+def _split_rejected(
+    doc: Mapping[str, Any],
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """The model's Assertions as (kept, rejected), by #269's rules (engine/review.py): one
+    is rejected when it is recorded `rejected` (in any spelling), when a person's review
+    rejects it, or when a person rejected another Assertion of the same subject,
+    predicate and object. A draft never builds on a rejected one (kriishnaa-18's
+    re-review of #303)."""
+    assertions = [
+        a
+        for a in doc.get("assertions") or []
+        if isinstance(a, dict)
+        and isinstance(a.get("id"), str)
+        and isinstance(a.get("assertion_status", ""), str | None)
+    ]
+    reviews = [
+        r for r in doc.get("reviews") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)
+    ]
+    parties = {
+        p["id"]: p
+        for p in doc.get("parties") or []
+        if isinstance(p, dict) and isinstance(p.get("id"), str)
+    }
+    statements = relationship_review_states(
+        {"assertions": assertions, "reviews": reviews, "parties": list(parties.values())}
+    )
+    kept: list[Mapping[str, Any]] = []
+    rejected: list[Mapping[str, Any]] = []
+    for a in assertions:
+        key = (a.get("subject"), a.get("predicate"), a.get("object"))
+        refused = (
+            normalize_status(a.get("assertion_status")) == "rejected"
+            or assertion_review_state(a, reviews, parties)["status"] == "rejected"
+            or statements.get(key, {}).get("review_status") == "rejected"
+        )
+        (rejected if refused else kept).append(a)
+    return kept, rejected
+
+
+def _capec_ref(value: Any) -> str | None:
+    """A catalog_ref as a CAPEC id, `CAPEC-125`, however it is written; None if not one."""
+    found = CAPEC_REF.fullmatch(value) if isinstance(value, str) else None
+    return f"CAPEC-{int(found.group(1))}" if found else None
+
+
 def build_context(doc: Mapping[str, Any], catalogs: Catalogs) -> Context:
     """The facts and choices for `doc`, from its Assertions and the pinned catalogs."""
     ctx = Context()
     components = {c["id"]: c for c in doc.get("components") or [] if isinstance(c, dict)}
     weaknesses = {w["id"]: w for w in doc.get("weaknesses") or [] if isinstance(w, dict)}
     vulns = {v["id"]: v for v in doc.get("vulnerabilities") or [] if isinstance(v, dict)}
-    links = [
+    links, rejected = _split_rejected(doc)
+    pattern_refs = {
+        p["id"]: _capec_ref(p.get("catalog_ref"))
+        for p in doc.get("attack_patterns") or []
+        if isinstance(p, dict) and isinstance(p.get("id"), str)
+    }
+    # A weakness and pattern a person turned down are not offered together, though the
+    # CWE release relates them (the review of these fixes): the pairing is the evidence.
+    turned_down = {
+        (a.get("subject"), pattern_refs.get(a.get("object")))
+        for a in rejected
+        if a.get("predicate") == "exploited_by" and pattern_refs.get(a.get("object"))
+    }
+    used = [
         a
-        for a in doc.get("assertions") or []
-        if isinstance(a, dict) and a.get("assertion_status") != "rejected"
+        for a in rejected
+        if (a.get("predicate") == "propagates_to" and a.get("object") in components)
+        or (a.get("predicate") == "instance_of" and a.get("object") in weaknesses)
+        or (a.get("predicate") == "exploited_by" and a.get("subject") in weaknesses)
     ]
+    if used:
+        n = len(used)
+        ctx.warnings.append(
+            f"{n} of the model's links between its components, CVEs, weaknesses and patterns "
+            f"{'is' if n == 1 else 'are'} rejected, so the draft does not build on "
+            f"{'it' if n == 1 else 'them'}."
+        )
     affected: dict[str, set[str]] = {}  # vulnerability -> components
     kinds: dict[str, set[str]] = {}  # vulnerability -> weaknesses
     for a in links:
@@ -194,8 +265,9 @@ def build_context(doc: Mapping[str, Any], catalogs: Catalogs) -> Context:
         for capec in found:
             if capec not in entries:
                 entries[capec] = catalogs.pattern(capec)
+        allowed = [c for c in found if (weak, c) not in turned_down]
         patterns_of[weak] = (
-            sorted(found, key=lambda c: _rank(c, entries[c]))[:PATTERNS_PER_WEAKNESS],
+            sorted(allowed, key=lambda c: _rank(c, entries[c]))[:PATTERNS_PER_WEAKNESS],
             via,
         )
     alias_c = {comp: f"C{i}" for i, comp in enumerate(sorted(per_component), 1)}
@@ -437,15 +509,15 @@ def to_patch(
         taken.add(party["id"])
         add = {"parties": [party], **add}
     assertions: list[dict[str, Any]] = []
-    pattern_ids = {
-        str(p.get("catalog_ref")): p["id"]
-        for p in doc.get("attack_patterns") or []
-        if isinstance(p, dict) and p.get("catalog_ref")
-    }
-    linked = {
+    pattern_ids: dict[str, str] = {}  # CAPEC id -> the model's record for it, the first
+    for p in doc.get("attack_patterns") or []:
+        capec = _capec_ref(p.get("catalog_ref")) if isinstance(p, dict) else None
+        if capec and isinstance(p.get("id"), str):
+            pattern_ids.setdefault(capec, p["id"])
+    linked = {  # a rejected link does not count: its pairing is not offered at all
         (a.get("subject"), a.get("object"))
-        for a in doc.get("assertions") or []
-        if isinstance(a, dict) and a.get("predicate") == "exploited_by"
+        for a in _split_rejected(doc)[0]
+        if a.get("predicate") == "exploited_by"
     }
 
     def assertion(slug: str, subject: str, predicate: str, obj: str) -> None:
@@ -694,13 +766,19 @@ class Draft:
     generated_by: dict[str, Any]
 
 
-def _path_summary(record: Mapping[str, Any], patch: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _path_summary(record: Mapping[str, Any], doc: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The drafted paths for the answer. A step's `capec` is its pattern's CAPEC id,
+    whether the draft added the pattern or reused the model's record for it."""
     objects = record.get("objects") or {}
     steps = {s["id"]: s for s in objects.get("attack_steps") or []}
     by_subject: dict[str, dict[str, str]] = {}
     for a in record.get("assertions") or []:
         by_subject.setdefault(a["subject"], {})[a["predicate"]] = a["object"]
-    patterns = {p["id"]: p.get("catalog_ref") for p in objects.get("attack_patterns") or []}
+    patterns = {
+        p["id"]: _capec_ref(p.get("catalog_ref"))
+        for p in [*(doc.get("attack_patterns") or []), *(objects.get("attack_patterns") or [])]
+        if isinstance(p, dict) and isinstance(p.get("id"), str)
+    }
     threats = {t["id"]: t for t in objects.get("threat_instances") or []}
     damages = {d["id"]: d["name"] for d in objects.get("damage_scenarios") or []}
     out = []
@@ -718,16 +796,18 @@ def _path_summary(record: Mapping[str, Any], patch: Mapping[str, Any]) -> list[d
                         "name": steps[sid]["name"],
                         "component": by_subject.get(sid, {}).get("targets_element"),
                         "weakness": by_subject.get(sid, {}).get("exploits"),
-                        "capec": patterns.get(by_subject.get(sid, {}).get("instance_of"))
-                        or str(by_subject.get(sid, {}).get("instance_of", ""))
-                        .split(":")[-1]
-                        .upper(),
+                        "capec": patterns.get(by_subject.get(sid, {}).get("instance_of")),
                     }
                     for sid in path["steps"]
                 ],
             }
         )
     return out
+
+
+def _late(seconds: float) -> str:
+    within = f"{seconds / 60:g} minutes" if seconds % 60 == 0 else f"{seconds:g} s"
+    return f"The draft did not finish within {within}."
 
 
 def draft(
@@ -737,8 +817,13 @@ def draft(
     catalogs: Catalogs | None = None,
     max_paths: int = DEFAULT_PATHS,
     now: datetime | None = None,
+    seconds: float = DRAFT_SECONDS,
 ) -> Draft:
-    """The model with the LLM's attack paths added as proposals. Raises AiError."""
+    """The model with the LLM's attack paths added as proposals. Raises AiError.
+
+    The whole draft, every attempt, has `seconds`: past them it is `generation_timeout`.
+    """
+    deadline = time.monotonic() + seconds
     if not isinstance(max_paths, int) or not 1 <= max_paths <= MAX_PATHS:
         raise AiError("validation_error", f"max_paths must be between 1 and {MAX_PATHS}.")
     try:
@@ -768,12 +853,14 @@ def draft(
             "No component in this model has a weakness the CWE release relates to a CAPEC "
             "pattern, so there is nothing to draft from.",
         )
-    status = llm.status()
+    status = llm.status(deadline)
     if not status["ready"]:
+        if time.monotonic() >= deadline:
+            raise AiError("generation_timeout", _late(seconds))
         reason = status["reason"]
         message = READY_MESSAGES[reason].format(model=llm.model, url=llm.url)
         raise AiError("ai_unavailable", message, [reason])
-    digest = str(status["model"].get("digest") or "")
+    digest = str(status["model"]["digest"])  # a SHA-256: status is not ready without one
     schema = answer_schema(ctx, max_paths)
     problems: list[str] = []
     total_seconds = 0.0
@@ -781,12 +868,16 @@ def draft(
         target = Path(tmp) / "model.yaml"  # a threat model's name: not sdl-
         target.write_text(model_text, encoding="utf-8")
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            if time.monotonic() >= deadline:
+                raise AiError("generation_timeout", _late(seconds))
             try:
-                answer, stats = llm.chat_json(prompt(ctx, max_paths, problems), schema)
+                answer, stats = llm.chat_json(
+                    prompt(ctx, max_paths, problems), schema, digest=digest, deadline=deadline
+                )
             except LlmError as exc:
                 if exc.code == "generation_timeout":
-                    raise AiError("generation_timeout", exc.message) from exc
-                if exc.code in READY_MESSAGES:  # not running, missing, or not local
+                    raise AiError("generation_timeout", _late(seconds)) from exc
+                if exc.code in READY_MESSAGES or exc.code == "model_changed":
                     raise AiError("ai_unavailable", exc.message, [exc.code]) from exc
                 problems = [exc.message]
                 continue
@@ -805,7 +896,7 @@ def draft(
                 model_text=text,
                 patch=patch,
                 record=record,
-                paths=_path_summary(record, patch),
+                paths=_path_summary(record, doc),
                 warnings=ctx.warnings + warnings,
                 generated_by={
                     "model": llm.model,

@@ -21,16 +21,27 @@ copied under a local name). `chat_json` checks again before it sends a prompt.
 The model is unloaded after each answer (`keep_alive: 0`): a 9B model holds about 7 GB
 while it is loaded, which the user's other apps need back. `TMODEL_OLLAMA_URL`,
 `TMODEL_AI_MODEL` and `TMODEL_AI_KEEP_ALIVE` change the defaults.
+
+Each request goes over `http.client`, which follows no redirect and uses no proxy, so a
+request for this machine cannot be sent on to another (kriishnaa-18's re-review of
+#303): a redirect is refused. A request has one deadline for all of it, connecting,
+the wait and every byte of the answer, and an answer cut off, too large, unfinished
+or with fields of the wrong kind is refused, not trusted. The model's digest must be
+a SHA-256 in Ollama's list, the same just before the prompt and just after the
+answer, so the one recorded is the model that answered.
 """
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import ipaddress
 import json
 import os
+import re
+import socket
+import threading
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -42,6 +53,8 @@ DEFAULT_CONTEXT = 8192  # tokens: the prompt (about 4,000) and the answer, with 
 DEFAULT_ANSWER = 4096  # tokens the answer may use
 STATUS_TIMEOUT_S = 3.0
 MIN_LOCAL_BYTES = 1024 * 1024  # a model's weights; a cloud model's local entry has none
+MAX_ANSWER_BYTES = 16 * 1024 * 1024  # far above any answer of 4,096 tokens: not Ollama's
+DIGEST = re.compile(r"(?:sha256:)?([0-9a-f]{64})")  # how Ollama's list gives a model's
 SETUP_STEPS = (
     "Install Ollama from https://ollama.com/download and open it.",
     "In Terminal, run: ollama pull {model}",
@@ -51,24 +64,26 @@ LOCAL_STEPS = (
     f"In Terminal, run: ollama pull {DEFAULT_MODEL}",
     f"Then start the engine with TMODEL_AI_MODEL={DEFAULT_MODEL} (or leave it unset).",
 )
+UNVERIFIED_STEPS = (
+    "Ollama's list gives {model} no SHA-256 digest, so a draft could not record which model "
+    "wrote it.",
+    "In Terminal, run: ollama pull {model}",
+)
+CHANGED_STEPS = ("{model} changed while the draft ran (it was pulled or replaced). Draft again.",)
 
 
 READY_MESSAGES = {
     "ollama_not_running": "Ollama is not running at {url}.",
     "model_missing": "Ollama has no model {model!r}.",
     "model_not_local": "{model!r} runs on Ollama's servers, not on this machine.",
+    "model_unverified": "Ollama gives {model!r} no SHA-256 digest.",
 }
-
-
-# Never through a proxy: urllib would send even a loopback request, the prompt with the
-# product's components and CVEs, to one set in http_proxy or the system settings (the
-# second Claude Code review of #303). engine/client.py does the same for the engine.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class LlmError(Exception):
     """The local LLM could not answer. `code` is one of ollama_not_running,
-    model_missing, model_not_local, generation_timeout or bad_answer."""
+    model_missing, model_not_local, model_unverified, model_changed,
+    generation_timeout or bad_answer."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -81,9 +96,16 @@ def _loopback_url(url: str) -> str:
     host = parts.hostname or ""
     try:
         loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
+        port = parts.port  # out of range or not a number: ValueError, as for a bad host
     except ValueError:
-        loopback = False
-    if parts.scheme != "http" or not loopback or parts.path not in ("", "/") or parts.query:
+        loopback, port = False, None
+    if (
+        parts.scheme != "http"
+        or not loopback
+        or port == 0
+        or parts.path not in ("", "/")
+        or parts.query
+    ):
         raise ValueError(f"the Ollama URL must be http:// on this machine, not {url!r}")
     return url.rstrip("/")
 
@@ -93,6 +115,18 @@ def is_cloud_name(model: str) -> bool:
     `gemma4:cloud`, or a tag ending in `-cloud`, as in `gpt-oss:120b-cloud`."""
     tag = model.rsplit(":", 1)[1].strip().lower() if ":" in model else ""
     return tag == "cloud" or tag.endswith("-cloud")
+
+
+def _digest(entry: dict[str, Any]) -> str | None:
+    """A model's SHA-256 from its `/api/tags` entry, or None when it gives none."""
+    value = entry.get("digest")
+    found = DIGEST.fullmatch(value) if isinstance(value, str) else None
+    return found.group(1) if found else None
+
+
+def _whole(value: Any) -> int | None:
+    """A count from Ollama's answer, or None when it is not a whole number."""
+    return value if type(value) is int and value >= 0 else None
 
 
 def _is_remote(entry: dict[str, Any]) -> bool:
@@ -119,43 +153,120 @@ class Ollama:
                 "proposals use only local models"
             )
 
-    def _call(self, path: str, body: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
+    def _call(
+        self,
+        path: str,
+        body: dict[str, Any] | None,
+        timeout: float,
+        deadline: float | None = None,
+    ) -> dict[str, Any]:
+        """One request, answered whole within `timeout` seconds or by `deadline` (a
+        `time.monotonic()` value), whichever comes first. Raises LlmError."""
+        end = time.monotonic() + timeout
+        end = min(end, deadline) if deadline is not None else end
+        limit = timeout if deadline is None else max(0.0, min(timeout, deadline - time.monotonic()))
+        late = LlmError("generation_timeout", f"Ollama did not answer within {limit:g} s.")
+
+        def left() -> float:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise late
+            return remaining
+
+        parts = urlsplit(self.url)
         data = None if body is None else json.dumps(body).encode("utf-8")
-        request = urllib.request.Request(
-            self.url + path,
-            data=data,
-            method="GET" if body is None else "POST",
-            headers={"Content-Type": "application/json"},
-        )
+        connection = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=left())
+        # At the deadline the socket is shut down, so no wait outlasts it, however the
+        # server dribbles the status line, headers, 100 Continue lines or chunk sizes,
+        # each of which http.client reads with many waits (the review of these fixes).
+        expired = threading.Event()
+        timer: threading.Timer | None = None
+        response: http.client.HTTPResponse | None = None
+        chunks: list[bytes] = []
         try:
-            with _OPENER.open(request, timeout=timeout) as response:
-                answer = json.loads(response.read())
-        except TimeoutError as exc:
+            connection.connect()
+            sock = connection.sock  # the response reads from it, even once handed over
+
+            def expire() -> None:
+                expired.set()
+                with contextlib.suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+            timer = threading.Timer(left(), expire)
+            timer.daemon = True
+            timer.start()
+            connection.request(
+                "GET" if body is None else "POST",
+                path,
+                body=data,
+                headers={"Content-Type": "application/json"},
+            )
+            sock.settimeout(left())
+            response = connection.getresponse()
+            size = 0
+            while not response.isclosed():  # it closes once the whole answer is read
+                sock.settimeout(left())
+                chunk = response.read1(65536)  # one read at a time
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_ANSWER_BYTES:
+                    raise LlmError("bad_answer", "Ollama's answer was too large.")
+                chunks.append(chunk)
+            left()  # the whole answer came in time
+            if response.length:  # bytes its Content-Length promised that never came
+                raise http.client.IncompleteRead(b"".join(chunks), response.length)
+        except LlmError:
+            raise
+        except Exception as exc:
+            if expired.is_set() or isinstance(exc, TimeoutError):
+                raise late from exc
+            raise self._failed(exc) from exc
+        finally:
+            if timer is not None:
+                timer.cancel()
+            if response is not None:
+                response.close()  # the socket too, when the connection handed it over
+            connection.close()
+        raw = b"".join(chunks)
+        if 300 <= response.status < 400:
             raise LlmError(
-                "generation_timeout", f"Ollama did not answer within {timeout:g} s."
-            ) from exc
-        except urllib.error.HTTPError as exc:
-            detail = exc.read()[:300].decode("utf-8", "replace")
-            if exc.code == 404 and "not found" in detail:
-                raise LlmError("model_missing", f"Ollama has no model {self.model!r}.") from exc
-            raise LlmError("bad_answer", f"Ollama answered {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, ConnectionError, OSError) as exc:
-            if isinstance(getattr(exc, "reason", None), TimeoutError):
-                raise LlmError(
-                    "generation_timeout", f"Ollama did not answer within {timeout:g} s."
-                ) from exc
-            raise LlmError("ollama_not_running", f"Ollama is not running at {self.url}.") from exc
-        except ValueError as exc:
+                "ollama_not_running",
+                f"The server at {self.url} answered with a redirect, which the engine does not "
+                "follow, so that it talks only to this machine.",
+            )
+        if response.status >= 400:
+            detail = raw[:300].decode("utf-8", "replace")
+            if response.status == 404 and "not found" in detail:
+                raise LlmError("model_missing", f"Ollama has no model {self.model!r}.")
+            raise LlmError("bad_answer", f"Ollama answered {response.status}: {detail}")
+        try:
+            answer = json.loads(raw)
+        except (ValueError, RecursionError) as exc:
             raise LlmError("bad_answer", "Ollama's answer was not JSON.") from exc
         if not isinstance(answer, dict):
             raise LlmError("bad_answer", "Ollama's answer was not a JSON object.")
         return answer
 
+    def _failed(self, exc: Exception) -> LlmError:
+        """What a failed request means, other than running out of time."""
+        if isinstance(exc, http.client.IncompleteRead):
+            return LlmError("bad_answer", "Ollama's answer was cut off.")
+        if isinstance(exc, ConnectionError | OSError):  # refused, reset, closed early
+            return LlmError("ollama_not_running", f"Ollama is not running at {self.url}.")
+        if isinstance(exc, http.client.HTTPException):  # not HTTP: not Ollama
+            return LlmError("bad_answer", f"The server at {self.url} did not answer HTTP.")
+        return LlmError("bad_answer", f"Ollama's answer could not be read ({type(exc).__name__}).")
+
     def setup_steps(self, reason: str | None = None) -> list[str]:
-        steps = LOCAL_STEPS if reason == "model_not_local" else SETUP_STEPS
+        steps = {
+            "model_not_local": LOCAL_STEPS,
+            "model_unverified": UNVERIFIED_STEPS,
+            "model_changed": CHANGED_STEPS,
+        }.get(reason or "", SETUP_STEPS)
         return [step.format(model=self.model) for step in steps]
 
-    def status(self) -> dict[str, Any]:
+    def status(self, deadline: float | None = None) -> dict[str, Any]:
         """Whether a draft can run now, and if not, why. Never raises."""
         model: dict[str, Any] = {"name": self.model, "installed": False}
         out: dict[str, Any] = {
@@ -165,12 +276,14 @@ class Ollama:
             "model": model,
         }
         try:
-            version = self._call("/api/version", None, STATUS_TIMEOUT_S)
-            tags = self._call("/api/tags", None, STATUS_TIMEOUT_S)
+            version = self._call("/api/version", None, STATUS_TIMEOUT_S, deadline)
+            tags = self._call("/api/tags", None, STATUS_TIMEOUT_S, deadline)
         except LlmError:
             return out
-        out["ollama"].update(running=True, version=version.get("version"))
-        for entry in tags.get("models") or []:
+        named = version.get("version")
+        out["ollama"].update(running=True, version=named if isinstance(named, str) else None)
+        entries = tags.get("models")
+        for entry in entries if isinstance(entries, list) else []:
             if isinstance(entry, dict) and entry.get("name") in (
                 self.model,
                 f"{self.model}:latest",
@@ -178,24 +291,38 @@ class Ollama:
                 model.update(
                     installed=True,
                     local=not _is_remote(entry),
-                    digest=str(entry.get("digest") or ""),
-                    size_bytes=entry.get("size"),
+                    digest=_digest(entry) or "",
+                    size_bytes=_whole(entry.get("size")),
                 )
                 break
         if not model["installed"]:
             out["reason"] = "model_missing"
         elif not model["local"]:
             out["reason"] = "model_not_local"
+        elif not model["digest"]:
+            out["reason"] = "model_unverified"
         else:
             out["ready"], out["reason"] = True, None
         return out
 
-    def require_local(self) -> None:
-        """Raise LlmError unless the model is installed and on this machine, now."""
-        status = self.status()
+    def require_local(self, deadline: float | None = None) -> str:
+        """The model's digest. Raises LlmError unless it is installed, on this machine and
+        has a digest, now."""
+        status = self.status(deadline)
         if not status["ready"]:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise LlmError("generation_timeout", "The draft ran out of time.")
             code = status["reason"]
             raise LlmError(code, READY_MESSAGES[code].format(model=self.model, url=self.url))
+        return str(status["model"]["digest"])
+
+    def _same_model(self, digest: str, now: str) -> None:
+        if now != digest:
+            raise LlmError(
+                "model_changed",
+                f"{self.model!r} changed while the draft ran (digest {digest[:12]}, now "
+                f"{now[:12]}).",
+            )
 
     def chat_json(
         self,
@@ -205,8 +332,16 @@ class Ollama:
         seed: int = DEFAULT_SEED,
         context: int = DEFAULT_CONTEXT,
         answer_tokens: int = DEFAULT_ANSWER,
+        digest: str | None = None,
+        deadline: float | None = None,
     ) -> tuple[Any, dict[str, Any]]:
-        """The model's answer to `prompt`, parsed, and what the run took."""
+        """The model's answer to `prompt`, parsed, and what the run took.
+
+        `digest`, when given, is the model's that the caller records: the model must
+        still have it right before the prompt goes and right after the answer comes, so
+        the answer is that model's. `deadline` (a `time.monotonic()` value) bounds the
+        whole exchange, the two checks included.
+        """
         body = {
             "model": self.model,
             "stream": False,
@@ -221,22 +356,31 @@ class Ollama:
             },
             "messages": [{"role": "user", "content": prompt}],
         }
-        self.require_local()  # right before the product's data goes into a prompt
+        before = self.require_local(deadline)  # right before the product's data goes out
+        if digest is not None:
+            self._same_model(digest, before)
         started = time.monotonic()
-        reply = self._call("/api/chat", body, self.timeout)
+        reply = self._call("/api/chat", body, self.timeout, deadline)
         stats = {
             "seconds": round(time.monotonic() - started, 1),
-            "prompt_tokens": reply.get("prompt_eval_count"),
-            "answer_tokens": reply.get("eval_count"),
-            "done_reason": reply.get("done_reason"),
+            "prompt_tokens": _whole(reply.get("prompt_eval_count")),
+            "answer_tokens": _whole(reply.get("eval_count")),
+            "done_reason": reply.get("done_reason")
+            if isinstance(reply.get("done_reason"), str)
+            else None,
         }
+        if reply.get("model") not in (self.model, f"{self.model}:latest"):
+            raise LlmError("bad_answer", "Ollama's answer came from another model.")
+        if reply.get("done") is not True:
+            raise LlmError("bad_answer", "Ollama's answer was not finished.")
         if reply.get("done_reason") == "length":
             raise LlmError("bad_answer", "The answer ran past its length limit.")
+        self._same_model(before, self.require_local(deadline))  # the one that answered
         message = reply.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
             raise LlmError("bad_answer", "Ollama's answer had no message.")
         try:
             return json.loads(content), stats
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:  # not JSON, or nested past Python's limit
             raise LlmError("bad_answer", "The model's answer was not JSON.") from exc

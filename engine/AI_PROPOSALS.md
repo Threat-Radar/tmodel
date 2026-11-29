@@ -18,9 +18,13 @@ through the same local server, so the engine refuses a model whose name has a `c
 tag (`gemma4:cloud`, `gpt-oss:120b-cloud`), whose entry in Ollama's list names a
 `remote_host` or `remote_model`, or which is under 1 MiB (no weights: a cloud model
 copied under a local name). It checks again just before each prompt is sent, and it
-never sends through a proxy, even one set in `http_proxy` or the Mac's settings. What
+never sends through a proxy, even one set in `http_proxy` or the Mac's settings, and it
+follows no redirect: a server at that URL that answers with one counts as no Ollama. The
+model must also have a SHA-256 digest in Ollama's list, the same just before each prompt
+and just after each answer, so the digest a draft records is the model's that wrote it. What
 it cannot see: an Ollama reached through a tunnel to another machine (`ssh -L`) looks
-local, so do not point `TMODEL_OLLAMA_URL` at one.
+local, so do not point `TMODEL_OLLAMA_URL` at one; and `localhost` is whatever the Mac's
+hosts file says it is (`127.0.0.1` is the default for that reason).
 
 `tmodel ai-status` says whether Ollama is running and the model installed and local.
 `TMODEL_OLLAMA_URL` (a loopback URL only), `TMODEL_AI_MODEL` and `TMODEL_AI_KEEP_ALIVE`
@@ -52,7 +56,8 @@ follows the setup steps.
 ```
 
 `reason` is `null` when `ready` is true, and otherwise `not_enabled`,
-`ollama_not_running`, `model_missing` or `model_not_local` (the model runs on Ollama's
+`ollama_not_running`, `model_missing`, `model_unverified` (Ollama's list gives the model
+no SHA-256 digest) or `model_not_local` (the model runs on Ollama's
 servers; `setup` then says how to use a local one). An installed model's entry also
 says `"local": true` or `false`. `setup` is `null` when ready.
 
@@ -89,7 +94,9 @@ and defaults to 3. Only these two fields are accepted.
 ```
 
 A draft takes about a minute on an Apple M3 Pro, so show progress and wait up to five
-minutes. Then save `model_text` as the project's next version (for example "AI proposals
+minutes: that is the whole draft's limit, its retries included. A step's `capec` is its
+pattern's CAPEC id, also when the draft reuses the model's own record for the pattern,
+however its `catalog_ref` is written (`capec-125`). Then save `model_text` as the project's next version (for example "AI proposals
 (qwen3.5:9b)") and open Review & Edit. The route writes nothing itself.
 
 ### Errors
@@ -104,9 +111,9 @@ minutes. Then save `model_text` as the project's next version (for example "AI p
 | 403 | `permission_denied` | a foreign Host or Origin |
 | 404 | `not_found` | another `/ai/` path |
 | 503 | `not_enabled` | the engine started without `--enable-ai` |
-| 503 | `ai_unavailable` | Ollama is not running, the model is missing, or it is not on this Mac (`model_not_local`); `problems` and `setup` say which. No prompt was sent |
+| 503 | `ai_unavailable` | Ollama is not running, the model is missing, not on this Mac (`model_not_local`) or without a digest (`model_unverified`), so no prompt was sent; or the model changed while the draft ran (`model_changed`), so its answer is not used. `problems` and `setup` say which |
 | 503 | `busy` | another draft is running; one runs at a time |
-| 504 | `generation_timeout` | no answer within five minutes |
+| 504 | `generation_timeout` | the draft did not finish within five minutes, all its attempts together |
 | 500 | `internal_error` | anything else; the answer never holds a path or a traceback |
 
 ## What a draft adds to the model
@@ -118,7 +125,8 @@ The shape of mvp-01's AI-proposed path, so Review & Edit lists each one:
   agent then takes the next free id (`party:ai-qwen3-5-9b-2`);
 - for each path: a `damage_scenario`, a `threat_instance` that realizes it, the
   `attack_steps` chained by `precedes`, and an `attack_path` with `realizes_threat`;
-- the CAPEC `attack_patterns` the steps use, when the model has none for them;
+- the CAPEC `attack_patterns` the steps use, when the model has none for them (a record
+  whose `catalog_ref` names the pattern, in any case or with leading zeros, is reused);
 - `proposed` Assertions, all by that Party, with the model and its digest in
   `generated_by`: the path `realizes_threat` its threat (the one Review & Edit asks a
   verdict on), the threat `exploits_weakness` each weakness, each step `exploits` its
@@ -153,6 +161,16 @@ sent to Ollama.
 - A weakness offers at most 8 related patterns: the likeliest and most severe first.
 - A component with no vulnerability linked to a weakness, or a weakness that the CWE
   release relates to no pattern (itself or its parents, two levels up), gives no choices.
+- Evidence a person rejected is never drafted from (#269's rules, `engine/review.py`): a
+  link recorded `rejected`, rejected in a person's review, or whose statement (subject,
+  predicate, object) a person rejected on another Assertion, gives no choice. That holds
+  for a component's CVE, a CVE's weakness, and a weakness's `exploited_by` pattern: a
+  pairing a person turned down is not offered again, though the CWE release relates them.
+  `warnings` says how many of those links were left out. A software agent's verdict does
+  not count.
+- `tmodel ai-paths MODEL -o OUT` writes `OUT` through a temporary file of its own, under a
+  random name it creates, so it never writes over or removes another file, the input
+  included. Without `--force` it refuses an `OUT` that appeared while the draft ran.
 - The packaged app bundles the pinned CAPEC release (#304), so drafting works there once
   the launcher passes `--enable-ai`.
 - Saving a draft as the project's next version, and recording a person's accept or

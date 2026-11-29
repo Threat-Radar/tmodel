@@ -174,8 +174,10 @@ class FakeOllama:
                 else:
                     content = json.dumps(answer(body["format"]) if callable(answer) else answer)
                     done = "stop"
-                reply = {
+                reply = {  # the fields Ollama's /api/chat answer has, without streaming
+                    "model": body["model"],
                     "message": {"role": "assistant", "content": content},
+                    "done": True,
                     "done_reason": done,
                     "prompt_eval_count": 2900,
                     "eval_count": 900,
@@ -756,6 +758,7 @@ def build_contract():
     fake = FakeOllama([contract_answer])
     missing = FakeOllama(installed=False)
     remote = FakeOllama(entry=CLOUD_ENTRY)
+    unverified = FakeOllama(entry={"name": MODEL, "size": 6550000000})  # no digest
     failing = FakeOllama([{"paths": []}] * 3)
     servers = []
     try:
@@ -769,6 +772,7 @@ def build_contract():
         off = start(None)
         absent = start(AiService(llm=missing.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
         cloud = start(AiService(llm=remote.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
+        undigested = start(AiService(llm=unverified.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
         busy_service = AiService(llm=fake.llm(), catalogs=CONTRACT_CATALOGS, clock=clock)
         busy = start(busy_service)
         bad = start(AiService(llm=failing.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
@@ -776,6 +780,7 @@ def build_contract():
         e["status_ready"] = _exchange(ready, "GET", "/ai/status")
         e["status_model_missing"] = _exchange(absent, "GET", "/ai/status")
         e["status_model_not_local"] = _exchange(cloud, "GET", "/ai/status")
+        e["status_model_unverified"] = _exchange(undigested, "GET", "/ai/status")
         e["status_not_enabled"] = _exchange(off, "GET", "/ai/status")
         e["attack_paths"] = _exchange(ready, "POST", "/ai/attack-paths", request)
         e["error_not_enabled"] = _exchange(off, "POST", "/ai/attack-paths", request)
@@ -798,7 +803,7 @@ def build_contract():
         for httpd in servers:
             httpd.shutdown()
             httpd.server_close()
-        for f in (fake, missing, remote, failing):
+        for f in (fake, missing, remote, unverified, failing):
             f.close()
     text_out = json.dumps(out, indent=1, ensure_ascii=False) + "\n"
     text_out = re.sub(r"http://127\.0\.0\.1:\d+", "http://127.0.0.1:11434", text_out)
@@ -1280,3 +1285,658 @@ def test_an_earlier_drafts_agent_is_reused_wherever_it_is(model_text, ollama):
     assert agent["id"] not in ids and ids.count(agent["id"] + "-2") == 1
     new = [a for a in drafted["assertions"] if a["id"] not in {x["id"] for x in doc["assertions"]}]
     assert {a["asserted_by"] for a in new} == {agent["id"] + "-2"}
+
+
+# kriishnaa-18's re-review of #303 (14de86c) ---------------------------------------------------
+
+
+def _serve(handler):
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_address[1]}"
+
+
+class _Quiet(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status, body=b"", headers=()):
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _tags(self):
+        entry = {"name": MODEL, "digest": DIGEST, "size": 6550000000}
+        body = {"version": "0.33.2"} if self.path == "/api/version" else {"models": [entry]}
+        self._send(200, json.dumps(body).encode())
+
+
+@pytest.fixture
+def drafting(monkeypatch, ollama):
+    monkeypatch.setenv("TMODEL_OLLAMA_URL", ollama.url)
+    monkeypatch.setenv("TMODEL_AI_MODEL", MODEL)
+    monkeypatch.setattr(ai_paths, "draft", functools.partial(ai_paths.draft, catalogs=CATALOGS))
+
+
+def test_the_command_never_writes_over_its_input(drafting, model_text, tmp_path):
+    # The input has the name the old fixed temporary file had: it is read, not replaced.
+    out = tmp_path / "out.yaml"
+    source = tmp_path / ".out.yaml.tmp"
+    source.write_text(model_text, encoding="utf-8")
+    assert cli.main(["ai-paths", str(source), "-o", str(out)]) == 0
+    assert source.read_text(encoding="utf-8") == model_text
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["attack_paths"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".out.yaml.tmp", "out.yaml"]
+
+
+def test_an_output_made_while_the_draft_ran_is_kept(monkeypatch, drafting, model_text, tmp_path):
+    out, source = tmp_path / "out.yaml", tmp_path / "in.yaml"
+    source.write_text(model_text, encoding="utf-8")
+    run = ai_paths.draft
+
+    def meanwhile(text, **kwargs):
+        result = run(text, **kwargs)
+        out.write_text("another program's file\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(ai_paths, "draft", meanwhile)
+    assert cli.main(["ai-paths", str(source), "-o", str(out)]) == 2
+    assert out.read_text(encoding="utf-8") == "another program's file\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.yaml", "out.yaml"]
+
+
+def test_force_replaces_the_output_and_keeps_its_mode(drafting, model_text, tmp_path):
+    out, source = tmp_path / "out.yaml", tmp_path / "in.yaml"
+    source.write_text(model_text, encoding="utf-8")
+    out.write_text("old\n", encoding="utf-8")
+    out.chmod(0o600)
+    assert cli.main(["ai-paths", str(source), "-o", str(out), "--force"]) == 0
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["attack_paths"]
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.yaml", "out.yaml"]
+
+
+def test_on_a_volume_without_hard_links_the_output_is_created_exclusively(
+    monkeypatch, drafting, model_text, tmp_path
+):
+    def no_links(source, target):
+        raise PermissionError("no hard links here")
+
+    monkeypatch.setattr(cli.os, "link", no_links)
+    out, source = tmp_path / "out.yaml", tmp_path / "in.yaml"
+    source.write_text(model_text, encoding="utf-8")
+    assert cli.main(["ai-paths", str(source), "-o", str(out)]) == 0
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["attack_paths"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.yaml", "out.yaml"]
+
+
+def test_a_redirect_is_refused_not_followed():
+    far_got = []
+
+    class Far(_Quiet):
+        def do_GET(self):  # noqa: N802
+            far_got.append(self.path)
+            self._tags()
+
+    far, far_url = _serve(Far)
+
+    class Redirect(_Quiet):
+        def do_GET(self):  # noqa: N802
+            self._send(302, headers=[("Location", far_url + self.path)])
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self._send(307, headers=[("Location", far_url + self.path)])
+
+    near, near_url = _serve(Redirect)
+    try:
+        llm = Ollama(url=near_url, model=MODEL, timeout=10)
+        assert llm.status()["reason"] == "ollama_not_running"
+        with pytest.raises(LlmError) as exc:
+            llm._call("/api/chat", {"model": MODEL}, 5)
+        assert exc.value.code == "ollama_not_running" and "redirect" in exc.value.message
+        assert far_got == []
+    finally:
+        for httpd in (near, far):
+            httpd.shutdown()
+            httpd.server_close()
+
+
+@pytest.mark.parametrize("digest", ["", "56671c2ab938", "z" * 64, None, 64])
+def test_a_model_without_a_sha256_digest_is_not_used(model_text, digest):
+    fake = FakeOllama(entry={"name": MODEL, "digest": digest, "size": 6550000000})
+    try:
+        status = fake.llm().status()
+        assert (status["ready"], status["reason"], status["model"]["digest"]) == (
+            False,
+            "model_unverified",
+            "",
+        )
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(model_text, fake)
+        assert (exc.value.code, exc.value.problems) == ("ai_unavailable", ["model_unverified"])
+        assert fake.requests == []  # no prompt was sent
+    finally:
+        fake.close()
+
+
+def test_the_digest_in_sha256_form_is_read_as_its_hex():
+    fake = FakeOllama(entry={"name": MODEL, "digest": "sha256:" + DIGEST, "size": 6550000000})
+    try:
+        assert fake.llm().status()["model"]["digest"] == DIGEST
+    finally:
+        fake.close()
+
+
+@pytest.mark.parametrize("when", ["before the prompt", "while it answers"])
+def test_a_model_that_changes_during_the_draft_is_not_recorded(model_text, when):
+    other = {"name": MODEL, "digest": "d" * 64, "size": 6550000000}
+    fake = FakeOllama()
+    llm = fake.llm()
+    real = llm._call
+
+    def swapping(path, body, timeout, deadline=None):
+        if path == "/api/chat" and when == "while it answers":
+            answer = real(path, body, timeout, deadline)
+            fake.entry = other
+            return answer
+        if path == "/api/tags" and when == "before the prompt" and len(seen) == 1:
+            fake.entry = other  # after the draft's own check, before chat_json's
+        if path == "/api/tags":
+            seen.append(path)
+        return real(path, body, timeout, deadline)
+
+    seen = []
+    llm._call = swapping
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            ai_paths.draft(model_text, llm=llm, catalogs=CATALOGS)
+        assert (exc.value.code, exc.value.problems) == ("ai_unavailable", ["model_changed"])
+        assert "dddddddddddd" in exc.value.message
+        assert len(fake.requests) == (0 if when == "before the prompt" else 1)
+    finally:
+        fake.close()
+
+
+def test_an_answer_from_another_model_or_unfinished_is_refused(ollama):
+    reply = {"message": {"content": "{}"}, "done": True, "done_reason": "stop"}
+    for wrong in ({**reply, "model": "llama3:8b"}, {**reply, "model": MODEL, "done": False}):
+        ollama.answers = [{"__reply__": wrong}]
+        with pytest.raises(LlmError) as exc:
+            ollama.llm().chat_json("x", {"type": "object"})
+        assert exc.value.code == "bad_answer"
+
+
+def test_the_recorded_digest_is_the_model_that_answered(model_text, ollama):
+    drafted = run_draft(model_text, ollama)
+    assert drafted.generated_by["digest"] == DIGEST[:12]
+    assert f"digest {DIGEST[:12]}" in drafted.patch["generated_by"]
+
+
+def _rejected_by_a_person(doc, predicate, *, other_copy=False):
+    """Every `predicate` link reviewed `rejected` by a person: on the link itself, or, with
+    `other_copy`, on a second Assertion of the same statement, the first left proposed."""
+    doc = copy.deepcopy(doc)
+    doc.setdefault("parties", []).append(
+        {"id": "party:reviewer", "name": "Reviewer", "party_kind": "person"}
+    )
+    reviews = doc.setdefault("reviews", [])
+    for n, a in enumerate([a for a in doc["assertions"] if a.get("predicate") == predicate]):
+        target = a
+        if other_copy:
+            target = {**a, "id": f"{a['id']}-copy"}
+            doc["assertions"].append(target)
+        reviews.append(
+            {
+                "id": f"review:rejected-{n}",
+                "reviews": target["id"],
+                "reviewer": "party:reviewer",
+                "review_status": "rejected",
+                "justification": "Not this CWE.",
+            }
+        )
+    return doc
+
+
+@pytest.mark.parametrize("other_copy", [False, True])
+@pytest.mark.parametrize("predicate", ["instance_of", "propagates_to"])
+def test_links_a_person_rejected_are_not_drafted_from(model_text, predicate, other_copy):
+    doc = yaml.safe_load(model_text)
+    assert ai_paths.build_context(doc, CATALOGS).choices
+    ctx = ai_paths.build_context(
+        _rejected_by_a_person(doc, predicate, other_copy=other_copy), CATALOGS
+    )
+    assert ctx.choices == {}
+    assert any("rejected, so the draft does not build on" in w for w in ctx.warnings)
+
+
+def test_a_rejection_by_a_software_agent_does_not_count(model_text):
+    doc = _rejected_by_a_person(yaml.safe_load(model_text), "instance_of")
+    doc["parties"][-1]["party_kind"] = "software_agent"
+    assert ai_paths.build_context(doc, CATALOGS).choices
+
+
+def test_one_rejected_cve_link_removes_only_its_choices(model_text):
+    doc = yaml.safe_load(model_text)
+    before = ai_paths.build_context(doc, CATALOGS)
+    first = next(iter(before.choices.values()))
+    links = [
+        a
+        for a in doc["assertions"]
+        if a.get("predicate") == "instance_of" and a.get("object") == first.weakness
+    ]
+    changed = copy.deepcopy(doc)
+    for a in changed["assertions"]:
+        if a["id"] in {x["id"] for x in links}:
+            a["assertion_status"] = "Rejected"  # as written by hand: any spelling
+    after = ai_paths.build_context(changed, CATALOGS)
+    assert len(after.choices) < len(before.choices)
+    assert all(c.weakness != first.weakness for c in after.choices.values())
+
+
+@pytest.mark.parametrize("written", ["CAPEC-{n}", "capec-{n}", "CAPEC-0{n}"])
+def test_a_reused_pattern_record_gives_its_capec_id(model_text, ollama, written):
+    doc = yaml.safe_load(model_text)
+    capec = next(iter(ai_paths.build_context(doc, CATALOGS).choices.values())).capec
+    number = capec.split("-")[1]
+    doc.setdefault("attack_patterns", []).append(
+        {"id": "attack-pattern:flood", "name": "Flood", "catalog_ref": written.format(n=number)}
+    )
+    drafted = run_draft(yaml.safe_dump(doc, sort_keys=False), ollama)
+    steps = [s for p in drafted.paths for s in p["steps"]]
+    assert all(CAPEC_ONLY.fullmatch(s["capec"]) for s in steps)
+    assert capec in {s["capec"] for s in steps}
+    new = yaml.safe_load(drafted.model_text)["attack_patterns"]
+    assert [p["id"] for p in new].count("attack-pattern:flood") == 1
+    assert all(p.get("catalog_ref") != capec for p in new if p["id"] != "attack-pattern:flood")
+
+
+CAPEC_ONLY = re.compile(r"CAPEC-[1-9][0-9]*")
+
+
+def test_the_whole_draft_has_one_deadline_across_its_attempts(model_text):
+    fake = FakeOllama([{"paths": []}] * 3)
+    llm = fake.llm()
+    real = llm._call
+    started = []
+
+    def slow(path, body, timeout, deadline=None):
+        if path == "/api/chat":
+            started.append(path)
+            import time
+
+            time.sleep(0.6)
+        return real(path, body, timeout, deadline)
+
+    llm._call = slow
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            ai_paths.draft(model_text, llm=llm, catalogs=CATALOGS, seconds=1.0)
+        assert exc.value.code == "generation_timeout"
+        assert len(started) == 2  # the third attempt never starts
+    finally:
+        fake.close()
+
+
+def test_a_slow_answer_is_cut_at_the_deadline_not_per_read():
+    class Trickle(_Quiet):
+        def do_GET(self):  # noqa: N802
+            self._tags()
+
+        def do_POST(self):  # noqa: N802
+            import time
+
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            for _ in range(20):  # a byte every 0.2 s: no single read waits long
+                self.wfile.write(b" ")
+                self.wfile.flush()
+                time.sleep(0.2)
+
+    httpd, url = _serve(Trickle)
+    try:
+        import time
+
+        llm = Ollama(url=url, model=MODEL, timeout=1.0)
+        started = time.monotonic()
+        with pytest.raises(LlmError) as exc:
+            llm._call("/api/chat", {"model": MODEL}, 1.0)
+        assert exc.value.code == "generation_timeout"
+        assert time.monotonic() - started < 2.0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_cut_off_answer_is_a_bad_answer():
+    class Cut(_Quiet):
+        def do_GET(self):  # noqa: N802
+            self._tags()
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", "5000")
+            self.end_headers()
+            self.wfile.write(b'{"message": {"con')
+
+    httpd, url = _serve(Cut)
+    try:
+        with pytest.raises(LlmError) as exc:
+            Ollama(url=url, model=MODEL).chat_json("x", {"type": "object"})
+        assert (exc.value.code, exc.value.message) == ("bad_answer", "Ollama's answer was cut off.")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.mark.parametrize(
+    ("version", "tags", "reason"),
+    [
+        ({"version": ["0.33"]}, {"models": 5}, "model_missing"),
+        ({"version": 33}, {"models": "qwen3.5:9b"}, "model_missing"),
+        ({}, {"models": [{"name": ["qwen3.5:9b"]}, 7, None]}, "model_missing"),
+        ({}, {"models": [{"name": MODEL, "digest": DIGEST, "size": True}]}, "model_not_local"),
+        (
+            {},
+            {"models": [{"name": MODEL, "digest": DIGEST, "size": "6550000000"}]},
+            "model_not_local",
+        ),
+        ([], {}, "ollama_not_running"),
+    ],
+)
+def test_malformed_metadata_is_not_trusted(version, tags, reason):
+    class Odd(_Quiet):
+        def do_GET(self):  # noqa: N802
+            body = version if self.path == "/api/version" else tags
+            self._send(200, json.dumps(body).encode())
+
+    httpd, url = _serve(Odd)
+    try:
+        status = Ollama(url=url, model=MODEL).status()
+        assert (status["ready"], status["reason"]) == (False, reason)
+        assert status["ollama"]["version"] is None
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_an_answer_too_large_to_be_ollamas_is_refused(monkeypatch, ollama):
+    from engine import llm as llm_module
+
+    monkeypatch.setattr(llm_module, "MAX_ANSWER_BYTES", 100)  # Ollama's chat answer is more
+    ollama.answers = [{"ok": True}]
+    with pytest.raises(LlmError) as exc:
+        ollama.llm()._call("/api/chat", {"model": MODEL, "format": {"type": "object"}}, 5)
+    assert (exc.value.code, exc.value.message) == ("bad_answer", "Ollama's answer was too large.")
+
+
+def test_odd_counts_in_the_answer_are_not_passed_on(ollama):
+    ollama.answers = [
+        {
+            "__reply__": {
+                "model": MODEL,
+                "message": {"content": "{}"},
+                "done": True,
+                "done_reason": ["stop"],
+                "prompt_eval_count": "2900",
+                "eval_count": -1,
+            }
+        }
+    ]
+    _, stats = ollama.llm().chat_json("x", {"type": "object"})
+    assert (stats["prompt_tokens"], stats["answer_tokens"], stats["done_reason"]) == (
+        None,
+        None,
+        None,
+    )
+
+
+# The review of these fixes, before they went up ------------------------------------------------
+
+
+def test_a_pairing_a_person_rejected_is_not_offered_again(model_text, ollama):
+    # Draft 1 proposes `weakness exploited_by pattern`; a person rejects it; draft 2 must
+    # not pair them again, though the CWE release relates them.
+    first = yaml.safe_load(run_draft(model_text, ollama).model_text)
+    pid = {p["id"]: p["catalog_ref"] for p in first["attack_patterns"]}
+    proposed = [a for a in first["assertions"] if a["predicate"] == "exploited_by"]
+    assert proposed
+    pairs = {(a["subject"], pid[a["object"]]) for a in proposed}
+    first["parties"].append({"id": "party:reviewer", "name": "Reviewer", "party_kind": "person"})
+    first.setdefault("reviews", []).extend(
+        {
+            "id": f"review:no-{n}",
+            "reviews": a["id"],
+            "reviewer": "party:reviewer",
+            "review_status": "rejected",
+            "justification": "This pattern does not exploit this weakness.",
+        }
+        for n, a in enumerate(proposed)
+    )
+    ctx = ai_paths.build_context(first, CATALOGS)
+    offered = {(c.weakness, c.capec) for c in ctx.choices.values()}
+    assert offered and not offered & pairs
+    assert any(f"{len(proposed)} of the model's links" in w for w in ctx.warnings)
+
+
+def test_rejected_links_the_draft_would_not_use_are_not_counted(model_text, ollama):
+    first = yaml.safe_load(run_draft(model_text, ollama).model_text)
+    realizes = [a for a in first["assertions"] if a["predicate"] == "realizes_threat"]
+    for a in realizes:
+        a["assertion_status"] = "rejected"  # an earlier AI path's link: not evidence
+    assert not any("rejected" in w for w in ai_paths.build_context(first, CATALOGS).warnings)
+
+
+def _dribbling(mode):
+    import time
+
+    class Dribble(_Quiet):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):  # noqa: N802
+            self._tags()
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            out = self.wfile
+            if mode == "continue":
+                for _ in range(40):
+                    out.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+                    out.flush()
+                    time.sleep(0.15)
+                return
+            if mode == "header":
+                out.write(b"HTTP/1.1 200 OK\r\n")
+                for n in range(40):
+                    out.write(f"X-Slow-{n}: 1\r\n".encode())
+                    out.flush()
+                    time.sleep(0.15)
+                return
+            out.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            for _ in range(40):  # a chunk-size line, one byte at a time
+                out.write(b"0")
+                out.flush()
+                time.sleep(0.15)
+
+    return Dribble
+
+
+@pytest.mark.parametrize("mode", ["continue", "header", "chunk-size"])
+def test_the_deadline_holds_however_the_server_dribbles(mode):
+    import time
+
+    httpd, url = _serve(_dribbling(mode))
+    try:
+        started = time.monotonic()
+        with pytest.raises(LlmError) as exc:
+            Ollama(url=url, model=MODEL)._call("/api/chat", {"model": MODEL}, 1.0)
+        assert exc.value.code == "generation_timeout"
+        assert time.monotonic() - started < 2.0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_draft_past_its_deadline_is_a_timeout_at_the_route(model_text):
+    import time
+
+    real = _dribbling("continue")
+
+    class Ready(real):
+        def do_GET(self):  # noqa: N802
+            self._tags()
+
+    httpd, url = _serve(Ready)
+    try:
+        llm = Ollama(url=url, model=MODEL, timeout=30)
+        started = time.monotonic()
+        with pytest.raises(ai_paths.AiError) as exc:
+            ai_paths.draft(model_text, llm=llm, catalogs=CATALOGS, seconds=1.5)
+        assert exc.value.code == "generation_timeout"
+        assert time.monotonic() - started < 3.0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.mark.parametrize(
+    "url", ["http://127.0.0.1:99999", "http://127.0.0.1:abc", "http://127.0.0.1:0"]
+)
+def test_a_bad_port_is_refused_with_the_url(url):
+    with pytest.raises(ValueError, match="the Ollama URL must be"):
+        Ollama(url=url)
+
+
+def test_a_bad_port_in_the_setting_gives_the_status_its_reason(monkeypatch):
+    monkeypatch.setenv("TMODEL_OLLAMA_URL", "http://127.0.0.1:99999")
+    httpd, base = serve_ai(None)
+    try:
+        status, _, body = call(base, "/ai/status")
+        assert (status, body["reason"]) == (200, "not_enabled")
+        assert "the Ollama URL must be" in body["setup"][0]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_an_answer_nested_past_pythons_limit_is_a_bad_answer(ollama):
+    ollama.answers = [("[" * 200_000 + "]" * 200_000, "stop")]
+    with pytest.raises(LlmError) as exc:
+        ollama.llm().chat_json("x", {"type": "object"})
+    assert (exc.value.code, exc.value.message) == ("bad_answer", "The model's answer was not JSON.")
+
+
+def test_force_keeps_a_private_model_private_while_it_is_written(
+    monkeypatch, drafting, model_text, tmp_path
+):
+    out, source = tmp_path / "private.yaml", tmp_path / "in.yaml"
+    source.write_text(model_text, encoding="utf-8")
+    out.write_text("old\n", encoding="utf-8")
+    out.chmod(0o600)
+    seen = []
+    real = cli.os.fsync
+
+    def watching(fd):  # the text is in the temporary file now, not yet in place
+        seen.append(os.fstat(fd).st_mode & 0o777)
+        return real(fd)
+
+    monkeypatch.setattr(cli.os, "fsync", watching)
+    assert cli.main(["ai-paths", str(source), "-o", str(out), "--force"]) == 0
+    assert seen == [0o600] and out.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_long_output_name_fits(drafting, model_text, tmp_path):
+    out, source = tmp_path / ("m" * 240 + ".yaml"), tmp_path / "in.yaml"
+    source.write_text(model_text, encoding="utf-8")
+    assert cli.main(["ai-paths", str(source), "-o", str(out)]) == 0
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["attack_paths"]
+
+
+@pytest.mark.parametrize("named", [".", "out"])
+def test_a_directory_as_the_output_is_an_error_not_a_traceback(
+    monkeypatch, drafting, model_text, tmp_path, capsys, named
+):
+    monkeypatch.chdir(tmp_path)  # `-o .` names the folder the command runs in
+    Path("in.yaml").write_text(model_text, encoding="utf-8")
+    Path("out").mkdir()
+    assert cli.main(["ai-paths", "in.yaml", "-o", named, "--force"]) == 1
+    assert "cannot write" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.yaml", "out"]
+
+
+def test_without_hard_links_an_output_made_meanwhile_is_kept(
+    monkeypatch, drafting, model_text, tmp_path
+):
+    def no_links(source, target):
+        raise PermissionError("no hard links here")
+
+    monkeypatch.setattr(cli.os, "link", no_links)
+    out, source = tmp_path / "out.yaml", tmp_path / "in.yaml"
+    source.write_text(model_text, encoding="utf-8")
+    run = ai_paths.draft
+
+    def meanwhile(text, **kwargs):
+        result = run(text, **kwargs)
+        out.write_text("another program's file\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(ai_paths, "draft", meanwhile)
+    assert cli.main(["ai-paths", str(source), "-o", str(out)]) == 2
+    assert out.read_text(encoding="utf-8") == "another program's file\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.yaml", "out.yaml"]
+
+
+def _chunked(parts, *, finish=True):
+    class Chunked(_Quiet):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):  # noqa: N802
+            self._tags()
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            for part in parts:
+                self.wfile.write(f"{len(part):x}\r\n".encode() + part + b"\r\n")
+            if finish:
+                self.wfile.write(b"0\r\n\r\n")
+
+    return Chunked
+
+
+def test_a_chunked_answer_is_read_whole_as_ollama_sends_a_long_one():
+    reply = {
+        "model": MODEL,
+        "message": {"role": "assistant", "content": json.dumps({"x": "y" * 5000})},
+        "done": True,
+        "done_reason": "stop",
+    }
+    text = json.dumps(reply).encode()
+    httpd, url = _serve(_chunked([text[:1000], text[1000:3000], text[3000:]]))
+    try:
+        answer, _ = Ollama(url=url, model=MODEL).chat_json("x", {"type": "object"})
+        assert answer == {"x": "y" * 5000}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_chunked_answer_cut_off_is_a_bad_answer():
+    text = json.dumps({"model": MODEL, "done": True, "message": {"content": "{}"}}).encode()
+    httpd, url = _serve(_chunked([text[:20]], finish=False))
+    try:
+        with pytest.raises(LlmError) as exc:
+            Ollama(url=url, model=MODEL).chat_json("x", {"type": "object"})
+        assert (exc.value.code, exc.value.message) == ("bad_answer", "Ollama's answer was cut off.")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

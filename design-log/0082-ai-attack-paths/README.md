@@ -4,7 +4,7 @@ id: DL-0082
 title: "AI-proposed attack paths: a local LLM drafts attack paths for an imported model, as proposals (#302)"
 type: process
 status: draft
-version: "0.2.0"
+version: "0.3.0"
 date: "2026-11-27"
 updated: "2026-11-28"
 record: DL-0082
@@ -185,10 +185,94 @@ drafts and deeper is refused before any prompt; an Ollama reached through a tunn
 local. `engine/examples/ai-proposals/contract.json` gains `status_model_not_local`
 and the model's `local`, and the missing-model message now names the model.
 
+## kriishnaa-18's re-review of `14de86c` (2026-11-28)
+
+kriishnaa-18 confirmed the four fixes above and found two more blockers and four smaller
+points, each needing a regression test. Each was reproduced on `14de86c` first, with a
+script against the tests' stand-in Ollama, before it was fixed:
+
+1. **The command's fixed temporary name (P1).** `tmodel ai-paths` wrote `.OUT.tmp` beside
+   the output and removed it on failure. An input with that name was written over, then
+   moved away; and an `OUT` another program made while the draft ran was replaced without
+   `--force`. Now `_write_model` writes a temporary file it creates exclusively under a
+   random name, then gives it its second name by a hard link, which fails if anything is
+   at `OUT` (on a volume without hard links, `OUT` is created exclusively); `--force`
+   replaces `OUT` in one step and keeps a regular file's permission bits. This is how the
+   SBOM importer writes its outputs (`import_sbom._place_new`).
+2. **Redirects (P1).** urllib followed a redirect: a server at the loopback URL could send
+   the status checks, and so the answer the engine trusts about where the model runs, to
+   another machine; the reproduction's far server got both calls and the status said
+   ready. The client now speaks `http.client`, which follows no redirect and uses no
+   proxy, and a redirect is refused as no Ollama.
+3. **The digest (P2).** Ollama's list could give any text as the digest, and the draft
+   recorded it; and the model could be pulled or replaced between the status check and
+   the prompt, with the old digest recorded. Now a model is ready only with a SHA-256
+   digest (`model_unverified` otherwise), each prompt goes only if the digest is still
+   the one the draft records, and the answer counts only if it is the same just after,
+   names the model asked, and is finished (`done`); a model that changed ends the draft as
+   `ai_unavailable` with `model_changed`.
+4. **Evidence a person rejected (P2).** Only an Assertion recorded `rejected` was left out,
+   and only in that spelling. Now #269's rules decide (`engine/review.py`): a link recorded
+   rejected in any spelling, rejected in a person's review, or whose statement a person
+   rejected on another Assertion gives no choice, and the warnings say how many were left
+   out. A software agent's verdict does not count, as in those rules.
+5. **The CAPEC id of a reused record (P2).** When the model already had a record for a
+   pattern under its own id (`attack-pattern:flood`), the answer's step gave `FLOOD`, made
+   from the id. Now it gives the record's CAPEC id, and a `catalog_ref` written in another
+   case or with leading zeros is reused, not duplicated.
+6. **The timeout, odd metadata and cut-off answers (P2).** Each answer had five minutes,
+   so three attempts could take fifteen, past the documented five; and urllib's timeout
+   bounds each read, not the exchange. Now the draft has one deadline for everything,
+   status checks and retries included, and each request has it too, reading one chunk at
+   a time with the deadline set before each read. A cut-off answer (fewer bytes than its
+   Content-Length) was an uncaught `IncompleteRead`, a 500; now it is a bad answer, as is
+   one over 16 MiB. `models: 5` in Ollama's list crashed the status; now a list, a name,
+   a version and the counts of the wrong kind are not trusted.
+
+Tests: one or more for each, 35 in all with their cases. On `14de86c`, 28 of them fail, and
+so does the contract check; the 7 that pass are the hard-link fallback, the recorded
+digest, a software agent's verdict, and four kinds of odd metadata that `14de86c` already
+handled, kept as checks. The stand-in Ollama
+now answers with `model` and `done`, as Ollama does. The app's contract gains the
+`model_unverified` status; its other answers are unchanged.
+
+Before this went up, a review agent was asked what the fixes still missed, and found seven
+things, each with a repro, all fixed here with a test:
+
+- **A rejected pairing was offered again.** The choices come from the CWE release, so a
+  person's rejection of a weakness `exploited_by` a pattern did not remove that pairing,
+  and the warning said otherwise. Now such a pairing is not offered, and the warning
+  counts only the rejected links a draft would build on (a component's CVE, a CVE's
+  weakness, a weakness's pattern), without saying "by a person" of a link only recorded
+  rejected.
+- **The deadline did not hold for every wait.** http.client reads the status line, the
+  headers, `100 Continue` lines and chunk sizes with many waits each, so a server sending a
+  byte at a time was never cut off: a 2-second draft ran 8 s and ended as
+  `ai_unavailable`. Now a timer shuts the socket down at the deadline, and anything that
+  fails after it is `generation_timeout`.
+- **A bad port** (`:99999`, `:abc`) escaped the status as a ValueError, a 500, where urllib
+  had handled it; `:0` reached port 80. The URL check now refuses them, so the setting is
+  named as the problem, as for a host that is not this machine.
+- **An answer nested past Python's limit** escaped as a RecursionError; it is a bad answer.
+- **With `--force`, the staging file** was readable by others while it held the text, and
+  then given the private model's mode. The mode is now set before the text goes in.
+- **A socket stayed open after a timeout** until garbage collection, when the answer had
+  handed it over; the response is now closed every time.
+- **The command's staging name** grew with the output's, so a name of 234 bytes or more
+  failed, and `-o .` with `--force` ended in a traceback (that one older than this change).
+  The staging file is now `.tmodel-ai-<random>.tmp` beside the output.
+
+It also confirmed chunked answers, which Ollama sends when an answer is long, are read
+whole and refused when cut off; tests now hold that. Against the code it reviewed, 14 of
+this round's 18 tests fail; the other 4 add coverage it asked for.
+
+kriishnaa-18 now treats the authenticated save, a person's acceptance and the impact
+rating as integration with #291, not blockers for this pull request (Follow-ups).
+
 ## How it was checked
 
-- **Tests:** `tests/test_ai_paths.py`, 89 passed. The engine suite with Python 3.13 and no
-  pyoxigraph, on main with #297 and #304: 1496 passed, 17 skipped, with
+- **Tests:** `tests/test_ai_paths.py`, 142 passed. The engine suite with Python 3.13 and no
+  pyoxigraph, on main with #297 and #304: 1549 passed, 17 skipped, with
   `tests/test_store.py` and `tests/test_store_library.py` left out, as both need
   pyoxigraph (CI installs it). `ruff format --check` and `ruff check` pass on every file this
   change touches; the 7 `ruff check` findings left are main's (`model_graph.py`,
@@ -232,6 +316,8 @@ and the model's `local`, and the missing-model message now names the model.
 - Clovier, 2026-11-27: allowed the CAPEC 3.9 download ("yes to the capec download") and the
   `qwen3.5:9b` download, and had `gpt-oss` removed after the freeze ("yes remove gpt-oss").
 
+- Clovier, 2026-11-28: "start on 303 fix", after kriishnaa-18's re-review of `14de86c`.
+
 The code and the wording are Claude Code's draft until the pull request review accepts
 them.
 
@@ -247,6 +333,12 @@ them.
 - **Letting the model write ids or `precedes`:** the first trial shows why.
 - **Only an Assertion-based path-to-threat link:** #291's review service lists only a
   threat with an authored path, so the authored `realizes_threat` stays, as in mvp-01.
+- **urllib with a handler that refuses redirects:** urllib's timeout bounds each read,
+  not the exchange, so it would have needed a second fix; `http.client` does both.
+- **Drafting on when the model changes:** the draft's attempts would mix two models'
+  answers under one digest, so it ends instead, and the user drafts again.
+- **Recording "unknown" for a digest Ollama does not give:** the record would not say
+  which model wrote the proposals, which is what the digest is for.
 - **Refusing a path that reuses one pattern:** it would often end the draft with
   `generation_failed`; the warning leaves it to the reviewer.
 

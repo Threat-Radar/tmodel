@@ -81,6 +81,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
+import stat
 import sys
 import tempfile
 from collections.abc import Callable
@@ -979,6 +981,67 @@ def _ai_status(args: argparse.Namespace) -> int:
     return 0 if status["ready"] else 1
 
 
+def _write_model(out: Path, text: str, *, force: bool) -> None:
+    """Write `text` to `out` by way of a temporary file of this run's own beside it,
+    created exclusively under a random name, so no other file, the input included, is
+    written over or removed (kriishnaa-18's re-review of #303). Without `force`, `out`
+    must still not exist when the text goes in, however long the draft took: the file
+    gets its second name by a hard link, which fails if anything is there, even a
+    dangling link, or on a volume without hard links (FAT, exFAT) `out` is created
+    exclusively. FileExistsError then. With `force`, `out` is replaced in one step, and a
+    regular file's permission bits stay, so a private model stays private: they are the
+    temporary file's before any text is in it. Its name does not grow with `out`'s, so
+    a long name fits."""
+    mode = None
+    if force:
+        try:
+            info = os.lstat(out)
+        except FileNotFoundError:
+            pass
+        else:
+            mode = info.st_mode & 0o777 if stat.S_ISREG(info.st_mode) else None
+    for _ in range(16):
+        temporary = out.parent / f".tmodel-ai-{secrets.token_hex(8)}.tmp"
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        except FileExistsError:
+            continue
+        break
+    else:
+        raise OSError(f"could not make a temporary file beside {out.name}")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            if mode is not None:
+                os.chmod(temporary, mode)  # before the text: a private model stays private
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if force:
+            os.replace(temporary, out)
+            return
+        try:
+            os.link(temporary, out)
+        except FileExistsError:
+            raise
+        except OSError:  # a volume without hard links
+            _create_new(out, text)
+    finally:
+        temporary.unlink(missing_ok=True)  # gone already once it replaced `out`
+
+
+def _create_new(out: Path, text: str) -> None:
+    """Create `out`, which must not exist, and write the text; a failed write removes it."""
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+
+
 def _ai_paths(args: argparse.Namespace) -> int:
     from engine import ai_paths
 
@@ -1000,12 +1063,12 @@ def _ai_paths(args: argparse.Namespace) -> int:
         for problem in exc.problems:
             print(f"  {problem}", file=sys.stderr)
         return 2 if exc.code in ("validation_error", "nothing_to_draft") else 1
-    temporary = out.with_name(f".{out.name}.tmp")
     try:
-        temporary.write_text(result.model_text, encoding="utf-8")
-        temporary.replace(out)
+        _write_model(out, result.model_text, force=args.force)
+    except FileExistsError:  # made while the draft ran
+        print(f"error: {out} exists; pass --force to replace it", file=sys.stderr)
+        return 2
     except OSError as exc:
-        temporary.unlink(missing_ok=True)
         print(f"error: cannot write {out}: {exc}", file=sys.stderr)
         return 1
     if args.json:

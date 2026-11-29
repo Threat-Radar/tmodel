@@ -83,6 +83,35 @@
     ]
    }
   },
+  "status_model_unverified": {
+   "request": {
+    "method": "GET",
+    "path": "/ai/status",
+    "body": null
+   },
+   "status": 200,
+   "answer": {
+    "enabled": true,
+    "ready": false,
+    "reason": "model_unverified",
+    "ollama": {
+     "url": "http://127.0.0.1:11434",
+     "running": true,
+     "version": "0.33.2"
+    },
+    "model": {
+     "name": "qwen3.5:9b",
+     "installed": true,
+     "local": true,
+     "digest": "",
+     "size_bytes": 6550000000
+    },
+    "setup": [
+     "Ollama's list gives qwen3.5:9b no SHA-256 digest, so a draft could not record which model wrote it.",
+     "In Terminal, run: ollama pull qwen3.5:9b"
+    ]
+   }
+  },
   "status_not_enabled": {
    "request": {
     "method": "GET",
