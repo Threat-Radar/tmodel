@@ -4,9 +4,9 @@ id: DL-0058
 title: "CWE import reconciliation: the file read twice, every loss named, and a CI check on MITRE's release (#146, #61)"
 type: process
 status: draft
-version: "0.1.3"
+version: "0.1.4"
 date: "2026-11-15"
-updated: "2026-11-25"
+updated: "2026-11-28"
 record: DL-0058
 bears_on: [DEC-008]
 defers_to: ARCH-0001
@@ -26,7 +26,7 @@ AI-assisted design record (per `CLAUDE.md`). Student: @Clovier, the Data lane ow
 | File | Change |
 |---|---|
 | `engine/engine/load/cwe_reconcile.py` | new: `reconcile()`, `to_markdown()`, and the command `python -m engine.load.cwe_reconcile` |
-| `engine/tests/test_cwe_reconcile.py` | 32 tests, one of which runs only when MITRE's file is at hand |
+| `engine/tests/test_cwe_reconcile.py` | 47 tests (59 with their cases), two of which run only when MITRE's file is at hand |
 | `design-log/0058-cwe-reconciliation/report-cwe-4.20.md` | the report for MITRE's CWE 4.20, the release the library pins |
 | `.github/workflows/cwe.yml` | new: the CI job |
 | `CONTRIBUTING.md` §10 | how to run it, and how to refresh the report |
@@ -39,8 +39,12 @@ The importer reads the file into entries (DL-0050, DL-0057). The reconciliation 
 - **Relationships.** The (entry, nature, target, view, ordinal, chain) tuples, counted as often as they are written, all together, by nature and by view.
 - **Fields.** For every copy of every entry and reference, field by field: an attribute by its exact value, and any other field element by element, in order, its structured text (XHTML) included: each element's name and path, the names and values of its attributes, and its own text. A field the reader does not know is kept (DL-0050), so it is flagged but not counted as lost.
 - **Links.** The CAPEC links and the observed examples, counted, and each compared with the one the import serves (`attack_patterns`, `observed_examples`).
+- **Values.** Since 2026-11-28, each entry's answer as the app serves it (`CweEntry.to_dict`), copy by copy, against the same worked out from the file: its id, kind, name, status, description (a weakness's Description, a category's Summary, a view's Objective), abstraction, structure, view type, mapping usage, likelihood, alternate terms, number of mitigations, the relationships it writes and its page on cwe.mitre.org. The answer's CAPEC links, observed examples and fields are what the Links and Fields checks compare. An answer key that no check compares is a loss, so a value added to the answers cannot go unchecked.
+- **Objects.** Since 2026-11-28, every object `to_objects` exports, each Weakness, AttackPattern, Vulnerability and Assertion, against one built from the file, by id: each as often as the file gives it, and equal in everything the file says. Who states an Assertion (`proposed`, by MITRE's CWE program) is not from the file; `test_load_cwe.py` holds it.
 
-`lossless` is true only when all four agree. The second read must give the bytes the importer read (the same SHA-256), so a file that changes between the two reads is refused.
+- **Answers.** Since 2026-11-28, the catalog's other answers: its name, version and date; its link summary (`links()`); its field counts (`report()`), with the fields, containers and elements the reader does not know; the export's collections; and the Weaknesses tab's two lookups for one entry, the entry by its id (`get`) and `to_objects` for that weakness alone. A top-level container the importer does not read is a loss, since the import drops what it holds.
+
+`lossless` is true only when all seven agree. The second read must give the bytes the importer read (the same SHA-256), so a file that changes between the two reads is refused.
 
 ### "The union of entries across the views"
 
@@ -60,8 +64,8 @@ The report is Markdown, and the same file always gives the same text: it names n
 - **Losses made on purpose, each named.** One relationship dropped, as #146's test plan asks: the report shows CWE-79 ChildOf CWE-74 in CWE-1000 missing, and the command exits 1. Also named: a weakness dropped (once, as an entry), a field dropped, an attribute kept with another value, an attribute inside a field changed, words lost from a field, and a word swapped for another, which leaves the counts equal.
 - **Kept, not lost.** An unknown field is flagged and the import stays lossless. A relationship written twice is counted twice in both readings.
 - **The command.** `--write` then `--check` passes. A stale report fails, with how to regenerate it. A missing report is a read error. Other bytes than the pinned ones are refused, and so is a file that changes between the reads. The report does not depend on the file's name.
-- **MITRE's whole 4.20 zip** is lossless: 969 weaknesses, 422 categories, 59 views and 1,026 references; 6,626 relationships, all distinct with their ordinals and chains; 2,476 entries and references compared element by element, XHTML included, none lost and none unknown; 1,212 CAPEC links and 3,134 observed examples, each with the file's values; the three views PLAN-0002 §5 names reach 1,000 entries, all imported. It takes about 1.7 s.
-- **CWE 4.21**, read without a digest, is lossless too, with the 2026-11-25 checks: its three named views reach 1,015 entries, all imported. Its five new External_Reference fields are flagged as unknown, as DL-0050 found.
+- **MITRE's whole 4.20 zip** is lossless: 969 weaknesses, 422 categories, 59 views and 1,026 references; 6,626 relationships, all distinct with their ordinals and chains; 2,476 entries and references compared element by element, XHTML included, none lost and none unknown; 1,212 CAPEC links and 3,134 observed examples, each with the file's values; the three views PLAN-0002 §5 names reach 1,000 entries, all imported. Since 2026-11-28, the answers of all 1,450 entries agree, and so do the 969 Weaknesses, 450 AttackPatterns, 2,154 Vulnerabilities and 4,329 Assertions `to_objects` exports, the link summary, the field counts, and the lookups for each of the 1,450 entries and 969 weaknesses. It takes about 3 s.
+- **CWE 4.21**, read without a digest, is lossless too, with the 2026-11-25 checks: its three named views reach 1,015 entries, all imported. Its five new External_Reference fields are flagged as unknown, as DL-0050 found. On 2026-11-28, with main's importer (#262 knows those fields) and its pinned digest, it is lossless with no unknown field, and the answers of its 1,477 entries, its 984 Weaknesses, 450 AttackPatterns, 2,202 Vulnerabilities and 4,384 Assertions, its link summary, field counts and lookups agree too.
 - **The CI job's steps, run locally.** MITRE's zip, downloaded fresh, matches the digest, and the reconciliation passes with `--check`. A first run found that the report named the file, so a download saved under another name could never match. The report now leaves the name out, and a test holds that.
 - **The engine.** 527 passed and 5 skipped on Python 3.11, 3.12 and 3.13, with MITRE's file at hand. `ruff check` and `ruff format --check` are clean.
 
@@ -100,10 +104,33 @@ The smaller points are done too. The report now gives #146's criterion on its ow
 
 The committed report for 4.20 changes in four sentences: the three-view criterion, the distinct tuples' label (now with ordinal and chain), how fields are compared, and a new line on the links' values. `--check` passes on MITRE's file, and the release is still lossless, with no element, value or copy that differs. The engine suite: 745 passed and 6 skipped on Python 3.13 with MITRE's file at hand (CI runs 3.11 to 3.13), and `ruff check` and `ruff format --check` are clean on the changed files.
 
+## Review changes (2026-11-28)
+
+@paria03 re-reviewed `a385dfa`: the earlier findings were fixed, and one gap remained (P2). The check compared the fields the import keeps, not the values the app shows, which code works out from those fields. Served with the name "Wrong weakness name" and no description, its fields intact, CWE-79 came out lossless, the report still matched the committed one, CI's command exited 0, and `to_objects` exported the wrong name and the empty description for `weakness:cwe-79`.
+
+1. **Values.** The reader now works out, from the file alone, every value the app shows for an entry (the list under "One file, read twice"), and compares each copy with the entry's `to_dict()`, the answer the app's routes serve. A value that differs is listed under `values.values_differ`. Tests: @paria03's case, which names CWE-79's `name` and `description`; one case each for status, abstraction, structure, view type, mapping usage, likelihood, alternate terms, the number of mitigations, a category's Summary and a view's Objective; and an answer whose name is wrong while the entry's attribute is right.
+2. **Objects.** Every object `to_objects` exports is compared by id with one built from the file, so an export that gets a value, an id or a count wrong is a loss too, not only a wrong entry. Tests: an `exploited_by` Assertion pointing at another pattern, an `instance_of` one without its evidence, a Vulnerability and a Weakness with another catalog reference, and an Assertion dropped, a pattern added and a Weakness exported twice.
+
+Before the fix, all 19 of the new and widened tests failed. On the pinned 4.20 release, with the code and the report @paria03 reviewed, CI's command exits 0 on @paria03's case; it now exits 1, and a clean import still exits 0. A new test runs that command when MITRE's file is at hand, and checks that the loss itself fails it, not only the changed report text.
+
+Before this went up, a review agent was asked what the new check still missed, and found six gaps, each with a repro, all fixed here:
+
+3. **Half of the answer.** Only ten of `to_dict()`'s keys were compared with the answer; its id, kind, page URL and relationships were not compared at all, and its CAPEC links, observed examples and fields were read from the entry, not from the answer. All of them now come from the answer, and a key no check compares is a loss (`values.not_compared`).
+4. **The link summary** (`links()`): its lists of observed examples that name no CVE and of links given twice were not compared. Now the whole summary is.
+5. **The field counts** (`report()`), which the app serves, were not compared, nor the fields the reader does not know. Now each row is, and the file's unknown fields, containers and elements are worked out the way the importer names them.
+6. **The export's collections:** a collection added, or `parties` dropped, passed. Now the collections must be the five `to_objects` gives.
+7. **An exported object with no id** crashed the report instead of being named. It is listed now.
+8. **The CI-command test** passed on the changed report text alone. It now also checks the verdict.
+
+Two more were found in the same sweep: a top-level container the importer does not read was dropped without a loss, and the catalog's name, version and date were not compared. And the agent's plausible one, the lookups for one entry (`get`, and `to_objects` for one weakness, which the Weaknesses tab makes), is compared now too. Each has a test; against the first draft of this round, all 11 of them fail, and the agent's own repros, which came out lossless or exited 0 on it, now fail. The schema's inverse relationships are worked out by the import, not read from the file (DL-0057), so they are not compared here; `test_cwe_relationships.py` holds them.
+
+The branch is merged with main (`ec3a9ca`), as @paria03 asked. Main's importer (#262) knows five more External_Reference fields, so the committed report gained their rows (0 in 4.20) and would have failed `--check` after the merge alone. The report also gains a section on the values, objects and answers, and its verdict line says so. The engine suite: 1,471 passed and 12 skipped on Python 3.13 with MITRE's file at hand, and `ruff check` and `ruff format --check` are clean on the changed files.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-15: take #146 once #145 was up for review (#248), as local work, nothing committed until reviewed.
 - @Clovier, 2026-11-25: "also fix 249", after @kriishnaa-18's re-review of `f9912fe`. The fixes above are Claude Code's draft; the pull request review is where they are accepted or rejected.
+- @Clovier, 2026-11-28: "start the fix", after @paria03's re-review of `a385dfa`. Also Claude Code's draft until the review accepts it.
 
 The code, the report and the choices above are the agent's draft until a human reviews them on the pull request.
 
@@ -113,6 +140,9 @@ The code, the report and the choices above are the agent's draft until a human r
 - **Comparing word counts only.** A word swapped for another would pass, so the words themselves are compared.
 - **Comparing flattened lists of a field's elements, attributes and words** (until 2026-11-25). Text moved to the next element keeps every list equal, so each element is compared with its own attributes and text.
 - **Reading structured text by its words alone** (until 2026-11-25). An attribute inside XHTML, such as an image's `src`, would not count, so the `#xhtml` markup is read back as elements.
+- **Comparing only the fields the import keeps** (until 2026-11-28). The values the app shows, and the objects it imports, are worked out from those fields by code that can still get them wrong, so intact fields do not prove what the app shows.
+- **Comparing the entry's attributes rather than its answer.** The app's routes serve `to_dict()`, so a wrong answer from a right entry would pass.
+- **Comparing who states an Assertion** (`proposed`, by MITRE's CWE program, with the release in `generated_by`). It is not from the file; `test_load_cwe.py` holds it.
 - **A reconciliation over three views.** It would call 79 entries the import keeps "extra", and it would miss what PLAN-0002 §5 wants, which is that nothing is dropped.
 - **Committing MITRE's catalog for CI.** `CLAUDE.md` forbids committing third-party files; the library holds the locator and the digest.
 - **A CI artifact as the report.** It expires, and the link on #61 with it.

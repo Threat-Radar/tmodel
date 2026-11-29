@@ -19,7 +19,22 @@ are compared:
   and path, the names and values of its attributes, and its own text. A field the reader
   does not know is kept, not lost, and is flagged;
 - **links**: every CAPEC link and observed example in the file is read, and the ones the
-  import serves (`attack_patterns`, `observed_examples`) hold the file's values.
+  import serves (`attack_patterns`, `observed_examples`) hold the file's values;
+- **values**: each entry's answer as the app serves it (`CweEntry.to_dict`) equals the
+  one worked out from the file, copy by copy: its id, kind, name, status, description,
+  abstraction, structure, view type, mapping usage, likelihood, alternate terms, number
+  of mitigations, written relationships and page URL, and (in the sections above) its
+  CAPEC links, observed examples and fields. Keeping a field's text is not enough: a
+  wrong name or an empty description, served from intact fields, is a loss too (#249,
+  fourth review). An answer key no section compares is a loss, so none goes unchecked;
+- **objects**: every object `cwe.to_objects` exports (each Weakness, AttackPattern,
+  Vulnerability and Assertion) equals one built from the file, by id, in everything the
+  file says: ids, names, descriptions, catalog references, and each Assertion's subject,
+  predicate, object, text and evidence;
+- **answers**: the catalog's name, version and date, its link summary (`links()`) and
+  field counts (`report()`), the export's collections, and the Weaknesses tab's lookups
+  for one entry (`get`, and `to_objects` for one weakness) agree with the file. A
+  top-level container the importer does not read is a loss, since the import drops it.
 
 `lossless` is true only when all of these agree. Run as a module, it prints the report
 and exits 1 on any loss; CI runs it on MITRE's release (`.github/workflows/cwe.yml`).
@@ -61,6 +76,19 @@ MEMBERSHIP = {"Has_Member": "HasMember", "Member_Of": "MemberOf"}
 # The views PLAN-0002 §5 named, which the report shows first.
 NAMED_VIEWS = (1000, 699, 1194)
 WHOLE_NUMBER = re.compile(r"[0-9]+")  # ASCII digits only
+# The field each kind's description is: what the app shows as the entry's text.
+DESCRIPTION_FIELD = {"Weakness": "Description", "Category": "Summary", "View": "Objective"}
+# An observed example's reference that names a CVE, which `to_objects` makes a Vulnerability.
+CVE_ID = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
+# An exported Assertion's keys that say who states it, not what the file says: not compared.
+WHO_STATES = ("assertion_status", "asserted_by", "generated_by")
+# The collections `to_objects` exports; `parties` says who states the Assertions.
+COLLECTIONS = ("parties", "weaknesses", "attack_patterns", "vulnerabilities", "assertions")
+# An entry's answer (`CweEntry.to_dict`): the keys other sections compare, and `source`,
+# which names the catalog and is not from the file. Any other key is in `values`.
+ANSWER_KEYS_ELSEWHERE = ("source", "attack_patterns", "observed_examples", "fields")
+# The page MITRE gives each entry, which the answer links.
+DEFINITION_URL = "https://cwe.mitre.org/data/definitions/{number}.html"
 # A relationship as the file writes it: (entry, nature, target, view, Ordinal, Chain_ID).
 Relation = tuple[str, str, str, int, str | None, str | None]
 # One element of a field: (path from the field down, attributes by name, its own text).
@@ -105,8 +133,21 @@ def _source(root: ElementTree.Element) -> dict[str, Any]:
     relationships: list[Relation] = []
     capec: list[tuple[str, list[str]]] = []  # (entry, its CAPEC_IDs as written)
     examples: list[tuple[str, list[dict[str, str | None]]]] = []  # (entry, its examples)
+    values: list[tuple[str, dict[str, Any]]] = []  # (entry, the values the app shows)
+    not_read: list[str] = []  # top-level containers the importer does not read
+    other_elements: list[tuple[str, str]] = []  # (kind, holder/element): not relationships
+    misplaced: list[tuple[str, str]] = []  # (container, element): not the container's kind
     for container in root:
         name = container.tag.removeprefix(NS)
+        if not container.tag.startswith(NS) or (
+            name not in KINDS and name != "External_References"
+        ):
+            not_read.append(name.rpartition("}")[2])
+            continue
+        expected = NS + ("External_Reference" if name == "External_References" else KINDS[name])
+        misplaced += [
+            (name, item.tag.rpartition("}")[2]) for item in container if item.tag != expected
+        ]
         if name == "External_References":
             for reference in container:
                 reference_id = reference.get("Reference_ID", "")
@@ -118,6 +159,8 @@ def _source(root: ElementTree.Element) -> dict[str, Any]:
             entry_id = f"CWE-{int(entry.get('ID', '-1'))}"
             entries.append((entry_id, kind, entry.get("Status"), entry.get("Type")))
             elements.append((entry_id, kind, entry))
+            own: list[Relation] = []  # the relationships this entry writes
+            others: set[str] = set()
             for holder in entry.findall(NS + RELATIONSHIP_FIELDS[kind]):
                 for child in holder:
                     tag = child.tag.removeprefix(NS)
@@ -125,9 +168,10 @@ def _source(root: ElementTree.Element) -> dict[str, Any]:
                         child.get("Nature") if tag == "Related_Weakness" else MEMBERSHIP.get(tag)
                     )
                     if nature is None:
+                        others.add(f"{RELATIONSHIP_FIELDS[kind]}/{tag.rpartition('}')[2]}")
                         continue  # not a relationship: the field tallies still count it
                     chain = child.get("Chain_ID") or None  # a named chain: 692 is CWE-692
-                    relationships.append(
+                    own.append(
                         (
                             entry_id,
                             nature,
@@ -139,17 +183,66 @@ def _source(root: ElementTree.Element) -> dict[str, Any]:
                             else chain,
                         )
                     )
+            relationships += own
+            other_elements += [(kind, other) for other in sorted(others)]
             patterns = entry.findall(f"{NS}Related_Attack_Patterns/{NS}Related_Attack_Pattern")
             capec.append((entry_id, [p.get("CAPEC_ID", "") for p in patterns]))
             observed = entry.findall(f"{NS}Observed_Examples/{NS}Observed_Example")
             examples.append((entry_id, [_example(e) for e in observed]))
+            number = int(entry.get("ID", "-1"))
+            shown = {
+                "id": entry_id,
+                "kind": kind,
+                **_shown(entry, kind),
+                "relationships": [{**_tuple(r), "derived": False} for r in own],
+                "url": DEFINITION_URL.format(number=number),
+            }
+            values.append((entry_id, shown))
     return {
+        "catalog": {key.lower(): root.get(key) for key in ("Name", "Version", "Date")},
+        "not_read": not_read,
+        "other_elements": other_elements,
+        "misplaced": misplaced,
         "entries": entries,
         "elements": elements,
         "references": references,
         "relationships": relationships,
         "capec": capec,
         "examples": examples,
+        "values": values,
+    }
+
+
+def _shown(entry: ElementTree.Element, kind: str) -> dict[str, Any]:
+    """The values the app shows for an entry, from its element alone.
+
+    An attribute as written, or None when it is absent or empty. A text field's text,
+    markup removed and each run of whitespace one space, from the field's first copy (a
+    nested one from the first copy of each field on the way down); an optional one with
+    no text is None.
+    """
+
+    def first(*path: str) -> ElementTree.Element | None:
+        found: ElementTree.Element | None = entry
+        for name in path:
+            found = found.find(NS + name) if found is not None else None
+        return found
+
+    def text(element: ElementTree.Element | None) -> str:
+        return _words(" ".join(element.itertext())) if element is not None else ""
+
+    terms = entry.findall(f"{NS}Alternate_Terms/{NS}Alternate_Term")
+    return {
+        "name": entry.get("Name"),
+        "status": entry.get("Status"),
+        "description": text(first(DESCRIPTION_FIELD[kind])),
+        "abstraction": entry.get("Abstraction") or None,
+        "structure": entry.get("Structure") or None,
+        "view_type": entry.get("Type") or None,
+        "usage": text(first("Mapping_Notes", "Usage")) or None,
+        "likelihood": text(first("Likelihood_Of_Exploit")) or None,
+        "alternate_terms": [text(term.find(NS + "Term")) for term in terms],
+        "mitigations": len(entry.findall(f"{NS}Potential_Mitigations/{NS}Mitigation")),
     }
 
 
@@ -173,22 +266,29 @@ def _example(example: ElementTree.Element) -> dict[str, str | None]:
 
 def _report(catalog: cwe.CweCatalog, source: Mapping[str, Any]) -> dict[str, Any]:
     imported = [*catalog.weaknesses, *catalog.categories, *catalog.views]  # every copy
+    answers = [(e.id, e.to_dict()) for e in imported]  # what the app's routes serve for each
     kept_references = [r.get("@Reference_ID", "") for r in catalog.references]
     entries = _entries(source["entries"], imported, source["references"], kept_references)
     relationships = _relationships(source["relationships"], catalog.stated_relationships)
-    kept_fields = [(e.id, e.fields) for e in imported] + [
+    kept_fields = [(i, answer["fields"]) for i, answer in answers] + [
         (r.get("@Reference_ID", ""), r) for r in catalog.references
     ]
     fields = _fields(source["elements"], kept_fields)
     views = _views(source["entries"], source["relationships"], imported)
-    links = _links(source, imported, catalog.links()["attack_pattern_links"])
+    links = _links(source, answers, catalog.links()["attack_pattern_links"])
+    values = _values(source["values"], answers)
+    exported = cwe.to_objects(catalog)
+    objects = _objects(source, exported)
+    others = _answers(source, catalog, imported, answers, exported)
     # Equal totals are not enough on their own: one relationship can lose a copy while
     # another gains one, and two entries can trade kinds (#249 review). Nor are equal
     # tallies: text can move to the next element, an attribute inside XHTML can go, a
     # typed link can change and a second copy can hide behind an id (#249, second
     # review). So each tuple, entry and reference id must be kept as many times as the
     # file gives it, each entry with its own kind, each element of each copy as the file
-    # holds it, and each link the import serves with the file's values.
+    # holds it, and each link the import serves with the file's values. Nor are intact
+    # fields: the values the app shows, and the objects it imports, come from them by
+    # code that can still get them wrong (#249, fourth review).
     lossless = (
         not any(entries[k]["missing"] or entries[k]["extra"] for k in ("entries", "references"))
         and entries["entries"]["by_kind_in_file"] == entries["entries"]["by_kind_imported"]
@@ -206,6 +306,17 @@ def _report(catalog: cwe.CweCatalog, source: Mapping[str, Any]) -> dict[str, Any
             link["in_file"] == link["imported"] and not link["values_differ"]
             for link in links.values()
         )
+        and not values["values_differ"]
+        and not values["not_compared"]
+        and not any(others[k] for k in ("catalog_differs", "not_read", "links_differ"))
+        and not others["field_counts_differ"]
+        and not (others["collections"]["missing"] or others["collections"]["extra"])
+        and not (others["lookups"]["entries_differ"] or others["lookups"]["exports_differ"])
+        and all(
+            o["in_file"] == o["exported"]
+            and not (o["missing"] or o["extra"] or o["repeated_differently"] or o["values_differ"])
+            for o in objects.values()
+        )
     )
     return {
         "catalog": {
@@ -222,6 +333,9 @@ def _report(catalog: cwe.CweCatalog, source: Mapping[str, Any]) -> dict[str, Any
         "relationships": relationships,
         "fields": fields,
         "links": links,
+        "values": values,
+        "objects": objects,
+        "answers": others,
     }
 
 
@@ -332,32 +446,30 @@ def _relationships(in_file: list[Relation], imported: Iterable[cwe.Relationship]
 
 
 def _links(
-    source: Mapping[str, Any], imported: Sequence[cwe.CweEntry], capec_imported: int
+    source: Mapping[str, Any],
+    answers: Sequence[tuple[str, Mapping[str, Any]]],
+    capec_imported: int,
 ) -> dict[str, Any]:
     """Each CAPEC link and observed example: counted, and, copy by copy, compared with the
-    values the import serves (`attack_patterns`, `observed_examples`)."""
-    served = [(e.id, e) for e in imported]
+    values each entry's answer serves (`attack_patterns`, `observed_examples`)."""
     capec_differ = []
-    for entry_id, copy, ids, entry in _paired(source["capec"], served):
+    for entry_id, copy, ids, answer in _paired(source["capec"], answers):
         # what the importer serves: CAPEC-<n>, in file order, a link given twice once
         wanted = list(
             dict.fromkeys(f"CAPEC-{int(i)}" if WHOLE_NUMBER.fullmatch(i) else i for i in ids)
         )
-        if wanted != list(entry.attack_patterns):
+        if wanted != list(answer.get("attack_patterns", ())):
             capec_differ.append(
                 {
                     "entry": entry_id,
                     **copy,
                     "in_file": wanted,
-                    "imported": list(entry.attack_patterns),
+                    "imported": list(answer.get("attack_patterns", ())),
                 }
             )
     examples_differ = []
-    for entry_id, copy, wanted, entry in _paired(source["examples"], served):
-        kept = [
-            {"reference": x.reference, "description": x.description, "link": x.link}
-            for x in entry.observed_examples
-        ]
+    for entry_id, copy, wanted, answer in _paired(source["examples"], answers):
+        kept = list(answer.get("observed_examples", ()))
         for number, (a, b) in enumerate(zip_longest(wanted, kept), start=1):
             if a != b:
                 examples_differ.append(
@@ -371,7 +483,7 @@ def _links(
         },
         "observed_examples": {
             "in_file": sum(len(found) for _, found in source["examples"]),
-            "imported": sum(len(e.observed_examples) for e in imported),
+            "imported": sum(len(a.get("observed_examples", ())) for _, a in answers),
             "values_differ": examples_differ,
         },
     }
@@ -398,6 +510,270 @@ def _paired(
         if number < len(held):
             copy = {"copy": number + 1} if total[item_id] > 1 else {}
             yield item_id, copy, value, held[number]
+
+
+def _values(
+    in_file: Sequence[tuple[str, Mapping[str, Any]]],
+    answers: Sequence[tuple[str, Mapping[str, Any]]],
+) -> dict[str, Any]:
+    """The values the app shows, copy by copy: from the file against the import's answer.
+
+    A key of an answer that neither this nor another section compares is named in
+    `not_compared`, so a value added to the answers cannot pass unchecked.
+    """
+    differ = []
+    for entry_id, copy, wanted, held in _paired(in_file, answers):
+        differ += [
+            {"entry": entry_id, **copy, "value": key, "in_file": value, "imported": held.get(key)}
+            for key, value in wanted.items()
+            if held.get(key) != value
+        ]
+    compared = {key for _, wanted in in_file for key in wanted} | set(ANSWER_KEYS_ELSEWHERE)
+    not_compared = sorted({key for _, held in answers for key in held} - compared)
+    return {"compared": len(in_file), "values_differ": differ, "not_compared": not_compared}
+
+
+def _objects(source: Mapping[str, Any], exported: Mapping[str, Any]) -> dict[str, Any]:
+    """Each collection `to_objects` exports against the same built from the file: by id,
+    each object as many times as the file gives it, and equal in all but who states it."""
+    found = {}
+    for collection, built in _built(source).items():
+        wanted = [(o["id"], o) for o in built]
+        served = [
+            (o.get("id"), {k: v for k, v in o.items() if k not in WHO_STATES})
+            for o in exported.get(collection, ())
+        ]
+        file_ids, kept_ids = Counter(i for i, _ in wanted), Counter(i for i, _ in served)
+        found[collection] = {
+            "in_file": len(wanted),
+            "exported": len(served),
+            "missing": sorted(set(file_ids) - set(kept_ids), key=_natural),
+            "extra": sorted(set(kept_ids) - set(file_ids), key=_natural),
+            "repeated_differently": sorted(
+                (i for i in set(file_ids) & set(kept_ids) if file_ids[i] != kept_ids[i]),
+                key=_natural,
+            ),
+            "values_differ": [
+                {"id": i, **copy, "in_file": a, "exported": b}
+                for i, copy, a, b in _paired(wanted, served)
+                if a != b
+            ],
+        }
+    return found
+
+
+def _built(source: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """The objects `to_objects` should export, from the file alone (its docstring says which).
+
+    A Weakness for each copy of each weakness, in file order. An AttackPattern for each
+    CAPEC id the weaknesses cite and a Vulnerability for each CVE their observed examples
+    name, once each. The Assertions: each weakness `exploited_by` each pattern it cites,
+    and each such Vulnerability `instance_of` the weakness, with the example's text and
+    link. An id that comes twice keeps its first copy, as the export does.
+    """
+    weaknesses: list[dict[str, Any]] = []
+    patterns: dict[str, dict[str, Any]] = {}
+    vulnerabilities: dict[str, dict[str, Any]] = {}
+    assertions: dict[str, dict[str, Any]] = {}
+    rows = zip(
+        source["entries"], source["values"], source["capec"], source["examples"], strict=True
+    )
+    for (entry_id, kind, *_), (_, shown), (_, ids), (_, observed) in rows:
+        if kind != "Weakness":
+            continue  # categories and views are not objects
+        weakness = f"weakness:{entry_id.lower()}"
+        weaknesses.append(
+            {
+                "id": weakness,
+                "name": shown["name"],
+                "description": shown["description"],
+                "catalog_ref": entry_id,
+            }
+        )
+        for capec in dict.fromkeys(
+            f"CAPEC-{int(i)}" if WHOLE_NUMBER.fullmatch(i) else i for i in ids
+        ):
+            pattern = f"attack-pattern:{capec.lower()}"
+            patterns.setdefault(pattern, {"id": pattern, "catalog_ref": capec})
+            assertion = f"assertion:{entry_id.lower()}-exploited-by-{capec.lower()}"
+            assertions.setdefault(
+                assertion,
+                {
+                    "id": assertion,
+                    "name": f"{entry_id} is exploited by {capec}",
+                    "subject": weakness,
+                    "predicate": "exploited_by",
+                    "object": pattern,
+                },
+            )
+        for example in observed:
+            cve = example["reference"]
+            if not CVE_ID.fullmatch(cve):
+                continue  # stays on its entry, which the links section compares
+            vulnerability = f"vulnerability:{cve.lower()}"
+            vulnerabilities.setdefault(vulnerability, {"id": vulnerability, "catalog_ref": cve})
+            assertion = f"assertion:{cve.lower()}-instance-of-{entry_id.lower()}"
+            statement = {
+                "id": assertion,
+                "name": f"{cve} is an observed example of {entry_id}",
+                "description": example["description"],
+                "subject": vulnerability,
+                "predicate": "instance_of",
+                "object": weakness,
+            }
+            if example["link"]:
+                statement["evidence"] = [example["link"]]
+            assertions.setdefault(assertion, statement)
+    return {
+        "weaknesses": weaknesses,
+        "attack_patterns": list(patterns.values()),
+        "vulnerabilities": list(vulnerabilities.values()),
+        "assertions": list(assertions.values()),
+    }
+
+
+def _answers(
+    source: Mapping[str, Any],
+    catalog: cwe.CweCatalog,
+    imported: Sequence[cwe.CweEntry],
+    answers: Sequence[tuple[str, Mapping[str, Any]]],
+    exported: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The app's other answers about the file, against the same worked out from it.
+
+    The catalog's name, version and date; the containers it does not read, which the
+    import drops; its link summary (`links()`) and field counts (`report()`, which names
+    the fields the reader does not know); the collections `to_objects` exports; and the
+    two lookups the Weaknesses tab makes for one entry.
+    """
+    wanted_links, served_links = _link_summary(source), catalog.links()
+    return {
+        "catalog_differs": sorted(
+            key for key, value in source["catalog"].items() if getattr(catalog, key) != value
+        ),
+        "not_read": list(source["not_read"]),
+        "links_differ": sorted(
+            key
+            for key in set(wanted_links) | set(served_links)
+            if wanted_links.get(key) != served_links.get(key)
+        ),
+        "field_counts_differ": _field_counts(source, catalog.report()),
+        "collections": {
+            "missing": [c for c in COLLECTIONS if c not in exported],
+            "extra": sorted(str(c) for c in exported if c not in COLLECTIONS),
+        },
+        "lookups": _lookups(source, catalog, imported, answers),
+    }
+
+
+def _link_summary(source: Mapping[str, Any]) -> dict[str, Any]:
+    """`CweCatalog.links()` from the file: the weaknesses' CAPEC links as written and their
+    observed examples, with the examples that name no CVE and the links given twice."""
+    rows = zip(source["entries"], source["capec"], source["examples"], strict=True)
+    capec: list[tuple[str, str]] = []
+    examples: list[tuple[str, str]] = []
+    for (entry_id, kind, *_), (_, ids), (_, observed) in rows:
+        if kind == "Weakness":
+            capec += [(entry_id, i) for i in ids]
+            examples += [(entry_id, str(x["reference"])) for x in observed]
+    cve = Counter(pair for pair in examples if CVE_ID.fullmatch(pair[1]))
+
+    def repeated(counts: Counter[tuple[str, str]], key: str) -> list[dict[str, Any]]:
+        return [{"weakness": w, key: ref, "times": n} for (w, ref), n in counts.items() if n > 1]
+
+    return {
+        "attack_pattern_links": len(capec),
+        "attack_pattern_links_repeated": repeated(Counter(capec), "capec"),
+        "observed_examples": len(examples),
+        "observed_examples_without_cve_id": [
+            {"weakness": w, "reference": ref} for w, ref in examples if (w, ref) not in cve
+        ],
+        "observed_examples_repeated": repeated(cve, "reference"),
+    }
+
+
+def _field_counts(source: Mapping[str, Any], rows: Iterable[Mapping[str, Any]]) -> list[Any]:
+    """`CweCatalog.report()`'s rows against the file: for each field of each kind, how many
+    entries and references carry it, and whether the reader knows it. The rows for what
+    the reader does not know also name the containers it does not read, elements in a
+    container that are not its kind, and elements among an entry's relationships that
+    are not relationships, once per entry."""
+    known = {(kind, name) for kind, names in cwe.ENTRY_FIELDS.items() for name in names}
+    counts = Counter(
+        (kind, name) for _, kind, element in source["elements"] for name in _file_fields(element)
+    )
+    unknown = Counter(key for key in counts.elements() if key not in known)
+    unknown.update(source["other_elements"])
+    unknown.update(source["misplaced"])
+    unknown.update(("Weakness_Catalog", name) for name in source["not_read"])
+    wanted = {key: (counts[key], True) for key in known} | {
+        key: (n, False) for key, n in unknown.items()
+    }
+    served = {(r["kind"], r["field"]): (r["entries"], r["known"]) for r in rows}
+    return [
+        {
+            "kind": kind,
+            "field": name,
+            "in_file": list(wanted.get((kind, name), ())),
+            "served": list(served.get((kind, name), ())),
+        }
+        for kind, name in sorted(set(wanted) | set(served), key=str)
+        if wanted.get((kind, name)) != served.get((kind, name))
+    ]
+
+
+def _lookups(
+    source: Mapping[str, Any],
+    catalog: cwe.CweCatalog,
+    imported: Sequence[cwe.CweEntry],
+    answers: Sequence[tuple[str, Mapping[str, Any]]],
+) -> dict[str, Any]:
+    """The Weaknesses tab's two lookups, for each id the file and the import each give
+    once: `get` must answer with that entry, and `to_objects` for one weakness alone
+    must export what the file gives for it."""
+    in_file = Counter(i for i, *_ in source["entries"])
+    kept = Counter(e.id for e in imported)
+    once = {i for i in in_file if in_file[i] == kept[i] == 1}
+    held = {e.id: (e, answer) for e, (_, answer) in zip(imported, answers, strict=True)}
+    entries_differ = []
+    for entry_id in sorted(once, key=_order):
+        entry, answer = held[entry_id]
+        found = catalog.get(entry_id)
+        if found is not entry and (found is None or found.to_dict() != answer):
+            entries_differ.append(entry_id)
+    rows = zip(
+        source["entries"], source["values"], source["capec"], source["examples"], strict=True
+    )
+    weaknesses, exports_differ = 0, []
+    for row, shown, ids, observed in rows:
+        if row[1] != "Weakness" or row[0] not in once:
+            continue
+        weaknesses += 1
+        alone = {"entries": [row], "values": [shown], "capec": [ids], "examples": [observed]}
+        number = int(row[0].removeprefix("CWE-"))
+        if not _same_objects(_built(alone), cwe.to_objects(catalog, [number])):
+            exports_differ.append(row[0])
+    return {
+        "entries": len(once),
+        "entries_differ": entries_differ,
+        "weaknesses": weaknesses,
+        "exports_differ": exports_differ,
+    }
+
+
+def _same_objects(built: Mapping[str, Any], exported: Mapping[str, Any]) -> bool:
+    """Whether an export holds the collections `to_objects` gives, and the built objects in
+    each, as often as built, equal in all but who states them."""
+
+    def held(objects: Iterable[Mapping[str, Any]]) -> list[str]:
+        return sorted(
+            json.dumps({k: v for k, v in o.items() if k not in WHO_STATES}, sort_keys=True)
+            for o in objects
+        )
+
+    return set(exported) == set(COLLECTIONS) and all(
+        held(built[c]) == held(exported[c]) for c in built
+    )
 
 
 def _fields(
@@ -658,6 +1034,12 @@ def _order(entry_id: str) -> tuple[int, str]:
     return (int(number), entry_id) if number.isdigit() else (sys.maxsize, entry_id)
 
 
+def _natural(item_id: Any) -> list[Any]:
+    """An object id's sort key, its numbers as numbers: weakness:cwe-9 before weakness:cwe-10."""
+    parts = re.split(r"([0-9]+)", str(item_id))  # text, then number and text by turns
+    return [int(p) if i % 2 else p for i, p in enumerate(parts)]
+
+
 def _view_order(view: int) -> tuple[int, int]:
     return (NAMED_VIEWS.index(view), view) if view in NAMED_VIEWS else (len(NAMED_VIEWS), view)
 
@@ -753,10 +1135,29 @@ def to_markdown(report: Mapping[str, Any]) -> str:
         ]
     )
     unknown = _listed([f"{x['kind']}/{x['field']}" for x in f["unknown"]])
+    shown, objects = report["values"], report["objects"]
+    values_differ = _listed([f"{_copy(x)} {x['value']}" for x in shown["values_differ"]])
+    # an exported object's id can be anything, even missing: listed as text (#249 review)
+    objects_missing = _listed([str(i) for o in objects.values() for i in o["missing"]])
+    objects_extra = _listed([str(i) for o in objects.values() for i in o["extra"]])
+    objects_recounted = _listed(
+        [str(i) for o in objects.values() for i in o["repeated_differently"]]
+    )
+    answered = report["answers"]
+    lookups = answered["lookups"]
+    counts_differ = _listed([f"{x['kind']}/{x['field']}" for x in answered["field_counts_differ"]])
+    objects_differ = _listed(
+        [
+            f"{x['id']} (copy {x['copy']})" if "copy" in x else x["id"]
+            for o in objects.values()
+            for x in o["values_differ"]
+        ]
+    )
     if report["lossless"]:
         verdict = (
             "**Lossless: yes.** Every entry, reference, relationship, field and link in the "
-            "file is in the import."
+            "file is in the import, and every value and object the app gets from it matches "
+            "the file."
         )
     else:
         verdict = "**Lossless: no.** The sections below name what the import lost."
@@ -854,6 +1255,55 @@ def to_markdown(report: Mapping[str, Any]) -> str:
         "ids, and each observed example's reference, description and link. "
         f"CAPEC links kept with other values: {capec_differ}. "
         f"Observed examples kept with other values: {examples_differ}.",
+        "",
+        "## Values and objects the app gets",
+        "",
+        "Intact fields are not enough: the app shows values worked out from them, and imports "
+        f"objects built from those. For each of the {shown['compared']:,} entries, copy by copy, "
+        "the values the app shows were worked out from the file alone and compared with the "
+        "entry's answer as the app serves it (`to_dict`): its id, kind, name, status, "
+        "description, abstraction, structure, view type, mapping usage, likelihood, alternate "
+        "terms, number of mitigations, the relationships it writes and its page on "
+        "cwe.mitre.org. The answer's CAPEC links, observed examples and fields are its own, "
+        "compared in the sections above. "
+        f"Values that differ: {values_differ}. "
+        f"Answer keys no section compares: {_listed(shown['not_compared'])}.",
+        "",
+        "| Object (`to_objects`) | Built from the file | Exported |",
+        "|---|---:|---:|",
+        *(
+            f"| {label} | {objects[key]['in_file']:,} | {objects[key]['exported']:,} |"
+            for key, label in (
+                ("weaknesses", "Weakness"),
+                ("attack_patterns", "AttackPattern"),
+                ("vulnerabilities", "Vulnerability"),
+                ("assertions", "Assertion"),
+            )
+        ),
+        "",
+        "Each exported object was compared by id with one built from the file alone, in "
+        "everything the file says: its id, name, description and catalog reference, and an "
+        "Assertion's subject, predicate, object, text and evidence. Who states an Assertion "
+        "(proposed, by MITRE's CWE program) is not from the file, so it is not compared here. "
+        f"Missing: {objects_missing}. Extra: {objects_extra}. "
+        f"Given a different number of times: {objects_recounted}. "
+        f"Exported with other values: {objects_differ}.",
+        "",
+        "The catalog's other answers were worked out from the file too: its name, version and "
+        "date; its link summary (`links()`); and its field counts (`report()`), which name the "
+        "fields, containers and elements the reader does not know. So were the collections "
+        "the export holds, and the two lookups the Weaknesses tab makes for one entry: the "
+        f"entry by its id (`get`), for each of the {lookups['entries']:,} ids the file and the "
+        "import each give once, and the export of each such weakness alone, for "
+        f"{_count(lookups['weaknesses'], 'weakness', 'weaknesses')}. "
+        f"Catalog values that differ: {_listed(answered['catalog_differs'])}. "
+        f"Containers the import does not read: {_listed(answered['not_read'])}. "
+        f"Link summaries that differ: {_listed(answered['links_differ'])}. "
+        f"Field counts that differ: {counts_differ}. "
+        f"Collections missing: {_listed(answered['collections']['missing'])}; "
+        f"extra: {_listed(answered['collections']['extra'])}. "
+        f"Entries looked up with another answer: {_listed(lookups['entries_differ'])}. "
+        f"Weaknesses exported alone with other objects: {_listed(lookups['exports_differ'])}.",
         "",
         "## Entries no view reaches",
         "",

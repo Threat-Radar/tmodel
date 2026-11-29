@@ -56,6 +56,39 @@ def _with_fields(catalog, entry_id, change):
     return dataclasses.replace(catalog, weaknesses=weaknesses)
 
 
+def _with_entry(catalog, entry_id, **values):
+    """The catalog with one entry serving other values, its kept fields left intact."""
+
+    def changed(entries):
+        return tuple(dataclasses.replace(e, **values) if e.id == entry_id else e for e in entries)
+
+    return dataclasses.replace(
+        catalog,
+        weaknesses=changed(catalog.weaknesses),
+        categories=changed(catalog.categories),
+        views=changed(catalog.views),
+    )
+
+
+def _exporting(monkeypatch, change):
+    """Make `to_objects` export other objects for the whole catalog: `change` edits the
+    container it returns. The export of one weakness alone is left as it was."""
+    export = cwe.to_objects
+
+    def changed(catalog, numbers=None):
+        objects = export(catalog, numbers)
+        if numbers is None:
+            change(objects)
+        return objects
+
+    monkeypatch.setattr(cwe, "to_objects", changed)
+
+
+def _object(objects, collection, object_id):
+    (found,) = [o for o in objects[collection] if o["id"] == object_id]
+    return found
+
+
 def _edited(tmp_path, old, new, first=False):
     """The sample with `old` changed to `new`: its one occurrence, or with `first` the first."""
     text = SAMPLE.read_text(encoding="utf-8")
@@ -85,6 +118,26 @@ def test_the_sample_is_lossless(report):
     links = report["links"]
     assert all(link["in_file"] == link["imported"] for link in links.values())
     assert links["observed_examples"]["in_file"] > 0 < links["attack_pattern_links"]["in_file"]
+    assert report["values"] == {"compared": 12, "values_differ": [], "not_compared": []}
+    answers = report["answers"]
+    assert answers["lookups"] == {
+        "entries": 12,
+        "entries_differ": [],
+        "weaknesses": 9,
+        "exports_differ": [],
+    }
+    assert answers["catalog_differs"] == answers["not_read"] == answers["links_differ"] == []
+    assert answers["field_counts_differ"] == []
+    assert answers["collections"] == {"missing": [], "extra": []}
+    objects = report["objects"]
+    assert {k: (o["in_file"], o["exported"]) for k, o in objects.items()} == {
+        "weaknesses": (9, 9),
+        "attack_patterns": (12, 12),
+        "vulnerabilities": (26, 26),
+        "assertions": (41, 41),
+    }
+    for o in objects.values():
+        assert o["missing"] == o["extra"] == o["repeated_differently"] == o["values_differ"] == []
 
 
 def test_the_three_views_plan_0002_names_are_reported_on_their_own(report):
@@ -555,6 +608,313 @@ def test_a_capec_link_kept_with_another_target_is_a_loss(monkeypatch):
     assert "CAPEC links kept with other values: CWE-689." in to_markdown(lossy)
 
 
+XSS = "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+
+
+def test_a_wrong_name_and_an_empty_description_from_intact_fields_are_a_loss(monkeypatch):
+    # The import keeps every field of CWE-79 but serves another name and no description,
+    # which the app shows and to_objects exports; every field agrees (@paria03, #249).
+    wrong = {"name": "Wrong weakness name", "description": ""}
+    _losing(monkeypatch, lambda catalog: _with_entry(catalog, "CWE-79", **wrong))
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["fields"]["not_kept"] == []
+    name, description = lossy["values"]["values_differ"]
+    assert (name["entry"], name["value"], name["in_file"], name["imported"]) == (
+        "CWE-79",
+        "name",
+        XSS,
+        "Wrong weakness name",
+    )
+    assert (description["value"], description["imported"]) == ("description", "")
+    assert description["in_file"].startswith("The product does not neutralize")
+    (exported,) = lossy["objects"]["weaknesses"]["values_differ"]
+    assert exported["id"] == "weakness:cwe-79"
+    assert exported["in_file"] == {
+        "id": "weakness:cwe-79",
+        "name": XSS,
+        "description": description["in_file"],
+        "catalog_ref": "CWE-79",
+    }
+    assert exported["exported"] == {**exported["in_file"], **wrong}
+    page = to_markdown(lossy)
+    assert "**Lossless: no.**" in page
+    assert "Values that differ: CWE-79 name, CWE-79 description." in page
+    assert "Exported with other values: weakness:cwe-79." in page
+    assert main([str(SAMPLE), "--sha256", SAMPLE_SHA256]) == 1
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "value", "served"),
+    [
+        ("CWE-79", "status", "Draft"),
+        ("CWE-79", "abstraction", "Variant"),
+        ("CWE-689", "structure", "Chain"),
+        ("CWE-709", "view_type", "Explicit"),
+        ("CWE-79", "usage", "Discouraged"),
+        ("CWE-79", "likelihood", None),
+        ("CWE-79", "alternate_terms", ("XSS",)),
+        ("CWE-79", "mitigations", 11),
+        ("CWE-411", "description", "Another summary"),  # a category's is its Summary
+        ("CWE-709", "description", ""),  # a view's is its Objective
+    ],
+)
+def test_each_value_the_app_shows_is_compared(monkeypatch, entry_id, value, served):
+    # Fields intact, one value the app shows wrong: nothing else in the report moves.
+    _losing(monkeypatch, lambda catalog: _with_entry(catalog, entry_id, **{value: served}))
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["fields"]["not_kept"] == []
+    (differ,) = lossy["values"]["values_differ"]
+    assert (differ["entry"], differ["value"]) == (entry_id, value)
+    assert differ["imported"] == (list(served) if isinstance(served, tuple) else served)
+    assert differ["in_file"] != differ["imported"]
+
+
+def test_the_values_are_the_ones_the_apps_answer_gives(monkeypatch):
+    # The entry holds the right name, but the answer the app serves for it (to_dict) puts
+    # its status there: the comparison reads the answer, not the entry's attributes.
+    answer = cwe.CweEntry.to_dict
+
+    def misnamed(entry):
+        served = answer(entry)
+        return {**served, "name": served["status"]} if entry.id == "CWE-79" else served
+
+    monkeypatch.setattr(cwe.CweEntry, "to_dict", misnamed)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert [(x["entry"], x["value"], x["imported"]) for x in lossy["values"]["values_differ"]] == [
+        ("CWE-79", "name", "Stable")
+    ]
+
+
+def _retargeted(objects):
+    _object(objects, "assertions", "assertion:cwe-79-exploited-by-capec-209")["object"] = (
+        "attack-pattern:capec-1"
+    )
+
+
+def _without_evidence(objects):
+    statement = _object(objects, "assertions", "assertion:cve-2024-49038-instance-of-cwe-79")
+    del statement["evidence"]
+
+
+def _recatalogued(objects):
+    _object(objects, "vulnerabilities", "vulnerability:cve-2024-49038")["catalog_ref"] = "CVE-1"
+
+
+def _renamed(objects):
+    _object(objects, "weaknesses", "weakness:cwe-689")["catalog_ref"] = "CWE-690"
+
+
+@pytest.mark.parametrize(
+    ("change", "collection", "object_id"),
+    [
+        (_retargeted, "assertions", "assertion:cwe-79-exploited-by-capec-209"),
+        (_without_evidence, "assertions", "assertion:cve-2024-49038-instance-of-cwe-79"),
+        (_recatalogued, "vulnerabilities", "vulnerability:cve-2024-49038"),
+        (_renamed, "weaknesses", "weakness:cwe-689"),
+    ],
+)
+def test_an_object_exported_with_another_value_is_a_loss(
+    monkeypatch, change, collection, object_id
+):
+    # The entries are imported right, but the objects the app imports from them are not.
+    _exporting(monkeypatch, change)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["values"]["values_differ"] == [] and lossy["fields"]["not_kept"] == []
+    differ = [(k, x["id"]) for k, o in lossy["objects"].items() for x in o["values_differ"]]
+    assert differ == [(collection, object_id)]
+    assert f"Exported with other values: {object_id}." in to_markdown(lossy)
+
+
+def test_an_object_missing_extra_or_exported_twice_is_a_loss(monkeypatch):
+    def changed(objects):
+        dropped = "assertion:cwe-79-exploited-by-capec-209"
+        objects["assertions"] = [o for o in objects["assertions"] if o["id"] != dropped]
+        objects["attack_patterns"].append(
+            {"id": "attack-pattern:capec-1", "catalog_ref": "CAPEC-1"}
+        )
+        objects["weaknesses"].append(dict(_object(objects, "weaknesses", "weakness:cwe-79")))
+
+    _exporting(monkeypatch, changed)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    objects = lossy["objects"]
+    assert objects["assertions"]["missing"] == ["assertion:cwe-79-exploited-by-capec-209"]
+    assert (objects["assertions"]["in_file"], objects["assertions"]["exported"]) == (41, 40)
+    assert objects["attack_patterns"]["extra"] == ["attack-pattern:capec-1"]
+    assert objects["weaknesses"]["repeated_differently"] == ["weakness:cwe-79"]
+    page = to_markdown(lossy)
+    assert (
+        "Missing: assertion:cwe-79-exploited-by-capec-209. Extra: attack-pattern:capec-1." in page
+    )
+    assert "Given a different number of times: weakness:cwe-79. Exported with" in page
+
+
+def _answering(monkeypatch, entry_id, change):
+    """Make the app's answer for one entry (`to_dict`) differ: `change` edits a copy."""
+    answer = cwe.CweEntry.to_dict
+
+    def changed(entry):
+        served = answer(entry)
+        if entry.id == entry_id:
+            change(served)
+        return served
+
+    monkeypatch.setattr(cwe.CweEntry, "to_dict", changed)
+
+
+def test_every_key_of_the_answer_is_compared(monkeypatch):
+    # The entry is right, but its answer, which the app serves, is not: another id, kind,
+    # page, no relationships, no CAPEC links, no examples and no fields (#249 review).
+    def wrong(served):
+        served.update(id="CWE-80", kind="Category", url="https://example.org/")
+        served.update(relationships=[], attack_patterns=[], observed_examples=[], fields={})
+
+    _answering(monkeypatch, "CWE-79", wrong)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    named = [x["value"] for x in lossy["values"]["values_differ"]]
+    assert named == ["id", "kind", "relationships", "url"]
+    assert [x["entry"] for x in lossy["links"]["attack_pattern_links"]["values_differ"]] == [
+        "CWE-79"
+    ]
+    assert (
+        lossy["links"]["observed_examples"]["imported"]
+        < lossy["links"]["observed_examples"]["in_file"]
+    )
+    assert {x["entry"] for x in lossy["fields"]["not_kept"]} == {"CWE-79"}
+
+
+def test_an_answer_key_no_section_compares_is_a_loss(monkeypatch):
+    _answering(monkeypatch, "CWE-79", lambda served: served.update(severity="High"))
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["values"]["not_compared"] == ["severity"]
+    assert "Answer keys no section compares: severity." in to_markdown(lossy)
+
+
+def _changed_method(monkeypatch, name, change):
+    """Make one of the catalog's answers (`links`, `report`) differ: `change` edits it."""
+    method = getattr(cwe.CweCatalog, name)
+
+    def changed(catalog):
+        served = method(catalog)
+        change(served)
+        return served
+
+    monkeypatch.setattr(cwe.CweCatalog, name, changed)
+
+
+def test_the_link_summary_the_app_serves_is_compared(monkeypatch):
+    # The Weaknesses tab shows links(): CWE-79's repeated or non-CVE examples are lists the
+    # counts do not show (#249 review).
+    def wrong(links):
+        links["observed_examples_without_cve_id"].append({"weakness": "CWE-79", "reference": "x"})
+        links["observed_examples"] += 1
+
+    _changed_method(monkeypatch, "links", wrong)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["answers"]["links_differ"] == [
+        "observed_examples",
+        "observed_examples_without_cve_id",
+    ]
+    assert (
+        "Link summaries that differ: observed_examples, observed_examples_without_cve_id."
+        in to_markdown(lossy)
+    )
+
+
+def test_the_field_counts_the_app_serves_are_compared(monkeypatch):
+    def wrong(rows):
+        (name,) = [r for r in rows if (r["kind"], r["field"]) == ("Weakness", "@Name")]
+        name["entries"] = 0
+        rows.append(
+            {"kind": "Weakness", "field": "Bogus", "entries": 7, "maps_to": None, "known": False}
+        )
+
+    _changed_method(monkeypatch, "report", wrong)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["answers"]["field_counts_differ"] == [
+        {"kind": "Weakness", "field": "@Name", "in_file": [9, True], "served": [0, True]},
+        {"kind": "Weakness", "field": "Bogus", "in_file": [], "served": [7, False]},
+    ]
+    assert "Field counts that differ: Weakness/@Name, Weakness/Bogus." in to_markdown(lossy)
+
+
+def test_a_container_the_import_does_not_read_is_a_loss(tmp_path):
+    # Its content is dropped, and the importer only counts it (DL-0050): the counts agree,
+    # but the import has lost what the container holds.
+    changed = _edited(
+        tmp_path, "</Weakness_Catalog>", "<Notes><Note>dropped</Note></Notes></Weakness_Catalog>"
+    )
+    lossy = reconcile(changed)
+    assert lossy["lossless"] is False
+    assert lossy["answers"]["not_read"] == ["Notes"]
+    assert lossy["answers"]["field_counts_differ"] == []
+    assert "Containers the import does not read: Notes." in to_markdown(lossy)
+
+
+def test_the_catalogs_name_version_and_date_are_compared(monkeypatch):
+    _losing(monkeypatch, lambda catalog: dataclasses.replace(catalog, version="4.21"))
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["answers"]["catalog_differs"] == ["version"]
+
+
+def test_the_exports_collections_are_compared(monkeypatch):
+    def changed(objects):
+        del objects["parties"]
+        objects["threats"] = [{"id": "threat:made-up"}]
+
+    _exporting(monkeypatch, changed)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["answers"]["collections"] == {"missing": ["parties"], "extra": ["threats"]}
+
+
+def test_an_exported_object_with_no_id_is_named_not_a_crash(monkeypatch, capsys):
+    def changed(objects):
+        del objects["weaknesses"][0]["id"]
+
+    _exporting(monkeypatch, changed)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    assert lossy["objects"]["weaknesses"]["extra"] == [None]
+    assert "Extra: None." in to_markdown(lossy)
+    assert main([str(SAMPLE), "--sha256", SAMPLE_SHA256]) == 1
+    assert main([str(SAMPLE), "--sha256", SAMPLE_SHA256, "--json"]) == 1
+
+
+def test_the_lookups_for_one_entry_are_compared(monkeypatch):
+    # The Weaknesses tab asks for one entry by id, and for that weakness's objects alone.
+    get, export = cwe.CweCatalog.get, cwe.to_objects
+
+    def wrong_entry(catalog, cwe_id):
+        return get(catalog, "CWE-80" if str(cwe_id) == "CWE-79" else cwe_id)
+
+    def without_assertions(catalog, numbers=None):
+        objects = export(catalog, numbers)
+        if numbers is not None and list(numbers) == [689]:
+            objects["assertions"] = []
+        return objects
+
+    monkeypatch.setattr(cwe.CweCatalog, "get", wrong_entry)
+    monkeypatch.setattr(cwe, "to_objects", without_assertions)
+    lossy = reconcile(SAMPLE, SAMPLE_SHA256)
+    assert lossy["lossless"] is False
+    lookups = lossy["answers"]["lookups"]
+    assert (lookups["entries_differ"], lookups["exports_differ"]) == (["CWE-79"], ["CWE-689"])
+    assert lossy["objects"]["assertions"]["values_differ"] == []  # the whole export is right
+    page = to_markdown(lossy)
+    assert "Entries looked up with another answer: CWE-79." in page
+    assert "Weaknesses exported alone with other objects: CWE-689." in page
+
+
 def test_an_entry_imported_twice_is_a_loss(monkeypatch):
     # CWE-769 is deprecated: it writes no relationship and has no link, so a second copy
     # moves no other count, and entries keyed by id fold the copies into one (#249).
@@ -683,9 +1043,41 @@ def test_the_whole_420_release_is_lossless_and_the_committed_report_is_its_repor
         full["links"]["attack_pattern_links"]["in_file"],
         full["links"]["observed_examples"]["in_file"],
     ) == (1212, 3134)
+    assert full["values"] == {"compared": 1450, "values_differ": [], "not_compared": []}
+    answers = full["answers"]
+    assert (answers["lookups"]["entries"], answers["lookups"]["weaknesses"]) == (1450, 969)
+    assert answers["lookups"]["entries_differ"] == answers["lookups"]["exports_differ"] == []
+    assert answers["catalog_differs"] == answers["not_read"] == answers["links_differ"] == []
+    assert answers["field_counts_differ"] == []
+    assert {k: (o["in_file"], o["exported"]) for k, o in full["objects"].items()} == {
+        "weaknesses": (969, 969),
+        "attack_patterns": (450, 450),
+        "vulnerabilities": (2154, 2154),
+        "assertions": (4329, 4329),
+    }
+    for o in full["objects"].values():
+        assert o["missing"] == o["extra"] == o["repeated_differently"] == o["values_differ"] == []
     # two of the 17 implicit views are deprecated, so the rest are the 15 "other" ones
     assert (
         "the 64 deprecated entries (2 of them implicit views) and the 15 other implicit views"
         in (to_markdown(full))
     )
     assert to_markdown(full) == REPORT_420.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not os.environ.get("TMODEL_CWE_FULL"), reason="TMODEL_CWE_FULL not set")
+def test_on_the_whole_release_a_wrong_name_fails_the_ci_check(monkeypatch):
+    # @paria03's case on the pinned release: CWE-79 served with another name and no
+    # description, its fields intact. The command CI runs must fail (#249, fourth review).
+    wrong = {"name": "Wrong weakness name", "description": ""}
+    _losing(monkeypatch, lambda catalog: _with_entry(catalog, "CWE-79", **wrong))
+    full = os.environ["TMODEL_CWE_FULL"]
+    assert main([full, "--sha256", FULL_SHA256, "--check", str(REPORT_420)]) == 1
+    # and for the loss itself, not only because the report's text changed (#249 review)
+    assert main([full, "--sha256", FULL_SHA256]) == 1
+    lossy = reconcile(full, FULL_SHA256)
+    assert lossy["lossless"] is False
+    assert [(x["entry"], x["value"]) for x in lossy["values"]["values_differ"]] == [
+        ("CWE-79", "name"),
+        ("CWE-79", "description"),
+    ]
