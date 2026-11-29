@@ -2209,9 +2209,12 @@ def test_a_weakness_with_no_patterns_is_never_named():
     doc = _big_model(components=3, cves_each=2, cwes=5)
     catalogs = _big_catalogs()
     related = catalogs.weakness
-    catalogs.weakness = (
-        lambda cwe: {**related(cwe), "attack_patterns": []} if cwe == "CWE-5" else related(cwe)
-    )
+
+    def without_patterns(cwe):  # CWE-5 relates to no pattern
+        entry = related(cwe)
+        return {**entry, "attack_patterns": []} if cwe == "CWE-5" else entry
+
+    catalogs.weakness = without_patterns
     ctx = ai_paths.build_context(doc, catalogs, 3)
     text = ai_paths.prompt(ctx, 3)
     named = set(re.findall(r"^- (W\d+) CWE", text, re.M))
