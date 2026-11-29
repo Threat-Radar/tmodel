@@ -5,7 +5,10 @@ export interface AiGenerationRequest {
   max_paths?: number;
 }
 
-export type AiUnavailableReason = "not_enabled" | "ollama_not_running" | "model_missing" | "model_not_local";
+// #303 at ad1699a adds model_unverified: the model is installed and local, but Ollama's list
+// gives it no SHA-256 digest, so a draft could not record which model wrote it.
+export type AiUnavailableReason =
+  | "not_enabled" | "ollama_not_running" | "model_missing" | "model_not_local" | "model_unverified";
 
 export interface AiStatus {
   ready: boolean;
@@ -106,6 +109,7 @@ export function parseAiStatus(value: unknown): AiStatus {
     (reason === "ollama_not_running" && running === false && installed === false)
     || (reason === "model_missing" && running === true && installed === false)
     || (reason === "model_not_local" && running === true && installed === true && local === false)
+    || (reason === "model_unverified" && running === true && installed === true && local === true)
   )) {
     return { ready, reason, model: text(name), setup: instructions };
   }

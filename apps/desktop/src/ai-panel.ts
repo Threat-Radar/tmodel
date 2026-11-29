@@ -8,6 +8,7 @@ const readiness: Record<AiUnavailableReason, string> = {
   ollama_not_running: "Ollama is not running on this Mac.",
   model_missing: "The required Ollama model is missing.",
   model_not_local: "The configured Ollama model must run on this Mac.",
+  model_unverified: "Ollama gives the model no verified digest, so its drafts could not be traced.",
 };
 
 const PRODUCTION_GENERATION = "Local generation is unavailable in this build. It requires a verified connection to the app’s engine.";

@@ -70,6 +70,20 @@ describe("AI availability", () => {
     expect(result.setup.length > 0).toBe(!ready);
   });
 
+  it("reads every status answer the engine's contract holds", () => {
+    // #303's contract is the source of truth (DL-0084): a reason the engine adds must reach
+    // the panel with its setup steps, never as an unreadable answer.
+    const statuses = Object.entries(examples).filter(([, fixture]) => fixture.request.path === "/ai/status"
+      && fixture.status === 200);
+    expect(statuses.map(([name]) => name)).toContain("status_model_unverified");
+    for (const [name, fixture] of statuses) {
+      const answer = fixture.answer as { ready: boolean; reason: string | null; setup: string[] | null };
+      const result = parseAiStatus(answer);
+      expect(result, name).toMatchObject({ ready: answer.ready, reason: answer.reason });
+      expect(result.setup, name).toEqual(answer.setup ?? []);
+    }
+  });
+
   it("accepts disabled status when engine settings are invalid", () => {
     const result = parseAiStatus({
       ...examples.status_not_enabled.answer,
