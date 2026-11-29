@@ -84,9 +84,11 @@ def _capec(number):
     }
 
 
+RELEASES = ("CWE 4.20", "CAPEC 3.9")  # what the stand-ins say they are
 CATALOGS = ai_paths.Catalogs(
     weakness=lambda cwe: WEAKNESSES.get(cwe, {}),
     pattern=lambda capec: _capec(int(capec.split("-")[1])),
+    releases=lambda: RELEASES,
 )
 
 
@@ -698,6 +700,7 @@ CONTRACT_CATALOGS = ai_paths.Catalogs(
         "severity": CONTRACT_PATTERNS[capec][2],
         "abstraction": "Standard",
     },
+    releases=lambda: RELEASES,
 )
 
 
@@ -1942,3 +1945,285 @@ def test_a_chunked_answer_cut_off_is_a_bad_answer():
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# The facts by importance, fitted to the context, and the releases named ---------------------
+
+
+def _big_model(components=60, cves_each=3, cwes=40):
+    """A synthetic imported model far larger than the context: every component has CVEs,
+    each an instance of one of `cwes` weaknesses."""
+    doc = {"components": [], "weaknesses": [], "vulnerabilities": [], "assertions": []}
+    for w in range(1, cwes + 1):
+        doc["weaknesses"].append(
+            {"id": f"weakness:cwe-{w}", "name": f"CWE-{w}", "catalog_ref": f"CWE-{w}"}
+        )
+    n = 0
+    for c in range(1, components + 1):
+        comp = f"component:lib-{c}"
+        doc["components"].append({"id": comp, "name": f"lib-{c}", "version": "1.0"})
+        for _ in range(cves_each):
+            n += 1
+            cve = f"vulnerability:cve-2099-{n:04d}"
+            doc["vulnerabilities"].append(
+                {
+                    "id": cve,
+                    "name": f"CVE-2099-{n:04d}",
+                    "description": "A long synthetic flaw. " * 12,
+                }
+            )
+            cwe = f"weakness:cwe-{(n % cwes) + 1}"
+            doc["assertions"] += [
+                {
+                    "id": f"assertion:a-{n}",
+                    "subject": cve,
+                    "predicate": "propagates_to",
+                    "object": comp,
+                },
+                {
+                    "id": f"assertion:b-{n}",
+                    "subject": cve,
+                    "predicate": "instance_of",
+                    "object": cwe,
+                },
+            ]
+    return doc
+
+
+def _big_catalogs(likely=(7, 13), releases=("CWE 4.21", "CAPEC 3.9")):
+    def weakness(cwe):
+        number = int(cwe.split("-")[1])
+        return {
+            "name": f"Weakness number {number}",
+            "likelihood": "High" if number in likely else "Low",
+            "attack_patterns": [f"CAPEC-{number * 10 + k}" for k in range(1, 9)],
+        }
+
+    def pattern(capec):
+        return {
+            "name": f"Pattern {capec}",
+            "description": "What the adversary does in this pattern, at some length. " * 4,
+            "likelihood": "Medium",
+            "severity": "High",
+        }
+
+    return ai_paths.Catalogs(weakness=weakness, pattern=pattern, releases=lambda: releases)
+
+
+@pytest.mark.parametrize("max_paths", [1, 3, 10])
+def test_a_model_larger_than_the_context_is_fitted_to_it(max_paths):
+    doc = _big_model()
+    ctx = ai_paths.build_context(doc, _big_catalogs(), max_paths)
+    text = ai_paths.prompt(ctx, max_paths)
+    assert ctx.choices and len(text) <= ai_paths.prompt_budget(max_paths)
+    assert any("likeliest of" in w and "fits the model's context" in w for w in ctx.warnings)
+    # every component and weakness the facts name has a choice, and every choice is named
+    named_c = set(re.findall(r"^- (C\d+) ", text, re.M))
+    named_w = set(re.findall(r"^- (W\d+) CWE", text, re.M))
+    assert named_c == {k.split()[0] for k in ctx.choices}
+    assert named_w == {k.split()[1] for k in ctx.choices}
+
+
+def test_the_likeliest_weaknesses_come_first_and_stay():
+    doc = _big_model()
+    ctx = ai_paths.build_context(doc, _big_catalogs(likely=(7, 13)), 3)
+    first = [ctx.weaknesses[f"W{i}"] for i in (1, 2)]
+    assert sorted(first) == ["weakness:cwe-13", "weakness:cwe-7"]
+    kept = set(ctx.weaknesses.values())
+    assert {"weakness:cwe-7", "weakness:cwe-13"} <= kept and len(kept) < 40
+
+
+def test_a_model_that_fits_is_not_trimmed(model_text):
+    ctx = ai_paths.build_context(yaml.safe_load(model_text), CATALOGS, 10)
+    assert not any("likeliest of" in w for w in ctx.warnings)
+    assert len(ai_paths.prompt(ctx, 10)) <= ai_paths.prompt_budget(10)
+
+
+def test_the_headings_name_the_releases_the_engine_serves():
+    ctx = ai_paths.build_context(_big_model(components=2), _big_catalogs(), 3)
+    text = ai_paths.prompt(ctx, 3)
+    assert "Weaknesses (CWE 4.21):" in text and "Attack patterns (CAPEC 3.9):" in text
+    assert "CWE 4.20" not in text
+
+
+def test_a_weakness_shown_by_several_cves_says_how_many(model_text):
+    doc = _big_model(components=1, cves_each=3, cwes=1)  # three CVEs, one weakness
+    text = ai_paths.prompt(ai_paths.build_context(doc, _big_catalogs(), 3), 3)
+    assert "via CVE-2099-0001 (and 2 more):" in text
+
+
+def test_the_answer_gets_room_for_its_paths_within_the_context(model_text, ollama):
+    run_draft(model_text, ollama, max_paths=2)
+    options = ollama.requests[-1]["options"]
+    assert options["num_predict"] == ai_paths.answer_tokens(2) == 1400
+    assert options["num_ctx"] == 8192
+    assert ai_paths.answer_tokens(10) == 4096  # never past the client's limit
+
+
+def test_a_retrys_problems_cannot_push_the_prompt_past_the_budget():
+    ctx = ai_paths.build_context(_big_model(), _big_catalogs(), 3)
+    many = ["a problem that goes on and on " * 20] * 50
+    assert (
+        len(ai_paths.prompt(ctx, 3, many))
+        <= ai_paths.prompt_budget(3) + ai_paths.RETRY_PROBLEMS * (ai_paths.PROBLEM_LIMIT + 3) + 80
+    )
+    assert ai_paths.prompt(ctx, 3, many).count("\n- a problem") == ai_paths.RETRY_PROBLEMS
+
+
+def test_a_name_that_ends_with_its_version_says_it_once(model_text):
+    text = ai_paths.prompt(ai_paths.build_context(yaml.safe_load(model_text), CATALOGS), 3)
+    assert "busybox 1.37.0-r31\n" in text and "1.37.0-r31 1.37.0-r31" not in text
+
+
+def test_the_cap_on_choices_is_named_as_the_reason_when_it_binds():
+    # many weaknesses, each with 8 patterns, but short facts: the 400 choices bind first
+    doc = _big_model(components=60, cves_each=1, cwes=60)
+    for v in doc["vulnerabilities"]:
+        v["description"] = "Short."
+    catalogs = _big_catalogs()
+    catalogs.pattern = lambda capec: {"name": "P", "description": "", "likelihood": "Low"}
+    ctx = ai_paths.build_context(doc, catalogs, 1)
+    assert len(ctx.choices) <= ai_paths.MAX_CHOICES
+    [warning] = [w for w in ctx.warnings if "likeliest of" in w]
+    assert "of 60 component and weakness pairs" in warning
+
+
+def test_a_prompt_ollama_counts_past_the_context_ends_the_draft_at_once(model_text):
+    # Ollama's own count, from its answer: past the room, the draft stops, with no retry of
+    # a prompt that would not fit again (the Juice Shop run measured 3.55 characters a token).
+    # the answer stopped at its limit with less room than its 2,000 tokens: 7,000 + 1,192
+    reply = {"model": MODEL, "message": {"content": "{"}, "done": True, "done_reason": "length"}
+    fake = FakeOllama([{"__reply__": {**reply, "prompt_eval_count": 7000, "eval_count": 1192}}] * 3)
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(model_text, fake)
+        assert exc.value.code == "generation_failed"
+        assert "7,000 of the model's 8,192 tokens" in exc.value.message
+        assert len(fake.requests) == 1
+    finally:
+        fake.close()
+
+
+def test_the_budget_holds_juice_shops_density():
+    # at Juice Shop's measured 3.55 characters a token, a prompt at the budget still
+    # leaves the answer its room
+    for max_paths in (1, 3, 10):
+        tokens = ai_paths.prompt_budget(max_paths) / 3.55 + 8 * 40  # and a retry's problems
+        assert tokens + ai_paths.answer_tokens(max_paths) <= 8192
+
+
+# The review of the fitted prompt, before it went up -----------------------------------------
+
+
+def _counted(prompt_tokens, answer_tokens, done_reason="stop"):
+    return {
+        "__reply__": {
+            "model": MODEL,
+            "message": {"content": "{}"},
+            "done": True,
+            "done_reason": done_reason,
+            "prompt_eval_count": prompt_tokens,
+            "eval_count": answer_tokens,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("prompt_tokens", "answer_tokens", "done_reason"),
+    [(7600, 592, "length"), (7700, 492, "stop")],  # stopped short of its room; the context full
+)
+def test_a_full_context_is_named_and_not_retried(
+    model_text, prompt_tokens, answer_tokens, done_reason
+):
+    fake = FakeOllama([_counted(prompt_tokens, answer_tokens, done_reason)] * 3)
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(model_text, fake)
+        assert (
+            exc.value.code == "generation_failed"
+            and "of the model's 8,192 tokens" in exc.value.message
+        )
+        assert len(fake.requests) == 1
+    finally:
+        fake.close()
+
+
+def test_a_whole_answer_that_left_room_is_kept(ollama):
+    # 6,300 prompt tokens and 600 written: 6,900 of 8,192, though the answer was allowed 2,000
+    ollama.answers = [_counted(6300, 600)]
+    answer, stats = ollama.llm().chat_json(
+        "x", {"type": "object"}, answer_tokens=ai_paths.answer_tokens(3)
+    )
+    assert answer == {} and stats["prompt_tokens"] == 6300
+
+
+def _ranked_catalogs(likelihood_of, top_pattern_of):
+    """Stand-ins where each CWE has one likelihood and its patterns another."""
+
+    def weakness(cwe):
+        n = int(cwe.split("-")[1])
+        return {
+            "name": f"W{n}",
+            "likelihood": likelihood_of.get(n, "Low"),
+            "attack_patterns": [f"CAPEC-{n * 10 + 1}"],
+        }
+
+    def pattern(capec):
+        n = int(capec.split("-")[1]) // 10
+        return {
+            "name": capec,
+            "description": "d",
+            "likelihood": top_pattern_of.get(n, "Low"),
+            "severity": "Medium",
+        }
+
+    return ai_paths.Catalogs(weakness=weakness, pattern=pattern, releases=lambda: RELEASES)
+
+
+def test_the_top_patterns_likelihood_orders_weaknesses_of_equal_likelihood():
+    doc = _big_model(components=2, cves_each=1, cwes=2)  # CWE-2 on lib-1, CWE-1 on lib-2
+    ctx = ai_paths.build_context(doc, _ranked_catalogs({}, {1: "High"}), 3)
+    assert ctx.weaknesses["W1"] == "weakness:cwe-1"  # its pattern is likelier, though id-later
+
+
+def test_more_cves_order_pairs_otherwise_equal():
+    doc = _big_model(components=2, cves_each=2, cwes=1)  # one weakness, each lib with 2 CVEs
+    doc["assertions"] = [a for a in doc["assertions"] if a["id"] != "assertion:a-3"]  # lib-2: 1
+    ctx = ai_paths.build_context(doc, _ranked_catalogs({}, {}), 3)
+    assert ctx.components["C1"] == "component:lib-1"
+    doc["assertions"] = [a for a in doc["assertions"] if a["id"] not in ("assertion:a-1",)]
+    doc["assertions"].append(
+        {
+            "id": "assertion:a-x",
+            "subject": "vulnerability:cve-2099-0001",
+            "predicate": "propagates_to",
+            "object": "component:lib-2",
+        }
+    )
+    ctx = ai_paths.build_context(doc, _ranked_catalogs({}, {}), 3)  # now lib-2 has 2, lib-1 has 1
+    assert ctx.components["C1"] == "component:lib-2"
+
+
+def test_a_weakness_with_no_patterns_is_never_named():
+    # a model that fits whole, so no trimming hides the pair with no patterns (it sorts last)
+    doc = _big_model(components=3, cves_each=2, cwes=5)
+    catalogs = _big_catalogs()
+    related = catalogs.weakness
+    catalogs.weakness = (
+        lambda cwe: {**related(cwe), "attack_patterns": []} if cwe == "CWE-5" else related(cwe)
+    )
+    ctx = ai_paths.build_context(doc, catalogs, 3)
+    text = ai_paths.prompt(ctx, 3)
+    named = set(re.findall(r"^- (W\d+) CWE", text, re.M))
+    assert named == {k.split()[1] for k in ctx.choices}
+    assert "weakness:cwe-5" not in ctx.weaknesses.values() and " CWE-5 " not in text
+
+
+@pytest.mark.parametrize("max_paths", [1, 3, 10])
+def test_the_fitted_prompt_takes_nearly_all_the_room_and_a_retry_still_fits(max_paths):
+    ctx = ai_paths.build_context(_big_model(), _big_catalogs(), max_paths)
+    budget = ai_paths.prompt_budget(max_paths)
+    assert budget - len(ai_paths.prompt(ctx, max_paths)) < 2000  # no room for another pair
+    many = ["a problem that goes on and on " * 20] * 50
+    room = int((8192 - ai_paths.answer_tokens(max_paths)) * ai_paths.CHARS_PER_TOKEN)
+    assert len(ai_paths.prompt(ctx, max_paths, many)) <= room

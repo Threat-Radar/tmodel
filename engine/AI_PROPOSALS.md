@@ -89,7 +89,7 @@ and defaults to 3. Only these two fields are accepted.
   ],
   "warnings": ["Overflow the decompressor to run code: every step uses one pattern"],
   "generated_by": {"model": "qwen3.5:9b", "digest": "56671c2ab938",
-                   "prompt": "attack-paths/v1", "seconds": 56.2, "attempts": 1}
+                   "prompt": "attack-paths/v2", "seconds": 56.2, "attempts": 1}
 }
 ```
 
@@ -159,6 +159,16 @@ sent to Ollama.
   weakness or pattern that is not in the model and the pinned catalogs; it can still pick
   a pattern that fits the step badly. A person decides.
 - A weakness offers at most 8 related patterns: the likeliest and most severe first.
+- A large model is fitted to the model's context (8,192 tokens, with room for the
+  answer): the prompt holds the most important component and weakness pairs, by the CWE's
+  likelihood of exploit, then the likelihood and severity of the weakness's top pattern,
+  then how many CVEs show the weakness in the component, and `warnings` says how many
+  pairs were left out. Juice Shop's import (559 components, 115 CVEs) keeps 27 of 105 for
+  3 paths, and 17 for 10, whose answer needs more room; alpine's is trimmed only for 7 or
+  more paths (14 of 16). If Ollama's own count shows the context filled anyway, the draft
+  ends at once as `generation_failed`, rather than trying the same prompt again.
+  No CVE severity is used: a Vulnerability has none in the object model (DEC-003, the
+  risk metric, is open). The prompt names the CWE and CAPEC releases the engine serves.
 - A component with no vulnerability linked to a weakness, or a weakness that the CWE
   release relates to no pattern (itself or its parents, two levels up), gives no choices.
 - Evidence a person rejected is never drafted from (#269's rules, `engine/review.py`): a

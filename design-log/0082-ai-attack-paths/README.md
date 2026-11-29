@@ -269,10 +269,67 @@ this round's 18 tests fail; the other 4 add coverage it asked for.
 kriishnaa-18 now treats the authenticated save, a person's acceptance and the impact
 rating as integration with #291, not blockers for this pull request (Follow-ups).
 
+## The prompt fitted to the context (2026-11-28)
+
+Clovier asked for a draft on OWASP Juice Shop v20.4.0 (pv-03's release). Its import, from
+Syft's SBOM of the arm64 image (`sha256:a462e147…`) and Grype's offline scan, holds 559
+components, 115 vulnerabilities and 59 weaknesses. Before any run, its prompt measured
+44,788 characters, about 11,000 tokens, past the 8,192-token context; nothing was sent.
+Of those characters, 721 are the fixed instructions; 82% are the CVE and pattern
+descriptions. The engine never checked the prompt's size.
+
+- **Fitted, by importance.** `build_context` now orders the component and weakness pairs
+  by the CWE's likelihood of exploit, then the likelihood and severity of the weakness's
+  top pattern, then how many CVEs show the weakness in the component, and keeps as many
+  as fit `prompt_budget(max_paths)`: the context less the answer's room
+  (`answer_tokens`, 600 tokens a path, at most 4,096), as characters at 3.0 a token, less
+  the room a retry's problems take, now at most 8 lines of 150 characters. Ollama's
+  `num_predict` is the same `answer_tokens`. For 3 paths, Juice Shop's prompt is now
+  16,613 characters, with the 27 likeliest of 105 pairs, and alpine's holds what it held;
+  for 7 to 10 paths the answer's room grows, so Juice Shop keeps 17 and alpine 14 of 16.
+- **The real run on Juice Shop** (`qwen3.5:9b`, Ollama 0.40.19, this Mac), at the first
+  margin of 3.5 characters a token: a 19,602-character prompt Ollama counted at 5,521
+  tokens, 3.55 a token, so that margin only just held; alpine's measured 4.06. The draft
+  took 45 s, on the first attempt, with 507 answer tokens of the 2,000 allowed: 3 paths
+  and 46 Assertions, all `proposed` by the AI's Party, and the model unloaded after. The
+  paths follow the scan's CVEs: stored and reflected XSS through sanitize-html, path
+  traversal through moment, and a forged JWT through jsonwebtoken, which pv-03's own
+  JWT path also models. A reviewer would still catch a last step on another component
+  whose pattern does not fit (a Node.js use-after-free to forge requests, DOM-based XSS
+  to reach an admin dashboard), and every path named only "Path 1" to "Path 3".
+- **The margin is now 3.0,** below both measurements, and Ollama's own count is checked
+  (`context_full`): when the prompt and what was written reach the context, or the answer
+  stopped at its limit with less room than it was given, the draft ends at once as
+  `generation_failed`, since the same prompt would not fit again.
+- **A review agent's look before this went up** found the length check ran first, so a
+  prompt that filled the context was retried three times as a bad answer; and that the
+  first check added the answer's whole allowance, not what it wrote, so a whole answer
+  that left room could be refused. Both are fixed. It found the sort's CVE count and top
+  pattern, the retry's reserve, the filter for weaknesses without patterns, and the
+  fitted prompt's fullness untested: each now has a test that fails when it is broken.
+  The CWE entries are read once, not on every fitting step (Juice Shop's summary took
+  17 s; now 12 s, as before this change).
+- **No CVE severity.** The model has none: the object model's Vulnerability has no
+  severity or CVSS slot, by design, while DEC-003 is open. The order is only which facts
+  fit a prompt, not a risk rating.
+- **The releases named.** The headings said `CWE 4.20` and `CAPEC 3.9` whatever the
+  engine served; since #262 main serves 4.21. They now come from the catalogs' answers.
+- **Smaller fixes on the way:** a weakness shown by several CVEs says how many (`and 5
+  more`); a name that ends with its version says it once; a weakness whose choices did
+  not fit is no longer listed; one warning says how many pairs were left out and why.
+- **The prompt is `attack-paths/v2`:** the facts are in another order and the headings
+  changed, so a draft's provenance says which prompt it came from.
+
+Tests: a synthetic model far larger than the context is fitted for 1, 3 and 10 paths,
+with every named component and weakness offered and every choice named; the likeliest
+weaknesses come first; alpine is not trimmed; the headings name the stand-in releases;
+the answer's room reaches Ollama; a retry's problems are bounded. The app's contract
+changes only in `generated_by.prompt`.
+
 ## How it was checked
 
-- **Tests:** `tests/test_ai_paths.py`, 142 passed. The engine suite with Python 3.13 and no
-  pyoxigraph, on main with #297 and #304: 1549 passed, 17 skipped, with
+- **Tests:** `tests/test_ai_paths.py`, 164 passed. The engine suite with Python 3.13 and no
+  pyoxigraph, on main with #297 and #304: 1571 passed, 17 skipped, with
   `tests/test_store.py` and `tests/test_store_library.py` left out, as both need
   pyoxigraph (CI installs it). `ruff format --check` and `ruff check` pass on every file this
   change touches; the 7 `ruff check` findings left are main's (`model_graph.py`,
@@ -317,6 +374,9 @@ rating as integration with #291, not blockers for this pull request (Follow-ups)
   `qwen3.5:9b` download, and had `gpt-oss` removed after the freeze ("yes remove gpt-oss").
 
 - Clovier, 2026-11-28: "start on 303 fix", after kriishnaa-18's re-review of `14de86c`.
+- Clovier, 2026-11-28: the real run on alpine with Ollama 0.40.19 ("yes go ahead"), the
+  Juice Shop SBOM, scan and import ("yes run the syft on the image…"), and "start on the
+  ranking fix in 303, and the 4.21 heading", after the Juice Shop prompt did not fit.
 
 The code and the wording are Claude Code's draft until the pull request review accepts
 them.
@@ -339,6 +399,12 @@ them.
   answers under one digest, so it ends instead, and the user drafts again.
 - **Recording "unknown" for a digest Ollama does not give:** the record would not say
   which model wrote the proposals, which is what the digest is for.
+- **A larger context (16,384 tokens) for Juice Shop:** more memory than the model run
+  should take on an 18 GB Mac, which a 16,384-token run of `gpt-oss` froze.
+- **Ordering by a CVE's CVSS score:** the model holds none, and choosing a risk metric is
+  DEC-003's; the catalogs' likelihoods only decide what fits a prompt.
+- **Two passes now** (Clovier's idea: the most important facts first, then the rest with
+  the first pass's paths): a follow-up, built on this ordering.
 - **Refusing a path that reuses one pattern:** it would often end the draft with
   `generation_failed`; the warning leaves it to the reviewer.
 
@@ -356,6 +422,16 @@ them.
   closeness to the human paths.
 - **Questions and answers** from the same model, only from records the engine looks up.
 - **A smaller model** for 8 GB Macs.
+- **Names that are only "Path 1":** refuse them as a problem, so a retry names the path.
+- **A leaner prompt:** a CVE that several components share repeats its description for
+  each (Juice Shop's Debian libraries), and one weakness can take many choices (CWE-787
+  has 56 of Juice Shop's 199); naming a CVE once and spreading the choices over more
+  weaknesses would fit more in the same room. A model with a context under 8,192, and an
+  answer without `prompt_eval_count`, are not checked yet.
+- **Two passes for a large model** (Clovier, 2026-11-28): the most important facts in the
+  first prompt, then the rest with a short summary of the first pass's paths, and a check
+  that drops a repeated path. Worth it only if a score shows the second pass adds paths
+  worth reviewing.
 
 ## Gate
 

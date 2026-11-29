@@ -83,7 +83,7 @@ READY_MESSAGES = {
 class LlmError(Exception):
     """The local LLM could not answer. `code` is one of ollama_not_running,
     model_missing, model_not_local, model_unverified, model_changed,
-    generation_timeout or bad_answer."""
+    generation_timeout, context_full or bad_answer."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -371,9 +371,23 @@ class Ollama:
         }
         if reply.get("model") not in (self.model, f"{self.model}:latest"):
             raise LlmError("bad_answer", "Ollama's answer came from another model.")
+        # Ollama's own counts, not a guess: the context filled (the prompt and what was
+        # written reach it), or the answer stopped at its limit with less room than it was
+        # given. Before the length check, so a prompt that would not fit again is not
+        # retried; a whole answer that left room is kept (the review of these fixes).
+        used, wrote = stats["prompt_tokens"], stats["answer_tokens"]
+        stopped = reply.get("done_reason") == "length"
+        if used is not None and (
+            used + (wrote or 0) >= context or (stopped and used + answer_tokens > context)
+        ):
+            raise LlmError(
+                "context_full",
+                f"The prompt took {used:,} of the model's {context:,} tokens, leaving less than "
+                f"the {answer_tokens:,} its answer may need, so part of it may have been cut.",
+            )
         if reply.get("done") is not True:
             raise LlmError("bad_answer", "Ollama's answer was not finished.")
-        if reply.get("done_reason") == "length":
+        if stopped:
             raise LlmError("bad_answer", "The answer ran past its length limit.")
         self._same_model(before, self.require_local(deadline))  # the one that answered
         message = reply.get("message")
