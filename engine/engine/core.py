@@ -13,9 +13,10 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from engine import __version__
+from engine import __version__, tara_gate
 from engine import propose as proposals
 from engine import sdl as sdl_view
+from engine import tara as tara_view
 from engine.graph import AttackGraph, GraphError
 from engine.load import capec, cwe, local_weaknesses
 from engine.load.library import (
@@ -291,16 +292,27 @@ def _row(r: LibraryRecord) -> dict[str, Any]:
 
 
 def _served_catalog() -> cwe.CweCatalog:
-    """The CWE release the library pins, read from the file `$TMODEL_CWE_CATALOG` names."""
-    record = _served_library().get(cwe.LIBRARY_RECORD)
+    """The CWE release the library pins: its newest CWE record (`cwe.served_record`).
+
+    The file `$TMODEL_CWE_CATALOG` names, or a packaged engine's bundled copy (ADR-0014).
+    """
+    try:
+        record = cwe.served_record(_served_library())
+    except cwe.CweError as exc:
+        raise Unavailable(str(exc)) from exc
     pinned = record.content.sha256 if record is not None else None
     if record is None or not pinned:
+        why = (
+            f"its {record.id} record has no content.sha256"
+            if record is not None
+            else f"it has no {cwe.LIBRARY_RECORD} record"
+        )
         raise Unavailable(
-            "the library pins no CWE release: its cwe record has no content.sha256 "
+            f"the library pins no CWE release: {why} "
             "(the CWE extraction is Threat-Radar/library#21); set TMODEL_LIBRARY to a "
             "library checkout that has it"
         )
-    path = cwe.configured_catalog()
+    path = cwe.configured_catalog(record.content.url)
     if path is None:
         raise Unavailable(
             f"no CWE catalog: download {record.content.url} (SHA-256 {pinned}) "
@@ -599,7 +611,8 @@ def _weakness_row(w: _Weakness) -> dict[str, Any]:
 
 
 def _served_capec_catalog() -> capec.CapecCatalog:
-    """The CAPEC release the library pins, read from the file `$TMODEL_CAPEC_CATALOG` names."""
+    """The CAPEC release the library pins: the file `$TMODEL_CAPEC_CATALOG` names, or the
+    copy a packaged engine bundles (ADR-0014's interim rule)."""
     record = _served_library().get(capec.LIBRARY_RECORD)
     pinned = record.content.sha256 if record is not None else None
     if record is None or not pinned:
@@ -608,7 +621,7 @@ def _served_capec_catalog() -> capec.CapecCatalog:
             "(it has one from library commit 4173143 on); set TMODEL_LIBRARY to a "
             "library checkout that has it"
         )
-    path = capec.configured_catalog()
+    path = capec.configured_catalog(record.content.url)
     if path is None:
         raise Unavailable(
             f"no CAPEC catalog: download {record.content.url} (SHA-256 {pinned}) "
@@ -774,7 +787,7 @@ def _attack_pattern_row(p: capec.CapecEntry) -> dict[str, Any]:
 
 
 def attack_paths(file: str, goal: str | None = None) -> dict[str, Any]:
-    """Attack paths to `goal` (a step or threat id) in a model file (#63).
+    """Attack paths to `goal` (an asset, step or threat id) in a model file (#63).
 
     Without a goal, lists the file's threats, each with whether it is reviewed,
     so a caller can pick one. Raises GraphError (a ValueError) for a bad file or
@@ -788,6 +801,7 @@ def attack_paths(file: str, goal: str | None = None) -> dict[str, Any]:
         return {
             "file": str(path),
             "threats": graph.threats(),
+            "assets": sorted(graph.asset_threats),
             "reviewed_threats": [t for t in graph.threats() if graph.threat_reviewed(t)],
             "steps": len(graph.steps),
         }
@@ -806,6 +820,16 @@ def risk_assessments(file: str, matrix: str, goal: str | None = None) -> dict[st
     except GraphError as exc:
         raise GraphError(_sanitized_model_error(path, exc)) from exc
     return {"file": path.name, **result}
+
+
+def collect_tara(file: str, matrix: str) -> dict[str, Any]:
+    """Read-only, whole-model TARA intermediate from an approved example (#181)."""
+    path = _approved_vector_path(file)
+    try:
+        result = tara_view.collect_document(load_vector_document(path), matrix=matrix)
+    except GraphError as exc:
+        raise GraphError(_sanitized_model_error(path, exc)) from exc
+    return {"source": {"file": path.name, "example_data": True}, **result}
 
 
 def model_graph(file: str) -> dict[str, Any]:
@@ -1060,3 +1084,31 @@ def pending_proposals(query: Mapping[str, str] | None = None) -> dict[str, Any]:
         raise GraphError(_sanitized_model_error(path, exc)) from exc
     except (KeyError, TypeError) as exc:
         raise GraphError(f"{path.name}: malformed proposals ({type(exc).__name__}: {exc})") from exc
+
+
+def requirement_coverage(query: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Read-only coverage for an approved model filename and required Product id (#170)."""
+    from engine.coverage import collect
+
+    values = _values(query or {}, ("file", "product"), "parameter")
+    for name in ("file", "product"):
+        if name not in values:
+            raise GraphError(f"missing query parameter: {name}")
+    path = _approved_vector_path(values["file"])
+    try:
+        return {"file": path.name, **collect(load_vector_document(path), values["product"])}
+    except GraphError as exc:
+        raise GraphError(_sanitized_model_error(path, exc)) from exc
+
+
+def evaluate_tara_gate(
+    gate: Mapping[str, Any],
+    record: Mapping[str, Any],
+    *,
+    current_digest: str,
+    evidence_link: str,
+) -> dict[str, Any]:
+    """Read-only DL-0027 pilot criterion; no Gate decision or conformance verdict."""
+    return tara_gate.evaluate(
+        gate, record, current_digest=current_digest, evidence_link=evidence_link
+    )
