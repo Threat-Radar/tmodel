@@ -18,12 +18,14 @@ import { projectVersionLabel } from "./revision-api";
 
 /** The mock host's first project, as #288 names projects: project: and 32 hex digits. */
 const ID = `project:${"1".padStart(32, "0")}`;
+const SECOND_ID = `project:${"2".padStart(32, "0")}`;
 const label = (version: string) => projectVersionLabel(ID, version);
 
 const EXAMPLE: ModelSummary = {
   id: "mvp-01", file: "mvp-01.yaml", title: "Example model", description: null,
   kind: "mvp", kind_label: "Example", counts: {}, reviewed_threats: 0,
 };
+const SECOND_SOURCE = { kind: "example", file: "project-b.yaml", title: "Project B" } as const;
 
 function harness({ session = MOCK_SESSION, backend = new MockProjectBackend(), fetchImpl }: {
   session?: ReviewSessionSource;
@@ -65,6 +67,7 @@ function harness({ session = MOCK_SESSION, backend = new MockProjectBackend(), f
     route: () => region("review-route").children[1],
     status: () => region("review-status").textContent,
     save: () => region("review-actions").children[0],
+    risk: () => (chrome.riskPanel as unknown as FakeElement).text,
     bar: () => (chrome.bar as unknown as FakeElement).text,
   };
 }
@@ -103,6 +106,111 @@ describe("Review & Edit (#290)", () => {
     expect(h.shown.map((model) => [model.file, model.title])).toEqual([[label("v001"), "mvp-01 (mock project)"]]);
     expect(h.bar()).toContain("Version 1 (Current)");
     expect(h.bar()).toContain("Current version");
+  });
+
+  it.each(["opening", "creating"])("keeps A's complete Risk Score view when %s B returns HTTP 503, then retries B", async (action) => {
+    const backend = new MockProjectBackend();
+    let fail = true;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = JSON.parse(String(init?.body ?? "{}"));
+      if (new URL(String(input)).pathname !== "/reviews/refresh" || request.model_id !== SECOND_ID) {
+        return backend.fetch(input, init);
+      }
+      if (fail) {
+        return Response.json({ error: { code: "workspace_failure", message: "The workspace is unavailable." } }, { status: 503 });
+      }
+      const response = await backend.fetch(input, init);
+      const answer = await response.json();
+      answer.risk.assessments[0].derived_risk.safety = 5;
+      return Response.json(answer);
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    review(h);
+    h.controller.navigate("risk");
+    const riskA = h.risk();
+    if (action === "opening") {
+      await backend.workspace.createProject(SECOND_SOURCE);
+      vi.spyOn(backend.host, "hostProjectStep").mockResolvedValueOnce(SECOND_ID);
+    }
+
+    const switched = action === "opening" ? h.controller.openProject() : h.controller.createProject(SECOND_SOURCE);
+    const failure = await switched.catch((error: Error) => error.message);
+    expect(h.controller.openProjectVersions?.project.id).toBe(ID);
+    expect(h.controller.target()).toMatchObject({ projectId: ID, editable: true });
+    expect(h.shown.map((model) => model.id)).toEqual([ID]);
+    expect(h.chrome.currentPage).toBe("risk");
+    expect(h.chrome.riskPanel.hidden).toBe(false);
+    expect(h.risk()).toBe(riskA);
+    expect(h.bar()).toContain("Versions of mvp-01 (mock project)");
+    expect(h.bar()).toContain("Could not open project-b (mock project): The workspace is unavailable.");
+    expect(failure).toContain("Select Retry in the project bar.");
+    expect(h.workbench.unsavedCount).toBe(1);
+
+    fail = false;
+    const stepCount = backend.steps.length;
+    const retry = (h.chrome.bar as unknown as FakeElement).querySelector(".retry-button")!;
+    expect(retry.hidden).toBe(false);
+    retry.click();
+    await tick();
+    expect(backend.steps).toHaveLength(stepCount);
+    expect(backend.models.size).toBe(2);
+    expect(h.controller.target()?.projectId).toBe(SECOND_ID);
+    expect(h.shown.map((model) => model.id)).toEqual([ID, SECOND_ID]);
+    expect(h.bar()).toContain("Versions of project-b (mock project)");
+    expect(h.chrome.riskPanel.hidden).toBe(false);
+    expect(h.risk()).toContain("Safety 5");
+    expect(h.risk()).not.toBe(riskA);
+    expect(h.workbench.unsavedCount).toBe(0);
+
+    expect(await h.controller.openProject()).toBe(true);
+    h.controller.navigate("review");
+    await tick();
+    expect(h.controller.target()?.projectId).toBe(ID);
+    expect(h.risk()).toBe(riskA);
+    expect(h.body()).toContain("Synthetic contract example");
+  });
+
+  it("drops delayed project and version responses after a newer project switch succeeds", async () => {
+    const backend = new MockProjectBackend();
+    const release = new Map<string, () => void>();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = JSON.parse(String(init?.body ?? "{}"));
+      if (new URL(String(input)).pathname === "/reviews/refresh"
+        && (request.model_id === SECOND_ID || request.revision === "v002")) {
+        // Simulate transport that still delivers a response after abort.
+        await new Promise<void>((resolve) => release.set(request.model_id, resolve));
+      }
+      return backend.fetch(input, init);
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    h.controller.navigate("risk");
+    backend.addVersionElsewhere(ID);
+    await h.controller.refreshVersions();
+    const second = await backend.workspace.createProject(SECOND_SOURCE);
+    const third = await backend.workspace.createProject({ ...SECOND_SOURCE, file: "project-c.yaml" });
+    const olderVersion = h.controller.viewVersion("v002");
+    const olderSwitch = h.controller.open(second!);
+    expect([...release.keys()]).toEqual([ID, SECOND_ID]);
+    expect(h.controller.target()?.projectId).toBe(ID);
+    expect(await h.controller.open(third!)).toBe(true);
+    const active = third!.project.id;
+    const shownRisk = h.risk();
+
+    release.get(SECOND_ID)!();
+    release.get(ID)!();
+    expect(await olderSwitch).toBe(false);
+    expect(await olderVersion).toBe(false);
+    expect(h.controller.target()?.projectId).toBe(active);
+    expect(h.controller.openProjectVersions?.project.id).toBe(active);
+    expect(h.shown.map((model) => model.id)).toEqual([ID, active]);
+    expect(h.bar()).toContain("Versions of project-c (mock project)");
+    expect(h.risk()).toBe(shownRisk);
+    h.controller.navigate("review");
+    await tick();
+    expect(reviewCalls(h).filter((request) => request.path === "/reviews/context").pop()?.body)
+      .toMatchObject({ model_id: active, revision: "v001" });
   });
 
   it("reviews, annotates and rates a route, then saves everything in one request", async () => {
