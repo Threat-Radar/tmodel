@@ -169,7 +169,7 @@ class FakeOllama:
                 fake.requests.append(body)
                 answer = fake.answers.pop(0) if fake.answers else good_answer
                 if isinstance(answer, dict) and "__reply__" in answer:  # Ollama's whole reply
-                    self._send(200, answer["__reply__"])
+                    self._send(answer.get("__status__", 200), answer["__reply__"])
                     return
                 if isinstance(answer, tuple):  # (raw content, done_reason)
                     content, done = answer
@@ -196,6 +196,25 @@ class FakeOllama:
     def close(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+def other_answer(schema):
+    """A second draft's answer: other choices than good_answer's, as a model asked again
+    gives once the first paths are in the model (they are not added twice)."""
+    keys = _choices(schema)
+    return {
+        "paths": [
+            {
+                "name": "Exhaust the library's memory",
+                "threat": "Denial of service of the library",
+                "damage": "The service stops answering",
+                "steps": [
+                    {"name": "Send oversized input", "exploits": keys[2]},
+                    {"name": "Keep it allocating", "exploits": keys[3]},
+                ],
+            }
+        ]
+    }
 
 
 @pytest.fixture
@@ -444,6 +463,7 @@ def test_a_draft_without_the_model_says_so(model_text):
 
 def test_a_second_draft_reuses_the_party_and_never_reuses_an_id(model_text, ollama):
     first = run_draft(model_text, ollama)
+    ollama.answers = [other_answer]
     second = run_draft(first.model_text, ollama)
     doc = yaml.safe_load(second.model_text)
     ids = [o["id"] for items in doc.values() if isinstance(items, list) for o in items]
@@ -1101,6 +1121,7 @@ def test_save_redraft_and_review_keep_every_record(model_text, ollama, tmp_path)
     first = run_draft(model_text, ollama)  # the import, as the app first drafts on it
     workspace.save_version(model_id, revision, yaml.safe_load(first.model_text), "AI proposals 1")
     revision, after_first = current()
+    ollama.answers = [other_answer]  # a second draft that proposes other paths
     second = run_draft(saved_text(), ollama)  # PyYAML's layout, as the project stores it
     workspace.save_version(model_id, revision, yaml.safe_load(second.model_text), "AI proposals 2")
     _, final = current()
@@ -2230,3 +2251,258 @@ def test_the_fitted_prompt_takes_nearly_all_the_room_and_a_retry_still_fits(max_
     many = ["a problem that goes on and on " * 20] * 50
     room = int((8192 - ai_paths.answer_tokens(max_paths)) * ai_paths.CHARS_PER_TOKEN)
     assert len(ai_paths.prompt(ctx, max_paths, many)) <= room
+
+
+# kriishnaa-18's third re-review of #303 (ad1699a) ---------------------------------------------
+
+REFUSED = (
+    "the prompt is longer than the context length currently available to the model; shorten the "
+    "prompt, adjust the context length in settings, or use a model with a longer context length"
+)
+
+
+def test_the_request_asks_ollama_not_to_cut_or_shift_the_prompt(ollama):
+    # Both default to true in Ollama, which would drop part of the prompt without a word.
+    ollama.answers = [{"ok": True}]
+    ollama.llm().chat_json("x", {"type": "object"})
+    sent = ollama.requests[-1]
+    assert (sent["truncate"], sent["shift"]) == (False, False)
+
+
+@pytest.mark.parametrize("status", [400, 500])
+def test_ollamas_refusal_of_a_long_prompt_ends_the_draft_at_once(model_text, status):
+    fake = FakeOllama([{"__status__": status, "__reply__": {"error": REFUSED}}] * 3)
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(model_text, fake)
+        assert exc.value.code == "generation_failed"
+        assert "longer than the model's context" in exc.value.message
+        assert len(fake.requests) == 1  # no retry of a prompt that would be refused again
+    finally:
+        fake.close()
+
+
+def test_gos_own_context_errors_are_not_a_full_context(ollama):
+    ollama.answers = [{"__status__": 500, "__reply__": {"error": "context canceled"}}]
+    with pytest.raises(LlmError) as exc:
+        ollama.llm().chat_json("x", {"type": "object"})
+    assert exc.value.code == "bad_answer"  # retried as any other bad answer
+
+
+def _chains(text):
+    """Each attack path's chain: (component, weakness, CAPEC) per step, from the model."""
+    doc = yaml.safe_load(text)
+    links = {}
+    for a in doc["assertions"]:
+        links.setdefault(a["subject"], {}).setdefault(a["predicate"], a["object"])
+    refs = {p["id"]: p["catalog_ref"] for p in doc.get("attack_patterns") or []}
+    return [
+        tuple(
+            (links[s]["targets_element"], links[s]["exploits"], refs[links[s]["instance_of"]])
+            for s in path["steps"]
+        )
+        for path in doc.get("attack_paths") or []
+    ]
+
+
+def test_a_path_the_model_already_has_is_not_added_again(model_text, ollama):
+    first = run_draft(model_text, ollama)
+
+    def one_old_one_new(schema):
+        return {"paths": [good_answer(schema)["paths"][0], other_answer(schema)["paths"][0]]}
+
+    ollama.answers = [one_old_one_new]
+    second = run_draft(first.model_text, ollama)
+    chains = _chains(second.model_text)
+    assert len(chains) == len(set(chains)) == 3  # the two first, and only the new one
+    assert [p["name"] for p in second.paths] == ["Exhaust the library's memory"]
+    assert any(
+        "Flood the TLS client: the same steps as attack-path:ai-flood-the-tls-client" in w
+        and "not added again" in w
+        for w in second.warnings
+    )
+
+
+def test_when_every_path_is_one_the_model_has_the_retry_asks_for_others(model_text, ollama):
+    first = run_draft(model_text, ollama)
+    ollama.answers = [good_answer, other_answer]  # the same paths again, then others
+    second = run_draft(first.model_text, ollama)
+    retry = ollama.requests[-1]["messages"][0]["content"]
+    keys = _choices(ollama.requests[-1]["format"])
+    # the retry names the repeated steps themselves: the model never saw the path's id
+    assert (
+        f"path 1 is a path the model already has ({keys[0]} -> {keys[1]}); choose other steps"
+        in retry
+    )
+    assert "attack-path:ai-" not in retry
+    assert [p["name"] for p in second.paths] == ["Exhaust the library's memory"]
+    assert second.generated_by["attempts"] == 2
+
+
+def test_a_path_a_person_rejected_is_not_proposed_again(model_text, ollama):
+    first = yaml.safe_load(run_draft(model_text, ollama).model_text)
+    first["parties"].append({"id": "party:reviewer", "name": "Reviewer", "party_kind": "person"})
+    first.setdefault("reviews", []).extend(
+        {
+            "id": f"review:no-{n}",
+            "reviews": a["id"],
+            "reviewer": "party:reviewer",
+            "review_status": "rejected",
+            "justification": "Not a believable path.",
+        }
+        for n, a in enumerate(a for a in first["assertions"] if a["predicate"] == "realizes_threat")
+    )
+    ollama.answers = [good_answer, other_answer]
+    second = run_draft(yaml.safe_dump(first, sort_keys=False), ollama)
+    assert [p["name"] for p in second.paths] == ["Exhaust the library's memory"]
+
+
+def test_checking_and_writing_past_the_deadline_is_a_timeout_not_a_success(
+    monkeypatch, model_text, ollama
+):
+    import time
+
+    real = propose.propose
+
+    def slow(*args, **kwargs):  # checking the proposals outlasts the draft's time
+        time.sleep(1.6)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(propose, "propose", slow)
+    with pytest.raises(ai_paths.AiError) as exc:
+        ai_paths.draft(model_text, llm=ollama.llm(), catalogs=CATALOGS, seconds=1.5)
+    assert exc.value.code == "generation_timeout"
+
+
+def test_the_answer_must_come_early_enough_to_check_and_write_it(model_text, ollama):
+    import time
+
+    llm = ollama.llm()
+    real = llm.chat_json
+    asked = []
+
+    def watching(*args, **kwargs):
+        asked.append(kwargs["deadline"])
+        return real(*args, **kwargs)
+
+    llm.chat_json = watching
+    started = time.monotonic()
+    ai_paths.draft(model_text, llm=llm, catalogs=CATALOGS, seconds=60)
+    # a second or so kept back for checking and writing, never more than a tenth: bounds from
+    # the draft's start, not its end, so a slow machine cannot hide a missing reserve
+    assert started + 60 - 6.0 - 0.5 <= asked[0] <= started + 60 - 1.0 + 0.25
+
+
+# The review of these fixes, before they went up ---------------------------------------------------
+
+
+def test_a_dropped_paths_warnings_go_with_it(model_text, ollama):
+    first = run_draft(model_text, ollama)
+
+    def repeated_one_pattern_and_new(schema):  # good_answer's second path uses one pattern
+        return {"paths": [good_answer(schema)["paths"][1], other_answer(schema)["paths"][0]]}
+
+    ollama.answers = [repeated_one_pattern_and_new]
+    second = run_draft(first.model_text, ollama)
+    assert [p["name"] for p in second.paths] == ["Exhaust the library's memory"]
+    assert not any("every step uses one pattern" in w for w in second.warnings)
+    assert any("Overflow to code execution: the same steps as" in w for w in second.warnings)
+
+
+def _with_links(doc, step, predicate, objects, rejected_first):
+    """`doc` with `step`'s `predicate` links replaced by one per object, the first rejected by
+    a person, listed in the file first or last."""
+    doc = copy.deepcopy(doc)
+    doc["assertions"] = [
+        a for a in doc["assertions"] if not (a["subject"] == step and a["predicate"] == predicate)
+    ]
+    links = [
+        {"id": f"assertion:link-{n}", "subject": step, "predicate": predicate, "object": o}
+        for n, o in enumerate(objects)
+    ]
+    doc["assertions"] += links if rejected_first else links[::-1]
+    doc["parties"].append({"id": "party:reviewer", "name": "Reviewer", "party_kind": "person"})
+    doc.setdefault("reviews", []).append(
+        {
+            "id": "review:wrong-component",
+            "reviews": links[0]["id"],
+            "reviewer": "party:reviewer",
+            "review_status": "rejected",
+            "justification": "The wrong component.",
+        }
+    )
+    return doc
+
+
+@pytest.mark.parametrize("rejected_first", [True, False])
+def test_a_corrected_step_keeps_the_path_known_in_both_forms(model_text, ollama, rejected_first):
+    # A person rejects a step's component and links the right one: the path is the model's in
+    # either form, whatever order the file lists the two links in.
+    doc = yaml.safe_load(run_draft(model_text, ollama).model_text)
+    path = next(p for p in doc["attack_paths"] if p["id"] == "attack-path:ai-flood-the-tls-client")
+    step = path["steps"][0]
+    old = next(
+        a["object"]
+        for a in doc["assertions"]
+        if a["subject"] == step and a["predicate"] == "targets_element"
+    )
+    other = next(c["id"] for c in doc["components"] if c["id"] != old)
+    chains = ai_paths._existing_paths(
+        _with_links(doc, step, "targets_element", [old, other], rejected_first)
+    )
+    as_drafted = next(
+        chain for chain, pid in chains.items() if pid == path["id"] and chain[0][0] == old
+    )
+    corrected = (other, *as_drafted[0][1:])
+    assert chains.get(as_drafted) == path["id"]
+    assert chains.get((corrected, *as_drafted[1:])) == path["id"]
+
+
+def test_a_path_whose_step_links_a_person_rejected_is_not_proposed_again(model_text, ollama):
+    first = yaml.safe_load(run_draft(model_text, ollama).model_text)
+    first["parties"].append({"id": "party:reviewer", "name": "Reviewer", "party_kind": "person"})
+    first.setdefault("reviews", []).extend(
+        {
+            "id": f"review:step-{n}",
+            "reviews": a["id"],
+            "reviewer": "party:reviewer",
+            "review_status": "rejected",
+            "justification": "Not this component.",
+        }
+        for n, a in enumerate(a for a in first["assertions"] if a["predicate"] == "targets_element")
+    )
+    ollama.answers = [good_answer, other_answer]  # the rejected paths again, then another
+    second = run_draft(yaml.safe_dump(first, sort_keys=False), ollama)
+    assert [p["name"] for p in second.paths] == ["Exhaust the library's memory"]
+
+
+def test_the_deadline_holds_through_the_result_s_summary(monkeypatch, model_text, ollama):
+    import time
+
+    real = ai_paths._path_summary
+
+    def slow(*args, **kwargs):
+        time.sleep(1.6)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ai_paths, "_path_summary", slow)
+    with pytest.raises(ai_paths.AiError) as exc:
+        ai_paths.draft(model_text, llm=ollama.llm(), catalogs=CATALOGS, seconds=1.5)
+    assert exc.value.code == "generation_timeout"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "request (9123 tokens) exceeds the available context size (8192 tokens), try increasing it",
+        "requested context size too large for model",
+    ],
+)
+def test_llama_servers_context_refusals_end_the_draft_too(model_text, said):
+    fake = FakeOllama([{"__status__": 500, "__reply__": {"error": said}}] * 3)
+    try:
+        with pytest.raises(ai_paths.AiError) as exc:
+            run_draft(model_text, fake)
+        assert exc.value.code == "generation_failed" and len(fake.requests) == 1
+    finally:
+        fake.close()

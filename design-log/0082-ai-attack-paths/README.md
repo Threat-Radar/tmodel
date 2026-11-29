@@ -4,9 +4,9 @@ id: DL-0082
 title: "AI-proposed attack paths: a local LLM drafts attack paths for an imported model, as proposals (#302)"
 type: process
 status: draft
-version: "0.3.0"
+version: "0.3.1"
 date: "2026-11-27"
-updated: "2026-11-28"
+updated: "2026-11-29"
 record: DL-0082
 human_owner: Clovier
 bears_on: [DEC-001a]
@@ -326,10 +326,70 @@ weaknesses come first; alpine is not trimmed; the headings name the stand-in rel
 the answer's room reaches Ollama; a retry's problems are bounded. The app's contract
 changes only in `generated_by.prompt`.
 
+## kriishnaa-18's third re-review, of `ad1699a` (2026-11-29)
+
+kriishnaa-18 confirmed the earlier findings fixed, called the evidence ordering
+appropriate for the MVP (incremental generation stays backlog work) and the frontend
+largely compatible, and found three smaller points. Each was reproduced on `ad1699a`
+first, with a script against the stand-in Ollama:
+
+1. **A second draft added the same paths again.** On the first draft's result, the same
+   prompt (the facts do not change) gave the same answer, written under new ids
+   (`attack-path:ai-flood-the-tls-client-2`): 4 paths, 2 chains. Now a path whose chain
+   the model already has (each step's targeted component, exploited weakness and
+   pattern, in order, read from the model's Assertions whatever their review state) is
+   not added again, and the warnings name it; a path a person rejected is not proposed
+   again either. When every path is one the model has, the answer fails the checks, so
+   the retry asks for different paths, naming the ones the model has.
+2. **Ollama could cut the prompt without a word, and its refusal was retried.** Ollama's
+   `truncate` and `shift` default to true (its `api/types.go`: they truncate the chat
+   history if the prompt exceeds the context, and shift it "when hitting the context
+   length limit instead of erroring"), so a prompt past the context would lose part of
+   its evidence silently. The request now sends both false, so Ollama refuses instead,
+   with "the prompt is longer than the context length currently available to the model"
+   (the text in Ollama 0.40.19's binary). That refusal was a bad answer, tried 3 times;
+   it is now `context_full`, ended at once, whatever the status. Go's own "context
+   canceled" and "context deadline exceeded" are not read as one.
+3. **The result could succeed after the deadline.** The checks and the writing after the
+   last answer were outside it: with checking slowed to 2.2 s, a 2-second draft returned
+   success after 2.5 s. Now the deadline is checked after each, so a late draft is
+   `generation_timeout`, and the answer must come early enough to leave time for them:
+   twice what `check_model` took (its dry run of writing included), plus a second, but at
+   most a tenth of the time (on Juice Shop the checks and the writing take about 1.2 s).
+
+Tests: one or more for each, 9 in all; on `ad1699a` 8 fail, and the ninth is a control
+(Go's "context canceled" stays a bad answer, as it should on both).
+
+Before this went up, a review agent was asked what these fixes still missed. It found no
+serious defect, and four small ones, all fixed here with a test:
+
+- **A dropped path's warnings stayed** ("every step uses one pattern" for a path not in the
+  result): the warnings are now those of the paths kept.
+- **Only the first link of a kind counted,** so the answer depended on the order of the
+  file's Assertions, and a corrected step (one link rejected, the right one added) was known
+  only in one form. Each step now gives a chain for every link of each kind, so the path is
+  known in every form it has had, in any order. A test also holds that a path whose step
+  links a person rejected is still not proposed again; reading only the links no one
+  rejected failed no test before.
+- **The reserve's test** read its bound after the draft, so a slow machine could hide a
+  missing reserve; it now reads it from the draft's start.
+- **The last deadline check** came before the result's summary and the temporary file's
+  removal; it now comes after both, and the docs no longer promise more than that (the
+  route's sending of the answer comes after it).
+
+It also found the retry's problems naming a path id the model never saw; they now name the
+repeated steps' choices. And two more refusals Ollama can pass on, llama-server's "request
+(N tokens) exceeds the available context size" and "requested context size too large for
+model", now end the draft at once like the others. Against the code it reviewed, 7 of these
+9 tests fail; the other 2 (the reserve, and rejected step links) each fail when their own
+part is removed. Two
+earlier tests drafted twice with the same stand-in answer and relied on the copies; they
+now give the second draft other paths, as a real second draft must.
+
 ## How it was checked
 
-- **Tests:** `tests/test_ai_paths.py`, 164 passed. The engine suite with Python 3.13 and no
-  pyoxigraph, on main with #297 and #304: 1571 passed, 17 skipped, with
+- **Tests:** `tests/test_ai_paths.py`, 180 passed. The engine suite with Python 3.13 and no
+  pyoxigraph, on main with #297 and #304: 1587 passed, 17 skipped, with
   `tests/test_store.py` and `tests/test_store_library.py` left out, as both need
   pyoxigraph (CI installs it). `ruff format --check` and `ruff check` pass on every file this
   change touches; the 7 `ruff check` findings left are main's (`model_graph.py`,
@@ -374,6 +434,8 @@ changes only in `generated_by.prompt`.
   `qwen3.5:9b` download, and had `gpt-oss` removed after the freeze ("yes remove gpt-oss").
 
 - Clovier, 2026-11-28: "start on 303 fix", after kriishnaa-18's re-review of `14de86c`.
+- Clovier, 2026-11-29: "303 was just reviewed", then "continue". These fixes are Claude
+  Code's draft until the pull request review accepts them.
 - Clovier, 2026-11-28: the real run on alpine with Ollama 0.40.19 ("yes go ahead"), the
   Juice Shop SBOM, scan and import ("yes run the syft on the image…"), and "start on the
   ranking fix in 303, and the 4.21 heading", after the Juice Shop prompt did not fit.
@@ -423,6 +485,8 @@ them.
 - **Questions and answers** from the same model, only from records the engine looks up.
 - **A smaller model** for 8 GB Macs.
 - **Names that are only "Path 1":** refuse them as a problem, so a retry names the path.
+- **Telling the model which paths it already has,** so a second draft does not spend a
+  run repeating them before the retry asks for others.
 - **A leaner prompt:** a CVE that several components share repeats its description for
   each (Juice Shop's Debian libraries), and one weakness can take many choices (CWE-787
   has 56 of Juice Shop's 199); naming a CVE once and spreading the choices over more

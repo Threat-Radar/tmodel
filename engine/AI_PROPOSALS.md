@@ -107,13 +107,13 @@ however its `catalog_ref` is written (`capec-125`). Then save `model_text` as th
 |---|---|---|
 | 422 | `validation_error` | no `model_text`, not YAML, not a model, too large, an unknown field, or a bad `max_paths` |
 | 422 | `nothing_to_draft` | no component has a weakness the CWE release relates to a CAPEC pattern |
-| 422 | `generation_failed` | the model's answers failed the checks three times; `problems` says why |
+| 422 | `generation_failed` | the model's answers failed the checks three times, or the prompt did not fit the model's context (by Ollama's count or its refusal), which is not tried again; `problems` says why |
 | 403 | `permission_denied` | a foreign Host or Origin |
 | 404 | `not_found` | another `/ai/` path |
 | 503 | `not_enabled` | the engine started without `--enable-ai` |
 | 503 | `ai_unavailable` | Ollama is not running, the model is missing, not on this Mac (`model_not_local`) or without a digest (`model_unverified`), so no prompt was sent; or the model changed while the draft ran (`model_changed`), so its answer is not used. `problems` and `setup` say which |
 | 503 | `busy` | another draft is running; one runs at a time |
-| 504 | `generation_timeout` | the draft did not finish within five minutes, all its attempts together |
+| 504 | `generation_timeout` | the draft did not finish within five minutes, all its attempts together and the checks, writing and summary of the result included; only the route's sending of its answer comes after the last check |
 | 500 | `internal_error` | anything else; the answer never holds a path or a traceback |
 
 ## What a draft adds to the model
@@ -145,7 +145,14 @@ project version, which PyYAML writes with lists flush left, JSON, or flow lists)
 written again from its records, with the comments the file starts with. That rewrite
 drops comments further down and writes values in PyYAML's spelling (`yes` as `true`,
 `0123` as `83`), which read as the same values, as a saved project version already does.
-Drafting again on a saved version keeps both drafts' records, and no id is used twice.
+Drafting again on a saved version keeps both drafts' records, and no id is used twice. A
+path the model already has is not added again: one whose steps target the same
+components, exploit the same weaknesses and use the same patterns, in the same order,
+whatever its review state, so a path a person rejected is not proposed again either.
+`warnings` names each one left out; when every path drafted is one the model has, the
+engine asks the model again, naming the steps it repeated, as for any answer that fails
+the checks. A step with more than one link of a kind (a person rejected one and linked the
+right one) makes the path known in every form it has had.
 
 Before any prompt, the model is checked: its collections must be lists of objects with
 ids, it must pass the checks a proposal must pass (otherwise every answer would be
@@ -165,8 +172,11 @@ sent to Ollama.
   then how many CVEs show the weakness in the component, and `warnings` says how many
   pairs were left out. Juice Shop's import (559 components, 115 CVEs) keeps 27 of 105 for
   3 paths, and 17 for 10, whose answer needs more room; alpine's is trimmed only for 7 or
-  more paths (14 of 16). If Ollama's own count shows the context filled anyway, the draft
-  ends at once as `generation_failed`, rather than trying the same prompt again.
+  more paths (14 of 16). The request turns off Ollama's `truncate` and `shift`, which are
+  on by default and would cut a prompt that does not fit, or drop its start once the
+  context fills, without a word: Ollama refuses instead. That refusal, or Ollama's own
+  count showing the context filled, ends the draft at once as `generation_failed`, rather
+  than trying the same prompt again.
   No CVE severity is used: a Vulnerability has none in the object model (DEC-003, the
   risk metric, is open). The prompt names the CWE and CAPEC releases the engine serves.
 - A component with no vulnerability linked to a weakness, or a weakness that the CWE

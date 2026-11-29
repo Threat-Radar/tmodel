@@ -26,6 +26,7 @@ Nothing here writes a file; the caller saves the text (a project's next version)
 
 from __future__ import annotations
 
+import itertools
 import re
 import tempfile
 import time
@@ -46,6 +47,7 @@ MAX_PATHS = 10
 DEFAULT_PATHS = 3
 MAX_CHOICES = 400  # bounds the prompt and the schema
 MAX_ATTEMPTS = 3
+MAX_CHAINS_PER_PATH = 64  # a path's chains, when a step has more than one link of a kind
 DRAFT_SECONDS = 300.0  # the whole draft, every attempt: AI_PROPOSALS.md's five minutes
 MAX_MODEL_BYTES = 4 * 1024 * 1024
 PARENT_LEVELS = 2
@@ -910,6 +912,72 @@ def _path_summary(record: Mapping[str, Any], doc: Mapping[str, Any]) -> list[dic
     return out
 
 
+def _existing_paths(doc: Mapping[str, Any]) -> dict[tuple[tuple[str, str, str], ...], str]:
+    """The model's attack paths by their chain, each step's targeted component, exploited
+    weakness and pattern's CAPEC id in order, from its Assertions, whatever their review
+    state: a draft never adds a path the model already has, nor one a person rejected
+    (kriishnaa-18's third re-review). A path whose chain is not whole cannot be a draft's.
+
+    A step with more than one link of a kind, such as one a person rejected and the one
+    that corrects it, gives a chain for each, so the path is known in every form it has
+    had, whatever order the file lists its links in (the review of these fixes)."""
+    links: dict[str, dict[str, list[str]]] = {}
+    for a in doc.get("assertions") or []:
+        if isinstance(a, dict) and isinstance(a.get("subject"), str):
+            if isinstance(a.get("predicate"), str) and isinstance(a.get("object"), str):
+                found = links.setdefault(a["subject"], {}).setdefault(a["predicate"], [])
+                if a["object"] not in found:
+                    found.append(a["object"])
+    refs = {
+        p["id"]: _capec_ref(p.get("catalog_ref"))
+        for p in doc.get("attack_patterns") or []
+        if isinstance(p, dict) and isinstance(p.get("id"), str)
+    }
+    chains: dict[tuple[tuple[str, str, str], ...], str] = {}
+    for path in doc.get("attack_paths") or []:
+        steps = path.get("steps") if isinstance(path, dict) else None
+        if not isinstance(steps, list) or not steps:
+            continue
+        forms: list[list[tuple[str, str, str]]] = []  # each step's (component, weakness, CAPEC)s
+        for step in steps:
+            found = links.get(step, {}) if isinstance(step, str) else {}
+            patterns = [r for r in (refs.get(o) for o in found.get("instance_of", [])) if r]
+            parts = (found.get("targets_element", []), found.get("exploits", []), patterns)
+            if not all(parts):
+                break
+            forms.append(list(itertools.product(*parts)))
+        else:
+            for chain in itertools.islice(itertools.product(*forms), MAX_CHAINS_PER_PATH):
+                chains.setdefault(chain, str(path.get("id")))
+    return chains
+
+
+def _without_existing(
+    answer: Mapping[str, Any], ctx: Context, existing: Mapping[tuple[Any, ...], str]
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """(the answer without the paths the model already has, a warning for each left out,
+    and, when none is left, the problems a retry is asked to fix)."""
+    kept, warnings, problems = [], [], []
+    for n, path in enumerate(answer["paths"], 1):
+        chain = tuple(
+            (choice.component, choice.weakness, choice.capec)
+            for choice in (ctx.choices[step["exploits"]] for step in path["steps"])
+        )
+        known = existing.get(chain)
+        if known is None:
+            kept.append(path)
+            continue
+        warnings.append(
+            f"{_one_line(path.get('name'), 80)}: the same steps as {known}, which the model "
+            "already has, so it is not added again."
+        )
+        steps = " -> ".join(step["exploits"] for step in path["steps"])
+        problems.append(  # the choices themselves: the model never saw the path's id
+            f"path {n} is a path the model already has ({steps}); choose other steps"
+        )
+    return {**answer, "paths": kept}, warnings, [] if kept else problems
+
+
 def _late(seconds: float) -> str:
     within = f"{seconds / 60:g} minutes" if seconds % 60 == 0 else f"{seconds:g} s"
     return f"The draft did not finish within {within}."
@@ -943,7 +1011,13 @@ def draft(
         raise AiError("validation_error", "The model is not YAML.") from exc
     if not isinstance(doc, dict):
         raise AiError("validation_error", "The model is not a mapping of collections.")
+    checked = time.monotonic()
     check_model(model_text, doc)  # before any prompt: what would fail anyway fails now
+    # The answer must come early enough to check and write it in by the deadline: twice what
+    # the check's dry run of writing took, and a second, but never more than a tenth of
+    # the time (kriishnaa-18's third re-review: the deadline holds through completion).
+    answer_by = deadline - min(2 * (time.monotonic() - checked) + 1.0, 0.1 * seconds)
+    existing = _existing_paths(doc)
     llm = llm or Ollama()
     catalogs = catalogs or Catalogs()
     try:
@@ -958,9 +1032,9 @@ def draft(
             "No component in this model has a weakness the CWE release relates to a CAPEC "
             "pattern, so there is nothing to draft from.",
         )
-    status = llm.status(deadline)
+    status = llm.status(answer_by)
     if not status["ready"]:
-        if time.monotonic() >= deadline:
+        if time.monotonic() >= answer_by:
             raise AiError("generation_timeout", _late(seconds))
         reason = status["reason"]
         message = READY_MESSAGES[reason].format(model=llm.model, url=llm.url)
@@ -973,7 +1047,7 @@ def draft(
         target = Path(tmp) / "model.yaml"  # a threat model's name: not sdl-
         target.write_text(model_text, encoding="utf-8")
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= answer_by:
                 raise AiError("generation_timeout", _late(seconds))
             try:
                 answer, stats = llm.chat_json(
@@ -981,7 +1055,7 @@ def draft(
                     schema,
                     answer_tokens=answer_tokens(max_paths),
                     digest=digest,
-                    deadline=deadline,
+                    deadline=answer_by,
                 )
             except LlmError as exc:
                 if exc.code == "generation_timeout":
@@ -996,15 +1070,20 @@ def draft(
             problems, warnings = check_answer(answer, ctx, max_paths)
             if problems:
                 continue
+            answer, repeated, problems = _without_existing(answer, ctx, existing)
+            if problems:  # every path is one the model has: ask for different ones
+                continue
+            warnings = check_answer(answer, ctx, max_paths)[1] + repeated  # the kept paths' only
             patch = to_patch(answer, ctx, doc, model=llm.model, digest=digest, target=target.name)
             try:
                 record = propose.propose(patch, target, {}, now=now, write=False)
             except propose.ProposalError as exc:
                 problems = [line.strip() for line in str(exc).splitlines()[1:] or [str(exc)]]
                 continue
-            text = merged_text(model_text, doc, record)
-            return Draft(
-                model_text=text,
+            if time.monotonic() >= deadline:  # no more work once the time is up
+                raise AiError("generation_timeout", _late(seconds))
+            drafted = Draft(
+                model_text=merged_text(model_text, doc, record),
                 patch=patch,
                 record=record,
                 paths=_path_summary(record, doc),
@@ -1017,8 +1096,18 @@ def draft(
                     "attempts": attempt,
                 },
             )
-    raise AiError(
-        "generation_failed",
-        f"The model's answers failed the checks {MAX_ATTEMPTS} times.",
-        problems,
-    )
+            break
+        else:
+            drafted = None
+    # After the result is built and the temporary file is gone: a draft that finished past
+    # its deadline is a timeout, never a success (the review of these fixes). Only the
+    # route's writing of the answer comes after this.
+    if drafted is not None and time.monotonic() >= deadline:
+        raise AiError("generation_timeout", _late(seconds))
+    if drafted is None:
+        raise AiError(
+            "generation_failed",
+            f"The model's answers failed the checks {MAX_ATTEMPTS} times.",
+            problems,
+        )
+    return drafted

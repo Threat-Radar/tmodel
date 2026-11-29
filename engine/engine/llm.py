@@ -54,6 +54,17 @@ DEFAULT_ANSWER = 4096  # tokens the answer may use
 STATUS_TIMEOUT_S = 3.0
 MIN_LOCAL_BYTES = 1024 * 1024  # a model's weights; a cloud model's local entry has none
 MAX_ANSWER_BYTES = 16 * 1024 * 1024  # far above any answer of 4,096 tokens: not Ollama's
+# How Ollama says a prompt does not fit, as its own error text does ("the prompt is longer
+# than the context length currently available to the model; ..."): never "context
+# canceled" or "context deadline exceeded", which are Go's and mean something else.
+CONTEXT_REFUSED = (
+    "context length",
+    "context limit",
+    "context window",
+    "exceeds the context",
+    "exceeds the available context",  # llama-server's "request (N tokens) exceeds the ..."
+    "context size too large",  # "requested context size too large for model"
+)
 DIGEST = re.compile(r"(?:sha256:)?([0-9a-f]{64})")  # how Ollama's list gives a model's
 SETUP_STEPS = (
     "Install Ollama from https://ollama.com/download and open it.",
@@ -239,6 +250,12 @@ class Ollama:
             detail = raw[:300].decode("utf-8", "replace")
             if response.status == 404 and "not found" in detail:
                 raise LlmError("model_missing", f"Ollama has no model {self.model!r}.")
+            if any(words in detail.lower() for words in CONTEXT_REFUSED):
+                raise LlmError(  # the same prompt again would be refused again
+                    "context_full",
+                    f"Ollama refused the prompt as longer than the model's context "
+                    f"({response.status}: {detail}).",
+                )
             raise LlmError("bad_answer", f"Ollama answered {response.status}: {detail}")
         try:
             answer = json.loads(raw)
@@ -348,6 +365,11 @@ class Ollama:
             "think": False,
             "format": schema,
             "keep_alive": self.keep_alive,
+            # Both default to true in Ollama: a prompt longer than the context would be cut,
+            # and a full context shifted, dropping the start of the prompt, without a word
+            # (kriishnaa-18's third re-review). Off, Ollama refuses instead (context_full).
+            "truncate": False,
+            "shift": False,
             "options": {
                 "temperature": 0,
                 "seed": seed,
