@@ -13,6 +13,8 @@
 
 import contract from "../../../engine/examples/human-review/contract.json";
 import revisions from "./fixtures/human-review-revisions.json";
+import type { ProposalSource } from "./ai-client";
+import { ProposalSaveError } from "./ai-persistence";
 import type { HostProjectStep, ProjectHost } from "./project-host";
 import type { ReviewSessionSource } from "./review-client";
 import { EngineProjectWorkspace, WorkspaceClient } from "./project-workspace";
@@ -25,13 +27,21 @@ export const MOCK_ENGINE_BASE = "https://review-mock.invalid/";
 const CONTRACT_MODEL = "local:one";
 const FILE_DIGEST = "sha256:fedede9403741ecde657609801c84f6ef919a376ac74479408d88b801a77cd9f";
 
+export interface MockProposalReplay {
+  sourceText: string;
+  generatedText: string;
+  views(saved: boolean, projectId: string, revision: string): unknown;
+  context(threatId: string, routeId: string, projectId: string, revision: string): unknown;
+}
+
 interface MockVersion {
   number: number | null;
   version: string;
   description: string | null;
   created_at: string;
   /** Which contract revision this version answers with (r1 before a save, r2 after). */
-  data: "r1" | "r2";
+  data: "r1" | "r2" | "ai-source" | "ai-draft";
+  modelText?: string;
 }
 
 interface MockModel {
@@ -81,7 +91,7 @@ export class MockProjectBackend {
   private counter = 0;
   private clock = Date.parse("2026-11-27T12:00:00Z");
 
-  constructor(private readonly options: { cancelPickers?: boolean } = {}) {
+  constructor(private readonly options: { cancelPickers?: boolean; proposals?: MockProposalReplay } = {}) {
     this.host = {
       session: () => MOCK_TOKEN,
       hostProjectStep: (step) => this.hostStep(step),
@@ -99,7 +109,10 @@ export class MockProjectBackend {
     if (this.options.cancelPickers) return null;
     if (step.kind === "open-project") {
       const project = [...this.models.values()].find((model) => model.kind === "project");
-      return project?.model_id ?? this.create("Example Threat Model", "workspace-example.yaml");
+      const replay = this.options.proposals;
+      return project?.model_id ?? (replay
+        ? this.create("Example Service", "synthetic-import.yaml", replay.sourceText)
+        : this.create("Example Threat Model", "workspace-example.yaml"));
     }
     if (step.kind === "open-file") {
       const model_id = this.id("file");
@@ -112,14 +125,16 @@ export class MockProjectBackend {
     const from = step.from;
     if ("source_file" in from) return this.create(from.source_file.replace(/\.ya?ml$/, ""), from.source_file);
     if ("model_id" in from) return this.create(this.models.get(from.model_id)?.name.replace(/\.ya?ml$/, "") ?? "Project", this.models.get(from.model_id)?.name ?? "model");
-    return this.create(from.name, `${from.name}.yaml`);
+    return this.create(from.name, `${from.name}.yaml`, from.model_text);
   }
 
-  private create(name: string, source: string): string {
+  private create(name: string, source: string, text?: string): string {
+    const aiSource = text !== undefined && text === this.options.proposals?.sourceText;
     const model_id = this.id("project");
     this.models.set(model_id, {
       model_id, kind: "project", name: `${name} (mock project)`, editable: true,
-      versions: [{ number: 1, version: "v001", description: `Initial model, copied from ${source}`, created_at: this.tick(), data: "r1" }],
+      versions: [{ number: 1, version: "v001", description: `Initial model, copied from ${source}`, created_at: this.tick(),
+        data: aiSource ? "ai-source" : "r1", modelText: aiSource ? text : undefined }],
     });
     return model_id;
   }
@@ -172,7 +187,7 @@ export class MockProjectBackend {
         model_id: model.model_id,
         revision: current.version,
         current_revision: current.version,
-        versions: model.versions.map(({ data: _data, ...version }) => ({ ...version, parent_version: null, sha256: FILE_DIGEST.slice(7), summary: null })),
+        versions: model.versions.map(({ data: _data, modelText: _text, ...version }) => ({ ...version, parent_version: null, sha256: FILE_DIGEST.slice(7), summary: null })),
       });
     }
     return error(404, "not_found", "Unknown operation.");
@@ -195,6 +210,9 @@ export class MockProjectBackend {
   private refresh(model: MockModel, body: Record<string, string>): Response {
     const version = model.versions.find((candidate) => candidate.version === body.revision);
     if (!version) return error(404, "not_found", "Model revision not found.");
+    if (version.data === "ai-source" || version.data === "ai-draft") {
+      return json(200, this.options.proposals!.views(version.data === "ai-draft", model.model_id, version.version));
+    }
     const answer = version.data === "r1" ? revisions.refresh_r1.response : contract.save.response;
     return json(200, retag(answer, model.model_id, version.version));
   }
@@ -202,6 +220,11 @@ export class MockProjectBackend {
   private context(model: MockModel, body: Record<string, string>): Response {
     const version = model.versions.find((candidate) => candidate.version === body.revision);
     if (!version) return error(404, "not_found", "Model revision not found.");
+    if (version.data === "ai-draft") {
+      const context = this.options.proposals!.context(body.threat_id, body.route_id, model.model_id, version.version);
+      if (context) return json(200, context);
+      return error(422, "validation_error", "This route does not belong to the selected threat and revision.");
+    }
     const answer = version.data === "r1" ? contract.context.response : revisions.context_r2.response;
     if (body.route_id !== answer.route.id || body.threat_id !== answer.threat.id) {
       return error(422, "validation_error", "This route does not belong to the selected threat and revision.", { fields: [{ field: "route_id", message: "This route does not belong to the selected threat and revision." }] });
@@ -220,11 +243,36 @@ export class MockProjectBackend {
     if (body.expected_revision !== current.version) {
       return error(409, "revision_conflict", "A newer version was saved. Reload before retrying.", { current_revision: current.version });
     }
+    if (current.data === "ai-source" || current.data === "ai-draft") {
+      return error(403, "permission_denied", "This development replay supports viewing the proposal review context.");
+    }
     const number = model.versions.length + 1;
     const version = `v${String(number).padStart(3, "0")}`;
     // #289's commit stores no description or summary yet (MODEL_WORKSPACE.md).
     model.versions.push({ number, version, description: null, created_at: this.tick(), data: "r2" });
     return json(200, retag(contract.save.response, model.model_id, version));
+  }
+
+  proposalModel(source: ProposalSource): string | undefined {
+    const model = this.models.get(source.projectId);
+    const current = this.current(model);
+    return model?.editable && current?.version === source.revision ? current.modelText : undefined;
+  }
+
+  appendProposalVersion(source: ProposalSource, modelText: string): string {
+    const model = this.models.get(source.projectId);
+    const current = this.current(model);
+    if (!model?.editable || current?.version !== source.revision) {
+      throw new ProposalSaveError("conflict", "The source revision is no longer current.");
+    }
+    if (current.modelText !== this.options.proposals?.sourceText || modelText !== this.options.proposals?.generatedText) {
+      throw new ProposalSaveError("refused", "The sample draft does not belong to this model version.");
+    }
+    const number = model.versions.length + 1;
+    const version = `v${String(number).padStart(3, "0")}`;
+    model.versions.push({ number, version, description: "AI proposals (development mock)",
+      created_at: this.tick(), data: "ai-draft", modelText });
+    return version;
   }
 
   /** Adds a version as if another window saved it, for conflict demonstrations and tests. */

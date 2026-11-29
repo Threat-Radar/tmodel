@@ -202,3 +202,13 @@ and `product` and `suggested_name` are the values the route's contract example g
 this image. The importer is not on this branch, so no test here regenerates them. The model
 texts were made again from #268's 55a5f40, whose ids end in 16 hex digits of their keys'
 SHA-256 where they had 8; nothing else in them changed.
+
+## AI proposal replay
+
+`ai-proposals-contract.json` is a byte-for-byte copy from #303 at
+`14de86ca72f74b3eb9be6fdbdaf597ba5be9ff91`. Its example is synthetic.
+`ai-proposals-revisions.json` projects that example through the existing #289
+review service in the #296 base. The generator is
+`apps/desktop/scripts/render-ai-proposal-revisions.py`. See
+[DL-0084](../../../../design-log/0084-ai-proposals-frontend/README.md) for the
+development opt-in, provenance and handoff requirements.

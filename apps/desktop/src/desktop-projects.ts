@@ -7,6 +7,12 @@
 // before, apart from the home page saying so. A Vite development server can use
 // the shared-example mock (?projectSource=mock) to try the screens.
 
+import { sameProposalSource, type AiClient } from "./ai-client";
+import { AiProposalController } from "./ai-controller";
+import { AiProposalPanel } from "./ai-panel";
+import { aiMockRequested, createAiMock, mockProposalReplay } from "./ai-mock";
+import type { ProposalPersistence } from "./ai-persistence";
+import aiStyles from "./ai-panel.css?inline";
 import type { AppNavigation, AppView } from "./app-navigation";
 import { HomeEntryPoints, type HomeActions } from "./home-entry";
 import type { ModelListResponse, ModelSummary } from "./model-types";
@@ -64,6 +70,20 @@ export class ProjectAttackPathView extends AttackPathView {
     super.showPath(pathId);
     this.onPathShown?.(this.currentPathId);
   }
+
+  /** Review mode changes the canvas dimensions. Fit once the destination layout is active. */
+  revealSavedPath(pathId: string, isCurrent: () => boolean): void {
+    const { canvas, select, summary } = this.elements;
+    canvas.ownerDocument.defaultView?.requestAnimationFrame(() => {
+      if (!isCurrent()) return;
+      this.showPath(pathId);
+      select.focus({ preventScroll: true });
+      // The workspace scrolls in stacked layouts. Wide layouts scroll its columns.
+      for (const container of [canvas.closest<HTMLElement>(".path-workspace"), canvas.parentElement, summary.parentElement]) {
+        if (container) container.scrollTop = 0;
+      }
+    });
+  }
 }
 
 export interface ProjectBackend {
@@ -73,6 +93,7 @@ export interface ProjectBackend {
   engineBase?: string;
   fetch?: typeof fetch;
   mock: boolean;
+  ai?: { client: AiClient; persistence?: ProposalPersistence };
   /** Settles once the host has said whether it offers projects. */
   ready: Promise<void>;
 }
@@ -86,8 +107,10 @@ export interface ProjectBackend {
  */
 export function projectBackend(parameters: URLSearchParams): ProjectBackend {
   if (import.meta.env.DEV && parameters.get("projectSource") === "mock") {
-    const mock = new MockProjectBackend();
-    return { workspace: mock.workspace, session: MOCK_SESSION, engineBase: MOCK_ENGINE_BASE, fetch: mock.fetch, mock: true, ready: Promise.resolve() };
+    const aiDemo = aiMockRequested(parameters);
+    const mock = new MockProjectBackend({ proposals: aiDemo ? mockProposalReplay : undefined });
+    return { workspace: mock.workspace, session: MOCK_SESSION, engineBase: MOCK_ENGINE_BASE, fetch: mock.fetch,
+      mock: true, ready: Promise.resolve(), ai: aiDemo ? createAiMock(mock) : undefined };
   }
   const host = new ProjectHostHolder();
   const session: ReviewSessionSource = {
@@ -126,7 +149,7 @@ export class DesktopProjects {
   constructor(private readonly options: DesktopProjectsOptions) {
     const { documentRoot, backend } = options;
     const style = documentRoot.createElement("style");
-    style.textContent = projectStyles;
+    style.textContent = projectStyles + aiStyles;
     documentRoot.head.append(style);
     const client = new ReviewApiClient(backend.session, backend.engineBase, backend.fetch);
     const projectActions = documentRoot.createElement("div");
@@ -190,6 +213,42 @@ export class DesktopProjects {
     side.className = "path-side";
     options.pathSummary.replaceWith(side);
     side.append(options.pathSummary, this.workbench.element);
+    const toolbar = options.workspace.querySelector(".path-view-toolbar");
+    if (toolbar) {
+      const ai = new AiProposalController({
+        changed: (state) => panel.render(state),
+        reloadCurrent: async (source) => {
+          const target = this.controller.target();
+          if (!target || !sameProposalSource({ projectId: target.projectId, revision: target.version.id }, source)) return false;
+          return !!await this.controller.refreshVersions(true);
+        },
+        showSaved: async (source, revision, pathIds) => {
+          if (!await this.controller.openProposalVersion(source, revision)) return false;
+          const saved = this.controller.target();
+          const pathId = pathIds.find((id) => saved?.report.attackPaths.some((path) => path.id === id));
+          const message = backend.mock ? "Mock version saved in memory." : "Proposal version saved.";
+          this.controller.showProposalSaveNotice(pathId ? message : `${message} The generated attack paths are unavailable.`);
+          if (pathId) {
+            this.controller.navigate("review", { focusReview: false });
+            options.pathView.revealSavedPath(pathId, () =>
+              this.chrome.currentPage === "review" && this.controller.target()?.views === saved?.views);
+          }
+          return true;
+        },
+      }, backend.ai?.client, backend.ai?.persistence, import.meta.env.DEV && backend.mock && !!backend.ai);
+      const panel = new AiProposalPanel(documentRoot, ai);
+      const fit = toolbar.querySelector("#path-view-fit");
+      if (fit) {
+        const controls = documentRoot.createElement("div");
+        controls.className = "ai-toolbar-controls";
+        fit.before(controls);
+        controls.append(fit, panel.entry);
+      } else {
+        toolbar.append(panel.entry);
+      }
+      toolbar.after(panel.element);
+      this.controller.attachProposals({ update: (target) => ai.setTarget(target), isSaving: () => ai.isSaving });
+    }
     // Unsaved review input lives in memory: ask before the window unloads with some.
     documentRoot.defaultView?.addEventListener("beforeunload", (event) => {
       if (this.workbench.unsavedEverywhere > 0) event.preventDefault();

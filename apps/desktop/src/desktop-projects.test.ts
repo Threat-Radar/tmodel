@@ -14,13 +14,13 @@ import { readFileSync } from "node:fs";
 
 const MAIN: string = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
 
-function pathView(doc: FakeDocument) {
+function pathView(doc: FakeDocument, layout?: { canvas: FakeElement; summary: FakeElement; fit(): void }) {
   const select = Object.assign(doc.createElement("select"), { replaceChildren: () => {} });
   const core = {
-    batch: (callback: () => void) => callback(), elements: () => ({ remove: () => {}, length: 0 }), add: () => {},
-    resize: () => {}, fit: () => {}, zoom: () => 1, center: () => {}, on: () => {}, style: () => {}, destroy: () => {},
+    batch: (callback: () => void) => callback(), elements: () => ({ remove: () => {}, length: layout ? 1 : 0 }), add: () => {},
+    resize: () => {}, fit: layout?.fit ?? (() => {}), zoom: () => 1, center: () => {}, on: () => {}, style: () => {}, destroy: () => {},
   };
-  const elements = { select, banner: doc.createElement("p"), canvas: {}, summary: doc.createElement("aside") };
+  const elements = { select, banner: doc.createElement("p"), canvas: layout?.canvas ?? {}, summary: layout?.summary ?? doc.createElement("aside") };
   return new ProjectAttackPathView(elements as unknown as PathViewElements, doc.as(), (() => core) as never);
 }
 
@@ -52,6 +52,38 @@ describe("desktop projects wiring (#290)", () => {
     view.setReport(report);
     view.showPath(report.attackPaths[1].id);
     expect(shown.mock.calls.map(([id]) => id)).toEqual([report.attackPaths[0].id, report.attackPaths[1].id]);
+  });
+
+  it("reveals the saved path after review layout and ignores an obsolete handoff frame", () => {
+    const doc = new FakeDocument();
+    const frame = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1);
+    const workspace = Object.assign(doc.createElement("div"), { className: "path-workspace", scrollTop: 310 });
+    const main = Object.assign(doc.createElement("div"), { scrollTop: 200 });
+    const side = Object.assign(doc.createElement("div"), { scrollTop: 140 });
+    const canvas = Object.assign(doc.createElement("div"), { parentElement: main, clientHeight: 420 });
+    const summary = Object.assign(doc.createElement("aside"), { parentElement: side });
+    workspace.append(main, side);
+    main.append(canvas);
+    side.append(summary);
+    const fittedHeights: number[] = [];
+    const view = pathView(doc, { canvas, summary, fit: () => fittedHeights.push(canvas.clientHeight) });
+    const report = buildModelReport(mvp02 as unknown as ModelReportInput);
+    view.setReport(report);
+    Object.assign(doc, { defaultView: { requestAnimationFrame: frame } });
+    view.setVisible(true);
+    view.revealSavedPath(report.attackPaths[1].id, () => false);
+    frame.mock.calls[0][0](0);
+    expect(fittedHeights).toEqual([]);
+    expect(workspace.scrollTop).toBe(310);
+
+    view.revealSavedPath(report.attackPaths[1].id, () => true);
+    expect(fittedHeights).toEqual([]);
+    canvas.clientHeight = 260;
+    frame.mock.calls[1][0](0);
+    expect(view.currentPathId).toBe(report.attackPaths[1].id);
+    expect(fittedHeights).toEqual([260]);
+    expect([workspace.scrollTop, main.scrollTop, side.scrollTop]).toEqual([0, 0, 0]);
+    expect(doc.activeElement?.tagName).toBe("select");
   });
 
   it("adds its chrome to the workspace and its review panel under the path summary", () => {

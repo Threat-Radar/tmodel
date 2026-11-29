@@ -160,7 +160,7 @@ export class AttackPathView {
   private needsFit = false;
 
   constructor(
-    private readonly elements: PathViewElements,
+    protected readonly elements: PathViewElements,
     private readonly documentRoot: Document = document,
     private readonly createCore: typeof cytoscape = cytoscape,
   ) {

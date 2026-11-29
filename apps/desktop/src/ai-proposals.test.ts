@@ -1,0 +1,474 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AiClient, GENERATION_TIMEOUT_MS, type AiTransport } from "./ai-client";
+import { parseAiDraft, parseAiStatus } from "./ai-contract";
+import { AiProposalController, type ProposalTarget } from "./ai-controller";
+import { createAiMock, mockProposalImport, mockProposalReplay } from "./ai-mock";
+import { ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
+import { renderAiOverview, renderAiPreview } from "./ai-preview";
+import { parseImportResult } from "./import-client";
+import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
+import contract from "./fixtures/ai-proposals-contract.json";
+import { ProjectController } from "./project-controller";
+import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
+import { ProjectChrome } from "./project-view";
+import { ReviewApiClient } from "./review-client";
+import { REVIEW_MATRIX } from "./review-contract";
+import { ReviewWorkbench } from "./review-workbench";
+
+const { examples } = contract;
+const ready = { status: 200, body: examples.status_ready.answer };
+const success = { status: 200, body: examples.attack_paths.answer };
+const source = { projectId: "project:one", revision: "v001" };
+const sourceTarget: ProposalTarget = { ...source, projectName: "Project One", versionLabel: "Version 1" };
+
+function setup(options: { transport?: Partial<AiTransport>; persistence?: ProposalPersistence; enabled?: boolean } = {}) {
+  const transport = {
+    status: vi.fn<AiTransport["status"]>().mockResolvedValue(ready),
+    generate: vi.fn<AiTransport["generate"]>().mockResolvedValue(success),
+    ...options.transport,
+  };
+  const actions = {
+    changed: vi.fn(), showSaved: vi.fn().mockResolvedValue(true), reloadCurrent: vi.fn().mockResolvedValue(true),
+  };
+  const controller = new AiProposalController(actions, options.enabled === false ? undefined : new AiClient(transport), options.persistence);
+  controller.setTarget(sourceTarget);
+  return { controller, transport, actions };
+}
+
+function persistence() {
+  return {
+    save: vi.fn<ProposalPersistence["save"]>().mockImplementation(async ({ source, operationId }) => ({
+      status: "committed", confirmation: { source, operationId, revision: "v002" },
+    })),
+    lookup: vi.fn<ProposalPersistence["lookup"]>().mockResolvedValue({ status: "unknown" }),
+  };
+}
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+async function openReady(controller: AiProposalController): Promise<void> {
+  controller.openPanel();
+  await flush();
+  expect(controller.state.availability).toMatchObject({ status: "checked", answer: { ready: true } });
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe("AI availability", () => {
+  it.each([
+    [examples.status_ready.answer, null, true],
+    [examples.status_model_missing.answer, "model_missing", false],
+    [examples.status_model_not_local.answer, "model_not_local", false],
+    [examples.status_not_enabled.answer, "not_enabled", false],
+    [{
+      ...examples.status_model_missing.answer,
+      reason: "ollama_not_running",
+      ollama: { ...examples.status_model_missing.answer.ollama, running: false, version: null },
+    }, "ollama_not_running", false],
+  ])("validates readiness for %j", (payload, reason, ready) => {
+    const result = parseAiStatus(payload);
+    expect(result).toMatchObject({ ready, reason, model: "qwen3.5:9b" });
+    expect(result.setup.length > 0).toBe(!ready);
+  });
+
+  it("accepts disabled status when engine settings are invalid", () => {
+    const result = parseAiStatus({
+      ...examples.status_not_enabled.answer,
+      ollama: { url: null, running: null, version: null },
+      model: { name: null, installed: null },
+    });
+    expect(result).toMatchObject({ ready: false, reason: "not_enabled", model: null });
+  });
+
+  it("surfaces unreachable and malformed replies, then rechecks after setup", async () => {
+    const { controller, transport } = setup();
+    vi.mocked(transport.status).mockRejectedValueOnce(new TypeError("unreachable"))
+      .mockResolvedValueOnce({ status: 200, body: { ready: true } })
+      .mockResolvedValueOnce({ status: 200, body: examples.status_model_missing.answer });
+    controller.openPanel();
+    await flush();
+    expect(controller.state.availability).toMatchObject({ status: "failed", error: { code: "unreachable" } });
+    await controller.recheck();
+    expect(controller.state.availability).toMatchObject({ status: "failed", error: { code: "invalid_response" } });
+    await controller.recheck();
+    expect(controller.state.availability).toMatchObject({ status: "checked", answer: { reason: "model_missing" } });
+    await controller.generate();
+    expect(transport.generate).not.toHaveBeenCalled();
+    await controller.recheck();
+    expect(controller.state.availability).toMatchObject({ status: "checked", answer: { ready: true } });
+  });
+
+  it("rejects contradictory status, including a ready reply for a non-local model", () => {
+    expect(() => parseAiStatus({ ...examples.status_ready.answer, model: { ...examples.status_ready.answer.model, local: false } }))
+      .toThrow(/unreadable/);
+  });
+});
+
+describe("AI generation", () => {
+  it("uses the selected source and prevents a duplicate request", async () => {
+    const { controller, transport } = setup();
+    controller.setTarget({ ...sourceTarget, revision: "v007", versionLabel: "Version 7" });
+    await openReady(controller);
+    await Promise.all([controller.generate(), controller.generate()]);
+    expect(transport.generate).toHaveBeenCalledTimes(1);
+    expect(transport.generate).toHaveBeenCalledWith({ ...source, revision: "v007" }, expect.any(AbortSignal));
+    expect(controller.state.draft).toMatchObject({
+      warnings: examples.attack_paths.answer.warnings, generated_by: examples.attack_paths.answer.generated_by,
+    });
+  });
+
+  it("rejects inconsistent counts, missing YAML, and invalid provenance", () => {
+    expect(() => parseAiDraft({ ...success.body, summary: { ...success.body.summary, attack_paths: 4 } })).toThrow(/unreadable/);
+    expect(() => parseAiDraft({ ...success.body, model_text: null })).toThrow(/unreadable/);
+    expect(() => parseAiDraft({ ...success.body, generated_by: { ...success.body.generated_by, digest: "unknown" } }))
+      .toThrow(/unreadable/);
+  });
+
+  it("keeps the selected revision when generation fails and allows retry", async () => {
+    const { controller, transport } = setup();
+    await openReady(controller);
+    vi.mocked(transport.generate).mockResolvedValueOnce({ status: 200, body: { model_text: "not a full answer" } });
+    await controller.generate();
+    expect(controller.state.message).toContain("unreadable");
+    expect(controller.state.draft).toBeUndefined();
+    await controller.generate();
+    expect(controller.state.draft?.paths).toHaveLength(2);
+  });
+
+  it("maps all recorded engine errors and both timeout forms", async () => {
+    const transport = {
+      status: vi.fn().mockResolvedValue(ready),
+      generate: vi.fn<AiTransport["generate"]>(),
+    };
+    const client = new AiClient(transport);
+    const cases = Object.entries(examples).filter(([, fixture]) => fixture.status !== 200)
+      .map(([, fixture]) => fixture as { status: number; answer: { error: { code: string } } });
+    cases.push({ status: 504, answer: { error: { code: "generation_timeout" } } });
+    cases.push({ status: 500, answer: { error: { code: "internal_error" } } });
+    for (const fixture of cases) {
+      transport.generate.mockResolvedValueOnce({ status: fixture.status, body: { error: { message: "private details", ...fixture.answer.error } } });
+      await expect(client.generate(source, new AbortController().signal)).rejects.toMatchObject({ code: fixture.answer.error.code });
+    }
+  });
+
+  it("times out, signals cancellation, and supports retry", async () => {
+    const { controller, transport } = setup();
+    await openReady(controller);
+    vi.useFakeTimers();
+    vi.mocked(transport.generate).mockImplementationOnce(() => new Promise(() => {}));
+    const timed = controller.generate();
+    await vi.advanceTimersByTimeAsync(GENERATION_TIMEOUT_MS);
+    await timed;
+    expect(vi.mocked(transport.generate).mock.calls[0][1].aborted).toBe(true);
+    expect(controller.state.message).toContain("may still be working");
+    await controller.generate();
+    expect(controller.state.draft?.paths).toHaveLength(2);
+  });
+
+  it("stops waiting and ignores a late reply before or after retry", async () => {
+    let resolveLate!: (value: typeof success) => void;
+    const { controller, transport } = setup();
+    vi.mocked(transport.generate).mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }));
+    await openReady(controller);
+    const pending = controller.generate();
+    controller.cancelGeneration();
+    expect(controller.state.message).toContain("engine may still be generating");
+    expect(vi.mocked(transport.generate).mock.calls[0][1].aborted).toBe(true);
+    await pending;
+    await controller.generate();
+    const draft = controller.state.draft;
+    resolveLate(success);
+    await flush();
+    expect(controller.state.draft).toBe(draft);
+  });
+
+  it.each([{ projectId: "project:two", revision: "v001" }, { projectId: "project:one", revision: "v002" }])(
+    "ignores late generation when switching to %j",
+    async (next) => {
+      let resolveLate!: (value: typeof success) => void;
+      const { controller, transport } = setup();
+      vi.mocked(transport.generate).mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }));
+      await openReady(controller);
+      const pending = controller.generate();
+      controller.setTarget({ ...sourceTarget, ...next });
+      resolveLate(success);
+      await pending;
+      expect(controller.state).toMatchObject({ open: false, target: next });
+      expect(controller.state.draft).toBeUndefined();
+      controller.setTarget(sourceTarget);
+      expect(controller.state.draft).toBeUndefined();
+    },
+  );
+
+  it("disables generation when production has no approved transport", async () => {
+    const { controller, transport } = setup({ enabled: false });
+    controller.openPanel();
+    await controller.recheck();
+    await controller.generate();
+    expect(controller.state).toMatchObject({ open: true, generationAvailable: false, persistenceAvailable: false });
+    expect(transport.status).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
+  });
+});
+
+describe("proposal preview", () => {
+  it("shows returned fields, proposed status and provenance, while escaping untrusted text", () => {
+    const input = structuredClone(success.body);
+    input.paths[0].name = '<img src=x onerror="alert(1)">';
+    const draft = parseAiDraft(input);
+    const overview = renderAiOverview(draft).value.replace(/<[^>]+>/g, "");
+    for (const field of ["AI-proposed", "2 paths", "2 threats", "4 steps"]) expect(overview).toContain(field);
+    const rendered = renderAiPreview(draft).value;
+    for (const field of ["Denial of service through the TLS library",
+      "The service stops answering its clients", "Open many connections at once", "CWE-770", "CAPEC-125",
+      "Generation warnings", "qwen3.5:9b", "56671c2ab938", "&lt;img"]) expect(rendered).toContain(field);
+    expect(rendered).toContain("<summary>Model Details</summary>");
+    expect(rendered).toContain(draft.generated_by.prompt);
+    expect(rendered).toContain(`data-path-id="${draft.paths[0].id}"`);
+    expect(rendered).toContain(`data-step-id="${draft.paths[0].steps[0].id}"`);
+    expect(rendered).not.toContain("<img");
+    expect(rendered).not.toContain("parties:");
+  });
+
+  it("omits absent or unsupported optional fields and uses the threat ID as a fallback", () => {
+    const input = structuredClone(success.body);
+    Object.assign(input.paths[0], { threat_name: {}, damage: null });
+    Object.assign(input.paths[0].steps[0], { component: undefined, weakness: 770, capec: [] });
+    const rendered = renderAiPreview(parseAiDraft(input)).value;
+    expect(rendered).toContain(input.paths[0].threat);
+    expect(rendered).not.toContain("undefined");
+    expect(rendered).not.toContain("[object Object]");
+  });
+});
+
+describe("proposal persistence", () => {
+  it("keeps the draft if a save is refused and reloads views after a confirmed retry", async () => {
+    const store = persistence();
+    store.save.mockRejectedValueOnce(new ProposalSaveError("refused", "The save was refused."));
+    const { controller, actions } = setup({ persistence: store });
+    await openReady(controller);
+    await controller.generate();
+    const draft = controller.state.draft!;
+    await controller.save();
+    expect(controller.state.draft).toBe(draft);
+    expect(controller.state.message).toContain("refused");
+    expect(actions.showSaved).not.toHaveBeenCalled();
+    await controller.save();
+    expect(store.save).toHaveBeenLastCalledWith(expect.objectContaining({ source, modelText: draft.model_text }), expect.any(AbortSignal));
+    expect(actions.showSaved).toHaveBeenCalledWith(source, "v002", draft.paths.map((path) => path.id));
+  });
+
+  it("preserves the draft and blocks retry after a revision conflict", async () => {
+    const store = persistence();
+    store.save.mockRejectedValue(new ProposalSaveError("conflict", ""));
+    const { controller } = setup({ persistence: store });
+    await openReady(controller);
+    await controller.generate();
+    await controller.save();
+    await controller.save();
+    expect(controller.state).toMatchObject({ conflict: true, draft: { paths: expect.any(Array) } });
+    expect(store.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads the current version after conflict and preserves the original draft", async () => {
+    const store = persistence();
+    store.save.mockRejectedValue(new ProposalSaveError("conflict", ""));
+    const { controller, actions } = setup({ persistence: store });
+    await openReady(controller);
+    await controller.generate();
+    const draft = controller.state.draft;
+    await controller.save();
+    actions.reloadCurrent.mockImplementationOnce(async () => {
+      controller.setTarget({ ...sourceTarget, revision: "v002" });
+      return true;
+    });
+    await controller.reloadCurrent();
+    expect(actions.reloadCurrent).toHaveBeenCalledWith(source);
+    expect(controller.state).toMatchObject({ open: false, target: { revision: "v002" } });
+    expect(controller.state.draft).toBeUndefined();
+    controller.setTarget({ ...sourceTarget, blocked: "This is a historical version." });
+    controller.openPanel();
+    expect(controller.state).toMatchObject({ open: true, draft, conflict: true });
+    await controller.save();
+    expect(store.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconciles an uncertain save using the same operation ID and verifies the response identity", async () => {
+    const store = persistence();
+    store.save.mockRejectedValueOnce(new Error("connection closed"));
+    const { controller, actions } = setup({ persistence: store });
+    await openReady(controller);
+    await controller.generate();
+    await controller.save();
+    const operationId = store.save.mock.calls[0][0].operationId;
+    const confirmation = { source, operationId, revision: "v004" };
+    store.lookup.mockResolvedValueOnce({ status: "committed", confirmation: { ...confirmation, source: { ...source, projectId: "other" } } })
+      .mockResolvedValueOnce({ status: "committed", confirmation });
+    await controller.save();
+    expect(controller.state.uncertain).toBe(operationId);
+    expect(store.save).toHaveBeenCalledTimes(1);
+    await controller.checkSave();
+    expect(actions.showSaved).not.toHaveBeenCalled();
+    await controller.checkSave();
+    expect(store.lookup).toHaveBeenCalledWith(source, operationId, expect.any(AbortSignal));
+    expect(actions.showSaved).toHaveBeenCalledWith(source, "v004", expect.any(Array));
+  });
+
+  it("treats an aborted save as uncertain and ignores it in the next project", async () => {
+    const store = persistence();
+    let resolveLate!: (response: unknown) => void;
+    store.save.mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }));
+    const { controller, actions } = setup({ persistence: store });
+    await openReady(controller);
+    await controller.generate();
+    const draft = controller.state.draft;
+    const pending = controller.save();
+    const operationId = store.save.mock.calls[0][0].operationId;
+    controller.setTarget({ ...sourceTarget, projectId: "project:two" });
+    resolveLate({ status: "committed", confirmation: { source, operationId, revision: "v002" } });
+    await pending;
+    expect(controller.state.draft).toBeUndefined();
+    expect(actions.showSaved).not.toHaveBeenCalled();
+    controller.setTarget({ ...sourceTarget, blocked: "This is a historical version." });
+    controller.openPanel();
+    expect(controller.state).toMatchObject({ open: true, draft, uncertain: operationId });
+    await controller.save();
+    expect(store.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries opening a confirmed version without sending a second save", async () => {
+    const store = persistence();
+    const { controller, actions } = setup({ persistence: store });
+    actions.showSaved.mockRejectedValueOnce(new Error("could not load versions"));
+    await openReady(controller);
+    await controller.generate();
+    await controller.save();
+    expect(controller.state.message).toContain("save was confirmed");
+    expect(controller.state.draft).toBeDefined();
+    await controller.openSaved();
+    expect(store.save).toHaveBeenCalledTimes(1);
+    expect(actions.showSaved).toHaveBeenCalledTimes(2);
+  });
+
+  it("never moves a draft to another project or revision", async () => {
+    const store = persistence();
+    const { controller } = setup({ persistence: store });
+    await openReady(controller);
+    await controller.generate();
+    const original = controller.state.draft;
+    for (const next of [{ ...sourceTarget, projectId: "project:two" }, { ...sourceTarget, revision: "v002" }]) {
+      controller.setTarget(next);
+      await openReady(controller);
+      await controller.save();
+      expect(controller.state.draft).toBeUndefined();
+    }
+    expect(store.save).not.toHaveBeenCalled();
+    controller.setTarget(sourceTarget);
+    controller.openPanel();
+    expect(controller.state.draft).toBe(original);
+  });
+
+  it("has no persistence fallback when a client is available on its own", async () => {
+    const { controller, actions } = setup();
+    await openReady(controller);
+    await controller.generate();
+    await controller.save();
+    expect(controller.state).toMatchObject({ persistenceAvailable: false, draft: { paths: expect.any(Array) } });
+    expect(actions.showSaved).not.toHaveBeenCalled();
+  });
+});
+
+function projectHarness(backend: MockProjectBackend) {
+  const doc = new FakeDocument();
+  const showModel = vi.fn().mockResolvedValue(undefined);
+  const activate = vi.fn();
+  const chrome = new ProjectChrome(doc.createElement("main").as(), [], {
+    selectVersion: vi.fn(), navigate: vi.fn(), close: vi.fn(), retry: vi.fn(), startProject: vi.fn(),
+  }, doc.as());
+  const client = new ReviewApiClient(MOCK_SESSION, MOCK_ENGINE_BASE, backend.fetch);
+  const project = new ProjectController(backend.workspace, client, chrome, {
+    showModel, activate, currentView: () => undefined, reopenExample: vi.fn(), enterWorkspace: vi.fn(),
+  });
+  const workbench = new ReviewWorkbench(client, project, doc.as());
+  project.attach(workbench);
+  return { project, workbench, showModel, client, chrome };
+}
+
+describe("existing workspace and Review & Edit", () => {
+  it("replays the exact imported source, appends a version and reloads all provider data with real path IDs", async () => {
+    const backend = new MockProjectBackend({ proposals: mockProposalReplay });
+    const { project, showModel, client } = projectHarness(backend);
+    const result = await mockProposalImport({ sbom: { name: "sbom.json", base64: "e30=" }, scan: null, platform: null });
+    const imported = parseImportResult(result.body);
+    await project.createProject({ kind: "model-text", name: imported.suggested_name, text: imported.model_text });
+    const base = project.target()!;
+    const source = { projectId: base.projectId, revision: base.version.id };
+    expect(backend.proposalModel(source)).toBe(examples.attack_paths.request.body.model_text);
+    const mock = createAiMock(backend);
+    const mockDraft = await mock.client.generate(source, new AbortController().signal);
+    expect(mockDraft.model_text).toBe(examples.attack_paths.answer.model_text);
+    const requests = backend.requests.length;
+    const refresh = vi.fn(async (_source, revision: string) => project.openProposalVersion(source, revision));
+    const controller = new AiProposalController({ changed: vi.fn(), showSaved: refresh }, mock.client, mock.persistence, true);
+    project.attachProposals({ update: (target) => controller.setTarget(target), isSaving: () => controller.isSaving });
+    controller.setTarget({ ...source, projectName: base.projectName, versionLabel: "Version 1" });
+    await openReady(controller);
+    await controller.generate();
+    await controller.save();
+    const saved = project.target()!;
+    const ids = mockDraft.paths.map((path) => path.id);
+    expect(refresh).toHaveBeenCalledWith(source, "v002", ids);
+    expect((await backend.workspace.listVersions(source.projectId)).versions.map((version) => version.id)).toEqual(["v001", "v002"]);
+    expect(backend.requests.slice(requests).map((request) => request.path)).toEqual(
+      expect.arrayContaining(["/workspace/models", "/workspace/versions", "/reviews/refresh"]),
+    );
+    expect(saved.version.id).toBe("v002");
+    expect(saved.report.attackPaths.map((path) => path.id)).toEqual(ids);
+    expect(saved.views.graph.nodes.some((node) => node.id === ids[0])).toBe(true);
+    expect(saved.views.attackPaths).toHaveLength(2);
+    expect(saved.views.attackPaths.every((response) => response.paths.every((path) => !path.review.reviewed))).toBe(true);
+    expect((await project.calculateRisk(showModel.mock.lastCall?.[0].file, REVIEW_MATRIX))?.assessments ?? []).toEqual(saved.views.risk.assessments);
+    const path = mockDraft.paths[0];
+    const route = saved.views.risk.assessments.find((answer) => answer.threat === path.threat)!.routes[0];
+    const context = await client.getReviewContext({
+      model_id: source.projectId, revision: "v002", threat_id: path.threat, route_id: route.id, matrix: REVIEW_MATRIX,
+    });
+    expect(context.assertions.some((assertion) => assertion.generated_by?.includes("qwen3.5:9b"))).toBe(true);
+    expect(context.permitted_actions.submit_review).toBe(false);
+    await expect(mock.persistence.save({ source, operationId: "another-save", modelText: mockDraft.model_text }, new AbortController().signal))
+      .rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("lets the proposal handoff activate review without scrolling to the form", async () => {
+    const { project, workbench } = projectHarness(new MockProjectBackend());
+    await project.openProject();
+    const focus = vi.spyOn(workbench, "focus");
+    project.navigate("review", { focusReview: false });
+    expect(focus).not.toHaveBeenCalled();
+    project.navigate("review");
+    expect(focus).toHaveBeenCalledOnce();
+  });
+
+  it("keeps unsaved review drafts and blocks suggestions for historical revisions, files, and examples", async () => {
+    const backend = new MockProjectBackend();
+    const { project, workbench, chrome } = projectHarness(backend);
+    const updates = vi.fn();
+    project.attachProposals({ update: updates, isSaving: () => false });
+    await project.openProject();
+    const first = project.target()!;
+    workbench.pathChanged("path:a");
+    project.showReview();
+    await tick();
+    workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, { value: "Unsubmitted review" }));
+    expect(updates.mock.lastCall?.[0].blocked).toMatch(/review changes/);
+    expect(workbench.unsavedForProject(first.projectId)).toBe(1);
+    backend.addVersionElsewhere(first.projectId);
+    await project.refreshVersions();
+    expect(updates.mock.lastCall?.[0].blocked).toMatch(/current version/);
+    await project.openThreatModel();
+    expect(updates.mock.lastCall?.[0].blocked).toMatch(/editable project/);
+    project.close();
+    expect(updates.mock.lastCall?.[0]).toBeUndefined();
+    expect(workbench.unsavedEverywhere).toBe(1);
+    expect((chrome.bar as unknown as FakeElement).hidden).toBe(true);
+  });
+});
