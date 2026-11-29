@@ -550,16 +550,28 @@ def served_record(library: Library) -> LibraryRecord | None:
     """The library record of the CWE release the engine serves: the newest one.
 
     The line starts at LIBRARY_RECORD (`cwe`, 4.20). A newer release is a new record that
-    supersedes the one before, so this follows `supersedes` forward until no record
-    supersedes the current one: `cwe-4-21` once the library has it. None when the
-    library has no `cwe` record. A line that forks or loops is a library mistake, so
-    it raises rather than pick a record.
+    supersedes the one before, so this follows the line forward until nothing supersedes
+    the current record: `cwe-4-21` once the library has it. The link may be written on
+    either record, as `supersedes` on the newer one or `superseded_by` on the older one
+    (#279, from the review of #262). None when the library has no `cwe` record. A line
+    that forks, loops, or names a newer record the library does not hold or could not
+    read is a library mistake, so it raises rather than pick a record: serving the older
+    release instead would fall behind without a word.
     """
     record = library.get(LIBRARY_RECORD)
     seen: set[str] = set()
     while record is not None:
         seen.add(record.id)
-        newer = sorted(r.id for r in library if record.id in r.related("supersedes"))
+        missing = sorted({i for i in record.related("superseded_by") if library.get(i) is None})
+        if missing:
+            raise CweError(
+                f"the library's CWE line is broken: {record.id} is superseded by "
+                f"{', '.join(missing)}, which the library does not hold or could not read"
+            )
+        newer = sorted(
+            {r.id for r in library if record.id in r.related("supersedes")}
+            | set(record.related("superseded_by"))
+        )
         if not newer:
             return record
         if len(newer) > 1:
