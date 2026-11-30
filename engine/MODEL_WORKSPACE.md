@@ -173,8 +173,8 @@ model. `tests/test_workspace_api.py` checks that the engine still answers exactl
    is present (a source checkout). Without LinkML, as in the engine's CI job and the
    packaged app, `engine/schema_check.py` does it. That module reads the same container
    files and the object model they import, which `bin/build-engine` bundles. It applies
-   the part of LinkML those files use, and refuses to load a schema that uses any other
-   part, so a schema change cannot quietly weaken it. The engine does not start with
+   the part of LinkML those files use, as `linkml-validate` 1.12.1 does, and refuses to
+   load a schema that uses any other part, so a schema change cannot quietly weaken it. The engine does not start with
    project folders on if the schema cannot be loaded.
 4. **The engine's own checks**, as `GET /graph` and `GET /risk` apply them: at least one
    model object, unique ids, every reference slot resolving, the attack graph (gates and
@@ -182,9 +182,13 @@ model. `tests/test_workspace_api.py` checks that the engine still answers exactl
    calculation reads.
 5. **A YAML round trip:** the YAML to be stored must read back equal to the document.
 
-The two schema checks give the same verdict on 51 broken copies of `pv-01`, `mvp-02`
-and `tv-software-auth-service` (DL-0081). Their `fields[0].field` can differ: LinkML
-names the record (`attack_paths[0]`), and `engine/schema_check.py` the field in it
+Both schema checks want dates as quoted text (`"2026-11-27"`) and date-times as RFC 3339
+text with an offset (`"2026-11-27T10:00:00Z"`): YAML reads an unquoted date as a date,
+which LinkML refuses. The schema workflow compares the two checks on every run
+(`spec/schema/compare_schema_check.py`): edited copies of every example, about 139,000,
+and small schemas for the LinkML features the containers do not use yet. They give the
+same verdict on all of them (DL-0081). Their `fields[0].field` can differ: LinkML names
+the record (`attack_paths[0]`), and `engine/schema_check.py` the field in it
 (`attack_paths[0].colour`). Neither checks that a reference resolves; check 4 does.
 `validate(document)`, which has no project to go by, uses the container a file would
 get; a save then uses its project's own container.
