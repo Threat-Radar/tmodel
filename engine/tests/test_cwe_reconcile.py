@@ -2,13 +2,15 @@
 
 Runs on the CWE sample (`fixtures/cwe/`, 12 entries and 3 references copied verbatim
 from CWE 4.20), which the import keeps whole, and on imports that are made to lose one
-thing, which the report must name. Set TMODEL_CWE_FULL to MITRE's cwec_v4.20.xml.zip to
-check the whole release, and that the committed report is the one the release gives.
+thing, which the report must name. Set TMODEL_CWE_FULL to MITRE's cwec_v4.20.xml.zip,
+cwec_v4.21.xml.zip or both, separated by `:`, to check each whole release, and that its
+committed report is the one the release gives (`conftest.py`).
 """
 
 import dataclasses
+import hashlib
 import json
-import os
+import shutil
 from pathlib import Path
 from types import MappingProxyType
 
@@ -16,12 +18,12 @@ import pytest
 
 from engine.load import cwe, cwe_reconcile
 from engine.load.cwe_reconcile import main, reconcile, to_markdown
+from engine.load.library import load_library
 
 TESTS = Path(__file__).resolve().parent
 SAMPLE = TESTS / "fixtures" / "cwe" / "cwec_v4.20-sample.xml"
 SAMPLE_SHA256 = "e26b565b22747a93e88a999f24d1578299e53d6669011bb9c015e690fef26b43"
-FULL_SHA256 = "3976f599e5e5200219a3108bb896d06e2a88fbb293369e1883cb423a5e9d7d50"
-REPORT_420 = TESTS.parents[1] / "design-log" / "0058-cwe-reconciliation" / "report-cwe-4.20.md"
+REPORTS = TESTS.parents[1] / "design-log" / "0058-cwe-reconciliation"  # report-cwe-<version>.md
 
 
 @pytest.fixture(scope="module")
@@ -1023,9 +1025,144 @@ def test_a_file_that_changes_between_the_two_reads_is_refused(monkeypatch):
     assert len(reads) == 2
 
 
-@pytest.mark.skipif(not os.environ.get("TMODEL_CWE_FULL"), reason="TMODEL_CWE_FULL not set")
-def test_the_whole_420_release_is_lossless_and_the_committed_report_is_its_report():
-    full = reconcile(os.environ["TMODEL_CWE_FULL"], FULL_SHA256)
+def test_a_deprecated_entry_a_view_reaches_is_not_among_those_none_reaches(tmp_path):
+    # CWE 4.21 deprecates three weaknesses its views still reach: "the 64 deprecated
+    # entries" would have claimed all 67 of them (#280 review)
+    old = (
+        'ID="1174" Name="ASP.NET Misconfiguration: Improper Model Validation" '
+        'Abstraction="Variant" Structure="Simple" Status="Draft"'
+    )
+    changed = reconcile(_edited(tmp_path, old, old.replace('"Draft"', '"Deprecated"')))
+    assert changed["views"]["deprecated_in_file"] == 4
+    without = [x["id"] for x in changed["views"]["entries_without_view"]]
+    assert without == ["CWE-373", "CWE-709", "CWE-769", "CWE-1187"]
+    sentence = "4 are reached by none: {} and the 1 implicit view"
+    assert sentence.format("3 of the 4 deprecated entries") in to_markdown(changed)
+    # with every deprecated entry unreached, as in 4.20, the sentence is as it was
+    assert sentence.format("the 3 deprecated entries") in to_markdown(reconcile(SAMPLE))
+
+
+# --- the releases CI reconciles (#280) ---------------------------------------------------
+
+LIBRARY = TESTS / "fixtures" / "library"  # its cwe record pins no CWE release
+
+
+def _library(tmp_path, *releases):
+    """The test library with `cwe` pinning MITRE's 4.20 zip, and a record for each
+    (id, version, supersedes) in `releases`; `supersedes` None writes no link."""
+    root = tmp_path / "lib"
+    shutil.copytree(LIBRARY, root)
+    path = root / "records" / "other" / "cwe" / "record.yaml"
+    text = path.read_text(encoding="utf-8")
+    content = 'content:\n  url: https://cwe.mitre.org/\n  sha256: ""\n'
+    assert text.count(content) == 1
+
+    def pinned(version):
+        url = f"https://cwe.mitre.org/data/xml/cwec_v{version}.xml.zip"
+        digest = hashlib.sha256(version.encode()).hexdigest()
+        return text.replace(content, f'content:\n  url: {url}\n  sha256: "{digest}"\n')
+
+    path.write_text(pinned("4.20"), encoding="utf-8")
+    for record_id, version, supersedes in releases:
+        new = pinned(version).replace("id: cwe\n", f"id: {record_id}\n", 1)
+        if supersedes is not None:
+            new = new.replace("  supersedes: []\n", f"  supersedes:\n    - {supersedes}\n", 1)
+        folder = root / "records" / "other" / record_id
+        folder.mkdir(parents=True)
+        (folder / "record.yaml").write_text(new, encoding="utf-8")
+    return root
+
+
+def _releases(root):
+    return [(r["record"], r["version"]) for r in cwe_reconcile.pinned_releases(load_library(root))]
+
+
+def _rewritten(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_the_releases_are_the_line_from_cwe_oldest_first(tmp_path):
+    root = _library(tmp_path, ("cwe-4-22", "4.22", "cwe-4-21"), ("cwe-4-21", "4.21", "cwe"))
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21"), ("cwe-4-22", "4.22")]
+    assert cwe_reconcile.pinned_releases(load_library(root))[0] == {
+        "record": "cwe",
+        "version": "4.20",
+        "url": "https://cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+        "sha256": hashlib.sha256(b"4.20").hexdigest(),
+    }
+
+
+def test_a_link_written_on_the_older_record_joins_the_line(tmp_path):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", None))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "  superseded_by: []\n",
+        "  superseded_by:\n    - cwe-4-21\n",
+    )
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21")]
+
+
+def test_a_release_no_link_reaches_is_not_reconciled(tmp_path):
+    # a CWE 5.0 record outside the line, as the library might hold one for reference
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-5-0", "5.0", None))
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21")]
+
+
+def test_a_release_that_pins_no_digest_is_refused(tmp_path):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"))
+    record = root / "records" / "other" / "cwe-4-21" / "record.yaml"
+    _rewritten(record, hashlib.sha256(b"4.21").hexdigest(), "")
+    with pytest.raises(cwe.CweError, match="cwe-4-21 record pins no SHA-256"):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_served_release_outside_the_line_is_refused(tmp_path):
+    root = _library(tmp_path, ("cwe-next", "4.21", "cwe"))
+    record = root / "records" / "other" / "cwe-next" / "record.yaml"
+    _rewritten(
+        record, "https://cwe.mitre.org/data/xml/cwec_v4.21.xml.zip", "https://example.org/a.zip"
+    )
+    with pytest.raises(cwe.CweError, match=r"serves \(cwe-next\) is not in the line"):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_library_whose_cwe_record_pins_no_release_is_refused():
+    with pytest.raises(cwe.CweError, match="the library's cwe record pins no CWE release"):
+        cwe_reconcile.pinned_releases(load_library(LIBRARY))
+
+
+def test_the_command_prints_the_releases_as_json(tmp_path, capsys):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"))
+    assert main(["--releases", str(root)]) == 0
+    assert [r["version"] for r in json.loads(capsys.readouterr().out)] == ["4.20", "4.21"]
+
+
+def test_the_command_says_why_it_cannot_list_the_releases(tmp_path, capsys):
+    assert main(["--releases", str(LIBRARY)]) == 2
+    assert capsys.readouterr().err == "error: the library's cwe record pins no CWE release\n"
+    root = _library(tmp_path)
+    (root / "records" / "other" / "cwe" / "record.yaml").write_text("id: [", encoding="utf-8")
+    assert main(["--releases", str(root)]) == 2  # a library the build would refuse
+    assert capsys.readouterr().err.startswith("error: ")
+
+
+@pytest.mark.parametrize("extra", [["x.zip"], ["--json"], ["--check", "r.md"]])
+def test_releases_takes_no_other_argument(extra):
+    with pytest.raises(SystemExit) as stopped:
+        main(["--releases", "lib", *extra])
+    assert stopped.value.code == 2
+
+
+def test_the_command_needs_a_file_or_releases():
+    with pytest.raises(SystemExit) as stopped:
+        main([])
+    assert stopped.value.code == 2
+
+
+def test_the_whole_420_release_is_lossless_and_the_committed_report_is_its_report(cwe_full):
+    full = reconcile(*cwe_full("4.20"))
     assert full["lossless"] is True
     assert full["entries"]["by_kind_in_file"] == {"Weakness": 969, "Category": 422, "View": 59}
     assert full["references"]["in_file"] == 1026
@@ -1062,20 +1199,62 @@ def test_the_whole_420_release_is_lossless_and_the_committed_report_is_its_repor
         "the 64 deprecated entries (2 of them implicit views) and the 15 other implicit views"
         in (to_markdown(full))
     )
-    assert to_markdown(full) == REPORT_420.read_text(encoding="utf-8")
+    assert to_markdown(full) == (REPORTS / "report-cwe-4.20.md").read_text(encoding="utf-8")
 
 
-@pytest.mark.skipif(not os.environ.get("TMODEL_CWE_FULL"), reason="TMODEL_CWE_FULL not set")
-def test_on_the_whole_release_a_wrong_name_fails_the_ci_check(monkeypatch):
-    # @paria03's case on the pinned release: CWE-79 served with another name and no
+def test_the_whole_421_release_is_lossless_and_the_committed_report_is_its_report(cwe_full):
+    # CWE 4.21, the release the app serves since #262 (#280)
+    full = reconcile(*cwe_full("4.21"))
+    assert full["lossless"] is True
+    assert full["entries"]["by_kind_in_file"] == {"Weakness": 984, "Category": 431, "View": 62}
+    assert full["references"]["in_file"] == 1081
+    rel = full["relationships"]
+    assert (rel["in_file"], rel["imported"], rel["distinct_in_file"]) == (6785, 6785, 6785)
+    assert full["fields"]["checked"] == 2558 and full["fields"]["unknown"] == []
+    without = full["views"]["entries_without_view"]
+    assert full["views"]["entries_reached"] == 1398 and len(without) == 79
+    assert sum(1 for x in without if x["status"] == "Deprecated") == 64
+    assert all(x["view_type"] == "Implicit" for x in without if x["status"] != "Deprecated")
+    assert full["views"]["named"]["entries_reached"] == full["views"]["named"]["imported"] == 1015
+    for link in full["links"].values():
+        assert link["values_differ"] == []
+    assert (
+        full["links"]["attack_pattern_links"]["in_file"],
+        full["links"]["observed_examples"]["in_file"],
+    ) == (1212, 3183)
+    assert full["values"] == {"compared": 1477, "values_differ": [], "not_compared": []}
+    answers = full["answers"]
+    assert (answers["lookups"]["entries"], answers["lookups"]["weaknesses"]) == (1477, 984)
+    assert answers["lookups"]["entries_differ"] == answers["lookups"]["exports_differ"] == []
+    assert answers["catalog_differs"] == answers["not_read"] == answers["links_differ"] == []
+    assert answers["field_counts_differ"] == []
+    assert {k: (o["in_file"], o["exported"]) for k, o in full["objects"].items()} == {
+        "weaknesses": (984, 984),
+        "attack_patterns": (450, 450),
+        "vulnerabilities": (2202, 2202),
+        "assertions": (4384, 4384),
+    }
+    for o in full["objects"].values():
+        assert o["missing"] == o["extra"] == o["repeated_differently"] == o["values_differ"] == []
+    report = to_markdown(full)
+    # what 4.20 does not have: the reference fields 4.21 first uses, and its new nature
+    for row in ("| `Alt_URL` | 6 | 6 |", "| `Rationale` | 10 | 10 |", "| Overlaps | 3 | 3 |"):
+        assert row in report
+    assert report == (REPORTS / "report-cwe-4.21.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("version", ["4.20", "4.21"])
+def test_on_the_whole_release_a_wrong_name_fails_the_ci_check(monkeypatch, cwe_full, version):
+    # @paria03's case on each release CI checks: CWE-79 served with another name and no
     # description, its fields intact. The command CI runs must fail (#249, fourth review).
+    path, sha256 = cwe_full(version)
     wrong = {"name": "Wrong weakness name", "description": ""}
     _losing(monkeypatch, lambda catalog: _with_entry(catalog, "CWE-79", **wrong))
-    full = os.environ["TMODEL_CWE_FULL"]
-    assert main([full, "--sha256", FULL_SHA256, "--check", str(REPORT_420)]) == 1
+    full, report = str(path), str(REPORTS / f"report-cwe-{version}.md")
+    assert main([full, "--sha256", sha256, "--check", report]) == 1
     # and for the loss itself, not only because the report's text changed (#249 review)
-    assert main([full, "--sha256", FULL_SHA256]) == 1
-    lossy = reconcile(full, FULL_SHA256)
+    assert main([full, "--sha256", sha256]) == 1
+    lossy = reconcile(full, sha256)
     assert lossy["lossless"] is False
     assert [(x["entry"], x["value"]) for x in lossy["values"]["values_differ"]] == [
         ("CWE-79", "name"),

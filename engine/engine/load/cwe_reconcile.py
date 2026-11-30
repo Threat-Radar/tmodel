@@ -37,12 +37,15 @@ are compared:
   top-level container the importer does not read is a loss, since the import drops it.
 
 `lossless` is true only when all of these agree. Run as a module, it prints the report
-and exits 1 on any loss; CI runs it on MITRE's release (`.github/workflows/cwe.yml`).
+and exits 1 on any loss; CI runs it on each CWE release the library pins
+(`.github/workflows/cwe.yml`), which `pinned_releases` lists.
 
     python -m engine.load.cwe_reconcile FILE [--sha256 S] [--json] [--write R | --check R]
+    python -m engine.load.cwe_reconcile --releases LIBRARY
 
 `--write` saves the Markdown report to R, and `--check` fails when R differs from it,
-so the committed report stays the one the real import gives.
+so the committed report stays the one the real import gives. `--releases` prints, as
+JSON, the releases the library at LIBRARY pins (#280).
 """
 
 from __future__ import annotations
@@ -62,6 +65,7 @@ from typing import Any
 from xml.etree import ElementTree
 
 from engine.load import cwe
+from engine.load.library import Library, LibraryError, load_library
 
 NS = f"{{{cwe.CWE_NS}}}"
 XML_NS = "{http://www.w3.org/XML/1998/namespace}"
@@ -76,6 +80,9 @@ MEMBERSHIP = {"Has_Member": "HasMember", "Member_Of": "MemberOf"}
 # The views PLAN-0002 §5 named, which the report shows first.
 NAMED_VIEWS = (1000, 699, 1194)
 WHOLE_NUMBER = re.compile(r"[0-9]+")  # ASCII digits only
+# MITRE's CWE List release file, as a library record pins one (#280); ASCII digits only.
+RELEASE_URL = re.compile(r"https://cwe\.mitre\.org/data/xml/cwec_v([0-9]+\.[0-9]+)\.xml\.zip")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 # The field each kind's description is: what the app shows as the entry's text.
 DESCRIPTION_FIELD = {"Weakness": "Description", "Category": "Summary", "View": "Objective"}
 # An observed example's reference that names a CVE, which `to_objects` makes a Vulnerability.
@@ -404,6 +411,9 @@ def _views(
             for i, (kind, status, view_type) in sorted(first.items(), key=lambda e: _order(e[0]))
             if i not in reached
         ],
+        # every deprecated entry, reached or not: CWE 4.21 deprecates three that its views
+        # still reach, so the unreached deprecated entries are not all of them (#280 review)
+        "deprecated_in_file": sum(1 for _, status, _ in first.values() if status == "Deprecated"),
         "named": {
             "views": [f"CWE-{view}" for view in NAMED_VIEWS],
             "entries_reached": len(named),
@@ -1116,7 +1126,12 @@ def to_markdown(report: Mapping[str, Any]) -> str:
         [
             *(
                 [
-                    f"the {_count(deprecated, 'deprecated entry', 'deprecated entries')}"
+                    (
+                        f"the {_count(deprecated, 'deprecated entry', 'deprecated entries')}"
+                        if deprecated == v["deprecated_in_file"]
+                        else f"{deprecated:,} of the "
+                        + _count(v["deprecated_in_file"], "deprecated entry", "deprecated entries")
+                    )
                     + (f" ({among})" if deprecated_views else "")
                 ]
                 if deprecated
@@ -1322,13 +1337,62 @@ def to_markdown(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def pinned_releases(library: Library) -> list[dict[str, str]]:
+    """The CWE releases CI reconciles (#280), oldest first, each with its library record,
+    version, URL and SHA-256.
+
+    They are the library's `cwe` record and every record linked to it by `supersedes` or
+    `superseded_by`, written on either record and through any number of such records,
+    whose content.url is a MITRE CWE List zip: the line of releases the engine follows.
+    A record of another CWE release that no such link reaches (one the library holds for
+    reference, say) is not one of them. Refuses a release that pins no SHA-256, and a
+    library whose served release (`cwe.served_record`) is not in the line.
+    """
+    records = {record.id: record for record in library}
+
+    def version(record_id: str) -> str | None:
+        record = records.get(record_id)
+        match = RELEASE_URL.fullmatch(record.content.url or "") if record is not None else None
+        return match[1] if match else None
+
+    if version(cwe.LIBRARY_RECORD) is None:
+        raise cwe.CweError(f"the library's {cwe.LIBRARY_RECORD} record pins no CWE release")
+    links: dict[str, set[str]] = {record_id: set() for record_id in records}
+    for record in records.values():
+        for other in (*record.related("supersedes"), *record.related("superseded_by")):
+            if other in records:
+                links[record.id].add(other)
+                links[other].add(record.id)
+    line, todo = {cwe.LIBRARY_RECORD}, [cwe.LIBRARY_RECORD]
+    while todo:
+        for other in sorted(links[todo.pop()]):
+            if other not in line and version(other) is not None:
+                line.add(other)
+                todo.append(other)
+    served = cwe.served_record(library)
+    if served is None or served.id not in line:
+        name = served.id if served is not None else "none"
+        raise cwe.CweError(f"the CWE release the engine serves ({name}) is not in the line")
+    releases = []
+    for record_id in line:
+        content = records[record_id].content
+        sha256 = (content.sha256 or "").strip().lower()
+        if not SHA256.fullmatch(sha256):
+            raise cwe.CweError(f"the library's {record_id} record pins no SHA-256")
+        found = version(record_id) or ""
+        releases.append(
+            {"record": record_id, "version": found, "url": content.url or "", "sha256": sha256}
+        )
+    return sorted(releases, key=lambda r: tuple(int(n) for n in r["version"].split(".")))
+
+
 def main(argv: list[str] | None = None) -> int:
     """Reconcile a CWE catalog file: 0 when lossless, 1 on a loss or a stale report, 2 otherwise."""
     parser = argparse.ArgumentParser(
         prog="python -m engine.load.cwe_reconcile",
         description="Prove the CWE import lost nothing from a catalog file (#146).",
     )
-    parser.add_argument("file", help="MITRE's cwec_vX.Y.xml.zip, or the XML inside it")
+    parser.add_argument("file", nargs="?", help="MITRE's cwec_vX.Y.xml.zip, or the XML inside it")
     parser.add_argument("--sha256", default=None, help="refuse any other bytes than these")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     saved = parser.add_mutually_exclusive_group()
@@ -1336,7 +1400,24 @@ def main(argv: list[str] | None = None) -> int:
     saved.add_argument(
         "--check", metavar="REPORT", help="fail unless REPORT is the Markdown report this gives"
     )
+    parser.add_argument(
+        "--releases",
+        metavar="LIBRARY",
+        help="print the CWE releases the library at LIBRARY pins, as JSON, and stop",
+    )
     args = parser.parse_args(argv)
+    if args.releases is not None:
+        if args.file or args.sha256 or args.json or args.write or args.check:
+            parser.error("--releases takes no other argument")
+        try:
+            releases = pinned_releases(load_library(Path(args.releases)))
+        except (cwe.CweError, LibraryError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(releases))
+        return 0
+    if args.file is None:
+        parser.error("the following arguments are required: file")
     try:
         report = reconcile(args.file, args.sha256)
     except cwe.CweError as exc:

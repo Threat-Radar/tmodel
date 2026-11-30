@@ -4,9 +4,9 @@ id: DL-0058
 title: "CWE import reconciliation: the file read twice, every loss named, and a CI check on MITRE's release (#146, #61)"
 type: process
 status: draft
-version: "0.1.4"
+version: "0.2.0"
 date: "2026-11-15"
-updated: "2026-11-28"
+updated: "2026-11-29"
 record: DL-0058
 bears_on: [DEC-008]
 defers_to: ARCH-0001
@@ -26,8 +26,8 @@ AI-assisted design record (per `CLAUDE.md`). Student: @Clovier, the Data lane ow
 | File | Change |
 |---|---|
 | `engine/engine/load/cwe_reconcile.py` | new: `reconcile()`, `to_markdown()`, and the command `python -m engine.load.cwe_reconcile` |
-| `engine/tests/test_cwe_reconcile.py` | 47 tests (59 with their cases), two of which run only when MITRE's file is at hand |
-| `design-log/0058-cwe-reconciliation/report-cwe-4.20.md` | the report for MITRE's CWE 4.20, the release the library pins |
+| `engine/tests/test_cwe_reconcile.py` | 47 tests (59 with their cases), two of which run only when MITRE's file is at hand; since #280, 59 tests (74 with their cases), four of which need MITRE's files |
+| `design-log/0058-cwe-reconciliation/report-cwe-4.20.md` | the report for MITRE's CWE 4.20, the library's first CWE release (`cwe`); since #262 the app serves 4.21, whose report #280 adds (below) |
 | `.github/workflows/cwe.yml` | new: the CI job |
 | `CONTRIBUTING.md` §10 | how to run it, and how to refresh the report |
 
@@ -52,11 +52,11 @@ PLAN-0002 §5 wrote the entry check as "imported entry count == union of entries
 
 ### The report
 
-The report is Markdown, and the same file always gives the same text: it names no time, no path and no file name, only the file's SHA-256. The committed `report-cwe-4.20.md` is the report for MITRE's 4.20 zip. `--write` refreshes it, and `--check` fails when it is not the report the file gives, so it cannot go stale without CI saying so.
+The report is Markdown, and the same file always gives the same text: it names no time, no path and no file name, only the file's SHA-256. Each CWE release the library pins has its committed report: `report-cwe-4.20.md` for MITRE's 4.20 zip (`cwe`), and since #280 `report-cwe-4.21.md` for 4.21 (`cwe-4-21`), the release the app serves. `--write` refreshes it, and `--check` fails when it is not the report the file gives, so it cannot go stale without CI saying so.
 
 ### The CI job
 
-`.github/workflows/cwe.yml` runs when the importer, the reconciliation, the engine's dependencies, this folder or the workflow itself change. It installs the engine and downloads MITRE's zip from the URL the library's `cwe` record names. It refuses any other bytes, checking them with `sha256sum` against the record's digest. Then it runs the reconciliation with `--check`. It fails on any loss and on a stale report, and it adds the report to the run's summary page.
+`.github/workflows/cwe.yml` runs when the importer, the reconciliation, the engine's dependencies, this folder or the workflow itself change. Since #280 a first job lists the releases from the library itself (`--releases`): `cwe` and the records linked to it whose `content.url` is a MITRE CWE List zip (`cwec_vX.Y.xml.zip`), each with its digest; the release the engine serves (`served_record`) must be one of them. Then one job per release installs the engine, checks that the release has a committed report, and downloads MITRE's zip from the record's URL. It refuses any other bytes, checking them with `sha256sum` against the record's digest. Then it runs the reconciliation with `--check`. It fails on any loss, on a stale report and on a release with no report, and it adds the report to the run's summary page. Last, it runs the release's whole-release tests on the downloaded file.
 
 ## How it was checked
 
@@ -76,7 +76,7 @@ The report is Markdown, and the same file always gives the same text: it names n
 3. **Membership of implicit views is not evaluated.** Their filters are expressions, not lists, so the report says which entries no relationship reaches instead of working out every view's members.
 4. **Relationships compared as counts per tuple,** so a relationship written twice must be kept twice. Since 2026-11-25 the tuple carries the Ordinal and the Chain_ID the import keeps on each relationship (DL-0057).
 5. **A committed report checked by CI,** rather than a CI artifact. An artifact expires, so a link on #61 would break, while the committed report can be read in review and linked, and `--check` keeps it true.
-6. **CI downloads MITRE's file.** It is never committed (`CLAUDE.md`), and CI has no other copy. The URL and digest are the library record's, written into the workflow because tmodel's library pin (`a28a013`) predates the record's digest. How the app gets the catalog stays DEC-008's question.
+6. **CI downloads MITRE's file.** It is never committed (`CLAUDE.md`), and CI has no other copy. The URL and digest are the library record's, written into the workflow because tmodel's library pin (`a28a013`) predates the record's digest. Since #280 the workflow reads them from the library's records instead. How the app gets the catalog stays DEC-008's question.
 7. **A workflow of its own,** `cwe.yml`, rather than a job in `app.yml`: it needs the network, and it runs only when the import changes. `.github/` is @nymble's in `CODEOWNERS`.
 8. **`python -m engine.load.cwe_reconcile`, not a `tmodel` command.** It is a check that reads a local file, not an answer of the engine's API (APP-0001 A-060).
 
@@ -126,11 +126,24 @@ Two more were found in the same sweep: a top-level container the importer does n
 
 The branch is merged with main (`ec3a9ca`), as @paria03 asked. Main's importer (#262) knows five more External_Reference fields, so the committed report gained their rows (0 in 4.20) and would have failed `--check` after the merge alone. The report also gains a section on the values, objects and answers, and its verdict line says so. The engine suite: 1,471 passed and 12 skipped on Python 3.13 with MITRE's file at hand, and `ruff check` and `ruff format --check` are clean on the changed files.
 
+## CWE 4.21 (#280, 2026-11-29)
+
+#262 moved the app to CWE 4.21, and all three of its reviewers noted that nothing showed 4.21 imports without loss. #280 runs this check on it and locks its numbers in. @paria03's approving review of #249 also asked this entry to tell the fixed 4.20 report apart from the release the app serves; the wording above now does.
+
+- **The report.** `report-cwe-4.21.md`, from MITRE's `cwec_v4.21.xml.zip` (SHA-256 `5225e2b4…`, the pin of the library's `cwe-4-21`), is lossless: 984 weaknesses, 431 categories, 62 views and 1,081 references; 6,785 relationships; 2,558 entries and references compared field by field; the values of all 1,477 entries, and the four kinds of object, compared with the file. Against 4.20's report, the new rows are the five External_Reference fields that schema 8.0 declares and #262 taught the importer, which 4.20 never uses and 4.21 does (`Alt_URL` 6, `Alt_URL_Date` 6, `Media_Type` 2, `Access_Restrictions` 3, `Rationale` 10); three views with relationships that 4.20 does not have (CWE-1449, CWE-1460, CWE-1468); and a new relationship nature, `Overlaps`. Every other change is a count that moved with MITRE's content, such as the weaknesses carrying `Extended_Description` (230, from 582) and `Background_Details` (177, from 58), and in each the import equals the file. One sentence needed a fix: 4.21 deprecates three weaknesses its views still reach, so 64 of its 67 deprecated entries are reached by none, where all 64 of 4.20's are. The report said "the 64 deprecated entries"; it now says "64 of the 67" when they differ (the count is `deprecated_in_file`), and 4.20's report is byte for byte the same.
+- **Overlaps.** CWE 4.21 writes it three times (CWE-1476 to CWE-1264, and CWE-788 to CWE-126 and to CWE-787), although its 7.4 schema does not declare it; the library's `cwe-4-21` summary lists it among the file's departures, all content that schema 8.0 adds. The import kept the three, but the engine's natures were schema 7.3's, so its relationship report called them undeclared. Schema 8.0 (`cwe_schema_v8.0.xsd` from cwe.mitre.org, 131,424 bytes, SHA-256 `e68782e818d5b1ba048ebfcf5ca0b663948373fa747c825f455af83fd7fbc2e0`, read on 2026-11-29 and not committed) declares 7.3's nine natures and then Overlaps (L1846), "a related weakness that has some overlap with the current weakness", with no inverse. The engine now declares it after PeerOf, in schema order, and derives no inverse, as for PeerOf. 4.20 writes none, so its report is unchanged.
+- **Whole-release tests.** `TMODEL_CWE_FULL` may name several of MITRE's files, separated by `:`. `engine/tests/conftest.py`'s `cwe_full` gives each test the file of its release, found by digest, and skips the test when there is none; a named file that is no release the tests know fails them, rather than skipping. 4.21 has its own tests beside 4.20's in `test_load_cwe.py`, `test_cwe_relationships.py` and `test_cwe_reconcile.py`, and the wrong-name check runs on both. Every 4.21 number in them was also counted from the XML with ElementTree alone, which gives the same numbers, as it does for 4.20's.
+- **CI.** The workflow reads the releases from the library (The CI job, above), so it checks 4.20 and 4.21 now, and a newly pinned release fails CI until its report is committed. That does the follow-up below to read the URL and the digest from the library's records. The list is `pinned_releases` in `cwe_reconcile.py` (`--releases LIBRARY`), with tests: `cwe` and the records linked to it by `supersedes` or `superseded_by`, either way and through any number of steps, whose `content.url` is a CWE List zip. A CWE release that no link reaches (a CWE 5.0 record the library holds for reference, say, which this importer of schema 7 files could not read) is left out rather than blocking the library's pin. The library is loaded strictly, as `bin/build-engine` loads it, so a library the build would refuse fails here too. Each release's job also runs its whole-release tests with `TMODEL_CWE_FULL` set to the downloaded file, so CI holds the numbers, and a newly pinned release fails until its digest is in `CWE_RELEASES` and its tests are written.
+- **Local weaknesses.** A local weakness file writes CWE's natures, so it may now write `Overlaps` too (a test in `test_local_weaknesses.py`); HasMember is still refused there.
+- **How it was checked.** With both files in `TMODEL_CWE_FULL`, the four CWE and local weakness test files pass whole (230 tests); with 4.21's alone, 4.20's tests skip; with another file, the whole-release tests fail with its digest. Each CI job's whole-release step, run locally with its one file, runs that release's four tests and skips the other's. `--releases`, run on this checkout's library, lists 4.20 (`cwe`) and 4.21 (`cwe-4-21`, the one the engine serves) with their digests. `--check` passes for both committed reports.
+- **Review changes.** One reviewer agent read the change before it went up and found these, all fixed: the deprecated-entries sentence; this section's "every difference is accounted for", which listed only the new rows; a release list chosen by URL alone, which would have taken in a CWE 5.0 record outside the line, now `pinned_releases`, tested; the whole-release tests, which no CI job ran; `engine/engine/load/library.py` and the tests missing from the workflow's paths; #262's three reviewers, not two; and stale counts in this entry.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-15: take #146 once #145 was up for review (#248), as local work, nothing committed until reviewed.
 - @Clovier, 2026-11-25: "also fix 249", after @kriishnaa-18's re-review of `f9912fe`. The fixes above are Claude Code's draft; the pull request review is where they are accepted or rejected.
 - @Clovier, 2026-11-28: "start the fix", after @paria03's re-review of `a385dfa`. Also Claude Code's draft until the review accepts it.
+- @Clovier, 2026-11-29, for #280: "yes download the 4.21 file"; offered to leave Overlaps undeclared or to teach the engine, "teach the engine now, go ahead with the download" (schema 8.0); then "go ahead and start 280". Claude Code's draft until the pull request review accepts it.
 
 The code, the report and the choices above are the agent's draft until a human reviews them on the pull request.
 
@@ -146,12 +159,16 @@ The code, the report and the choices above are the agent's draft until a human r
 - **A reconciliation over three views.** It would call 79 entries the import keeps "extra", and it would miss what PLAN-0002 §5 wants, which is that nothing is dropped.
 - **Committing MITRE's catalog for CI.** `CLAUDE.md` forbids committing third-party files; the library holds the locator and the digest.
 - **A CI artifact as the report.** It expires, and the link on #61 with it.
+- **Leaving Overlaps undeclared** (#280, offered on 2026-11-29). The import keeps the links either way, but the engine would call a nature of the release it serves undeclared; @Clovier chose to declare it.
+- **Deriving an inverse for Overlaps**, as if it were symmetric. Schema 8.0 names none, as for PeerOf (DL-0057).
+- **Naming the releases in the workflow**, as before #280. The next release would go unchecked until someone edited the workflow.
+- **A second variable for 4.21's file.** One variable that takes several files serves the next release too.
 
 ## Follow-ups
 
 - Link the report on #61 (#146's last box) once this merges.
-- When tmodel's library pin moves past library#21, have the workflow read the URL and the digest from the submodule's `cwe` record.
-- When the library pins another CWE release, regenerate the report for it.
+- ~~When tmodel's library pin moves past library#21, have the workflow read the URL and the digest from the submodule's `cwe` record.~~: done by #280, for every CWE release the library pins.
+- When the library pins another CWE release, add its report with `--write` in the same pull request (CI fails until it is there, #280), its digest to `CWE_RELEASES` in `engine/tests/conftest.py`, and its whole-release tests.
 - The same check for the CAPEC import (#244), once it merges.
 
 ## Gate

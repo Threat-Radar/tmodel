@@ -1,28 +1,41 @@
 name: cwe
 # The CWE import's reconciliation (#146, DL-0058; PLAN-0002 §5's acceptance test):
-# import MITRE's pinned CWE release, read the same file a second time with
-# ElementTree alone, and fail on any loss, or when the committed report is not the
-# one the release gives. MITRE's file is never committed (CLAUDE.md), so the job
-# downloads it and refuses any other bytes: the URL and SHA-256 are those of the
-# library's `cwe` record (Threat-Radar/library#21). How the app gets the catalog is
-# DEC-008, still open; this fetch is for the check only. GitHub runners only
-# (APP-0001 A-043); actions pinned to full commit SHAs.
+# import each CWE release the library pins, read the same file a second time with
+# ElementTree alone, and fail on any loss, or when the committed report is not the one
+# the release gives. The releases come from the library itself (#280): `cwe` and the
+# records linked to it by supersedes or superseded_by whose content.url is a MITRE CWE
+# List zip, each with its SHA-256 (`cwe_reconcile --releases`), each checked against
+# design-log/0058-cwe-reconciliation/report-cwe-<version>.md and by its whole-release
+# tests; the release the engine serves must be one of them. MITRE's files are never
+# committed (CLAUDE.md), so each job downloads its file and refuses any other bytes. How the app gets a catalog
+# is DEC-008 (ADR-0014, proposed); this fetch is for the check only. GitHub runners
+# only (APP-0001 A-043); actions pinned to full commit SHAs.
 
 on:
   pull_request:
     paths:
       - "engine/engine/load/cwe.py"
       - "engine/engine/load/cwe_reconcile.py"
+      - "engine/engine/load/library.py" # reads the records that name the releases
       - "engine/pyproject.toml"
+      - "engine/tests/conftest.py"
+      - "engine/tests/test_load_cwe.py"
+      - "engine/tests/test_cwe_relationships.py"
+      - "engine/tests/test_cwe_reconcile.py"
       - "design-log/0058-cwe-reconciliation/**"
       - ".github/workflows/cwe.yml"
-      - "library" # the submodule's pin, which carries the `cwe` record (#249 review)
+      - "library" # the submodule's pin, which carries the CWE records (#249 review)
   push:
     branches: [main]
     paths:
       - "engine/engine/load/cwe.py"
       - "engine/engine/load/cwe_reconcile.py"
+      - "engine/engine/load/library.py" # reads the records that name the releases
       - "engine/pyproject.toml"
+      - "engine/tests/conftest.py"
+      - "engine/tests/test_load_cwe.py"
+      - "engine/tests/test_cwe_relationships.py"
+      - "engine/tests/test_cwe_reconcile.py"
       - "design-log/0058-cwe-reconciliation/**"
       - ".github/workflows/cwe.yml"
       - "library"
@@ -36,13 +49,41 @@ permissions:
   contents: read
 
 jobs:
-  reconcile:
-    name: CWE import reconciliation
+  releases:
+    name: CWE releases the library pins
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true # the library's records name each release and its digest
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the engine
+        run: python -m pip install -e ./engine
+      - name: List each release and its digest
+        id: list
+        run: |
+          releases=$(python -m engine.load.cwe_reconcile --releases library)
+          echo "$releases"
+          echo "matrix=$releases" >> "$GITHUB_OUTPUT"
+
+  reconcile:
+    name: CWE import reconciliation (${{ matrix.version }})
+    needs: releases
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.releases.outputs.matrix) }}
     env:
-      CWE_URL: https://cwe.mitre.org/data/xml/cwec_v4.20.xml.zip
-      CWE_SHA256: 3976f599e5e5200219a3108bb896d06e2a88fbb293369e1883cb423a5e9d7d50
-      REPORT: design-log/0058-cwe-reconciliation/report-cwe-4.20.md
+      VERSION: ${{ matrix.version }}
+      CWE_URL: ${{ matrix.url }}
+      CWE_SHA256: ${{ matrix.sha256 }}
+      REPORT: design-log/0058-cwe-reconciliation/report-cwe-${{ matrix.version }}.md
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,8 +91,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Install the engine
-        run: python -m pip install -e ./engine
+      - name: Install the engine and pytest
+        run: python -m pip install -e "./engine[dev]"
+      - name: The release has a committed report
+        run: |
+          if [ ! -f "$REPORT" ]; then
+            echo "::error::no report for CWE $VERSION: run python -m engine.load.cwe_reconcile cwec_v$VERSION.xml.zip --sha256 $CWE_SHA256 --write $REPORT, and commit it"
+            exit 1
+          fi
       - name: Download MITRE's CWE release and check its digest
         run: |
           curl -fsSL --retry 3 --retry-delay 10 -o "$RUNNER_TEMP/cwe.xml.zip" "$CWE_URL"
@@ -61,3 +108,10 @@ jobs:
         run: |
           python -m engine.load.cwe_reconcile "$RUNNER_TEMP/cwe.xml.zip" \
             --sha256 "$CWE_SHA256" --check "$REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The release's whole-release tests
+        # a release with no tests fails them: its digest is not in engine/tests/conftest.py
+        working-directory: engine
+        run: |
+          TMODEL_CWE_FULL="$RUNNER_TEMP/cwe.xml.zip" python -m pytest -q \
+            tests/test_load_cwe.py tests/test_cwe_relationships.py tests/test_cwe_reconcile.py \
+            -k "test_the_whole or on_the_whole_release"

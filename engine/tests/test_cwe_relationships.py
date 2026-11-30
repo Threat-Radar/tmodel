@@ -3,12 +3,12 @@
 Runs on the CWE sample (`fixtures/cwe/`, 12 entries copied verbatim from CWE 4.20). The
 relationships it writes are read here a second time with ElementTree alone, with no
 engine code, and compared with what the reader keeps. Set TMODEL_CWE_FULL to MITRE's
-cwec_v4.20.xml.zip to check the whole release too: 1,602 weakness relationships and
-5,024 memberships, the counts on #61.
+cwec_v4.20.xml.zip, cwec_v4.21.xml.zip or both, separated by `:`, to check each whole
+release too (`conftest.py`): 1,602 weakness relationships and 5,024 memberships in 4.20,
+the counts on #61, and 1,622 and 5,163 in 4.21.
 """
 
 import io
-import os
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -22,7 +22,6 @@ from engine.load.cwe import Relationship
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "cwe"
 SAMPLE = FIXTURES / "cwec_v4.20-sample.xml"
 SAMPLE_SHA256 = "e26b565b22747a93e88a999f24d1578299e53d6669011bb9c015e690fef26b43"
-FULL_SHA256 = "3976f599e5e5200219a3108bb896d06e2a88fbb293369e1883cb423a5e9d7d50"
 NS = "{http://cwe.mitre.org/cwe-7}"
 CONTAINERS = (
     ("Weaknesses", "Related_Weaknesses"),
@@ -171,10 +170,12 @@ def test_the_inverses_the_schema_declares_are_derived(catalog):
         assert inverse in expected
 
 
-def test_peerof_canalsobe_and_startswith_have_no_inverse():
-    # CanAlsoBe "is not necessarily reciprocal" (L973); PeerOf and StartsWith name none.
+def test_peerof_canalsobe_overlaps_and_startswith_have_no_inverse():
+    # CanAlsoBe "is not necessarily reciprocal" (L973); PeerOf, StartsWith and schema
+    # 8.0's Overlaps name none.
     stated = [
-        Relationship("CWE-1", nature, "CWE-2", 1000) for nature in ("PeerOf", "CanAlsoBe")
+        Relationship("CWE-1", nature, "CWE-2", 1000)
+        for nature in ("PeerOf", "CanAlsoBe", "Overlaps")
     ] + [Relationship("CWE-3", "StartsWith", "CWE-4", 709, chain="CWE-3")]
     assert cwe.with_inverses(stated) == tuple(stated)
 
@@ -275,7 +276,21 @@ def test_two_primaries_of_one_nature_in_one_view_are_reported(tmp_path):
 
 
 def test_a_nature_the_schema_does_not_declare_is_kept_without_an_inverse(tmp_path):
-    # CWE 4.21 (schema 7.4) writes Overlaps, which schema 7.3 does not declare
+    # no schema declares this one; CWE 4.21's Overlaps was such a nature until #280
+    catalog = _edited(
+        tmp_path,
+        '<Related_Weakness Nature="PeerOf" CWE_ID="352" View_ID="1000"/>',
+        '<Related_Weakness Nature="Resembles" CWE_ID="352" View_ID="1000"/>',
+    )
+    resembles = [r for r in catalog.relationships() if r.nature == "Resembles"]
+    assert _tuples(resembles) == [("CWE-79", "Resembles", "CWE-352", 1000, None, None)]
+    report = catalog.relationship_report()
+    assert [r["nature"] for r in report["undeclared_natures"]] == ["Resembles"]
+    assert report["natures"]["Resembles"] == 1 and "Resembles" not in report["derived_natures"]
+
+
+def test_overlaps_is_declared_by_schema_8_and_kept_without_an_inverse(tmp_path):
+    # CWE 4.21 writes Overlaps in its 7.4 file; schema 8.0 declares it and no inverse (#280)
     catalog = _edited(
         tmp_path,
         '<Related_Weakness Nature="PeerOf" CWE_ID="352" View_ID="1000"/>',
@@ -284,8 +299,9 @@ def test_a_nature_the_schema_does_not_declare_is_kept_without_an_inverse(tmp_pat
     overlaps = [r for r in catalog.relationships() if r.nature == "Overlaps"]
     assert _tuples(overlaps) == [("CWE-79", "Overlaps", "CWE-352", 1000, None, None)]
     report = catalog.relationship_report()
-    assert [r["nature"] for r in report["undeclared_natures"]] == ["Overlaps"]
+    assert report["undeclared_natures"] == []
     assert report["natures"]["Overlaps"] == 1 and "Overlaps" not in report["derived_natures"]
+    assert list(report["natures"])[-2:] == ["Overlaps", "HasMember"]  # schema order
 
 
 def test_membership_whose_element_names_interleave_is_read_in_order(tmp_path):
@@ -363,13 +379,12 @@ def test_the_objects_still_hold_no_relationship(catalog):
     assert set(predicates) == {"exploited_by", "instance_of"}
 
 
-# --- the whole 4.20 release -------------------------------------------------------------
+# --- the whole releases ------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not os.environ.get("TMODEL_CWE_FULL"), reason="TMODEL_CWE_FULL not set")
-def test_the_whole_420_release_keeps_every_relationship():
-    path = Path(os.environ["TMODEL_CWE_FULL"])
-    catalog = cwe.load_catalog(path, FULL_SHA256)
+def test_the_whole_420_release_keeps_every_relationship(cwe_full):
+    path, sha256 = cwe_full("4.20")
+    catalog = cwe.load_catalog(path, sha256)
     with zipfile.ZipFile(io.BytesIO(path.read_bytes())) as archive:
         root = ElementTree.fromstring(archive.read(archive.namelist()[0]))
     assert _tuples(catalog.stated_relationships) == _written(root)
@@ -397,3 +412,43 @@ def test_the_whole_420_release_keeps_every_relationship():
     assert report["views_not_read"] == {} and report["undeclared_natures"] == []
     members = Counter(catalog.get(r.source).kind for r in catalog.stated_relationships)
     assert members == {"Weakness": 1602, "Category": 4260, "View": 764}
+
+
+def test_the_whole_421_release_keeps_every_relationship(cwe_full):
+    # CWE 4.21 (#280) writes schema 8.0's Overlaps three times, now a declared nature
+    path, sha256 = cwe_full("4.21")
+    catalog = cwe.load_catalog(path, sha256)
+    with zipfile.ZipFile(io.BytesIO(path.read_bytes())) as archive:
+        root = ElementTree.fromstring(archive.read(archive.namelist()[0]))
+    assert _tuples(catalog.stated_relationships) == _written(root)
+    report = catalog.relationship_report()
+    assert (report["stated"], report["derived"]) == (6785, 6648)
+    assert list(report["natures"].items()) == [  # in schema order
+        ("ChildOf", 1324),
+        ("StartsWith", 3),
+        ("CanPrecede", 148),
+        ("Requires", 13),
+        ("CanAlsoBe", 28),
+        ("PeerOf", 103),
+        ("Overlaps", 3),
+        ("HasMember", 5163),
+    ]
+    assert report["derived_natures"] == {
+        "ParentOf": 1324,
+        "CanFollow": 148,
+        "RequiredBy": 13,
+        "MemberOf": 5163,
+    }
+    assert len(report["views"]) == 44
+    # 31 Primary ordinals off ChildOf (one on an Overlaps), the same 3 Chain_IDs
+    assert (len(report["ordinal_departures"]), len(report["chain_departures"])) == (31, 3)
+    assert report["primary_repeated"] == report["targets_not_read"] == []
+    assert report["views_not_read"] == {} and report["undeclared_natures"] == []
+    overlaps = [r for r in catalog.stated_relationships if r.nature == "Overlaps"]
+    assert sorted((r.source, r.target) for r in overlaps) == [
+        ("CWE-1476", "CWE-1264"),
+        ("CWE-788", "CWE-126"),
+        ("CWE-788", "CWE-787"),
+    ]
+    members = Counter(catalog.get(r.source).kind for r in catalog.stated_relationships)
+    assert members == {"Weakness": 1622, "Category": 4350, "View": 813}
