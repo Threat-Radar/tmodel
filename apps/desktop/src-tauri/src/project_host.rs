@@ -20,6 +20,7 @@ use crate::engine::{EngineState, ENGINE_PORT};
 const PROOF_DOMAIN: &[u8] = b"tmodel-host-session-v1:";
 const MAX_RESPONSE: u64 = 32 * 1024 * 1024;
 const MAX_MODEL_TEXT: usize = 16 * 1024 * 1024;
+const MAX_RESPONSE_HEADERS: u64 = 4096;
 const MAX_PROOF_RESPONSE: u64 = 4096;
 
 // Intentionally neither Debug nor Serialize: credentials must not enter logs.
@@ -273,14 +274,32 @@ pub async fn project_host_session(
     .map_err(|_| "The project session could not be verified.".to_string())?
 }
 
-struct ImportConnection {
+/// A socket that has passed the ownership challenge. An operation-specific
+/// resource owns it and can consume it once or shut it down during a request.
+struct VerifiedEngineConnection {
     verified: Mutex<Option<TcpStream>>,
     cancellation: TcpStream,
 }
 
+impl VerifiedEngineConnection {
+    fn take(&self) -> Result<TcpStream, &'static str> {
+        self.verified
+            .lock()
+            .map_err(|_| "The verified engine connection is unavailable.")?
+            .take()
+            .ok_or("The verified engine connection was already used.")
+    }
+
+    fn cancel(&self) {
+        let _ = self.cancellation.shutdown(Shutdown::Both);
+    }
+}
+
+struct ImportConnection(VerifiedEngineConnection);
+
 impl Resource for ImportConnection {
     fn close(self: Arc<Self>) {
-        let _ = self.cancellation.shutdown(Shutdown::Both);
+        self.0.cancel();
     }
 }
 
@@ -298,36 +317,46 @@ fn verify_import_connection(
     let challenge = random_hex(32)?;
     let probe = format!("GET /host/health?challenge={challenge} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Tmodel-Import: 1\r\n\r\n");
     socket.write_all(probe.as_bytes()).map_err(unavailable)?;
-    let proof = BufReader::new(ProofReader {
-        socket: &socket,
-        deadline: Instant::now() + Duration::from_secs(2),
-    });
-    let (answer, keep_alive) =
-        read_import_proof(proof).ok_or_else(|| "unverified_engine".to_string())?;
-    if !verify_proof(&credentials.token, &challenge, &answer) {
-        return Err("unverified_engine".into());
-    }
-    if !keep_alive {
-        return Err("not_enabled".into());
-    }
+    verify_connection_proof(&socket, &credentials.token, &challenge)?;
     socket
         .set_read_timeout(Some(Duration::from_secs(180)))
         .map_err(unavailable)?;
     socket
         .set_write_timeout(Some(Duration::from_secs(30)))
         .map_err(unavailable)?;
-    Ok(ImportConnection {
+    Ok(ImportConnection(VerifiedEngineConnection {
         cancellation: socket.try_clone().map_err(unavailable)?,
         verified: Mutex::new(Some(socket)),
-    })
+    }))
 }
 
-struct ProofReader<'a> {
+/// Verify the proof and continuation on the same socket before using it for an operation.
+fn verify_connection_proof(
+    socket: &TcpStream,
+    token: &str,
+    challenge: &str,
+) -> Result<(), &'static str> {
+    let proof = DeadlineReader {
+        socket,
+        deadline: Instant::now() + Duration::from_secs(2),
+    };
+    let (answer, keep_alive) =
+        read_engine_response(proof, MAX_PROOF_RESPONSE).map_err(|_| "unverified_engine")?;
+    if answer.status != 200 || !verify_proof(token, challenge, &answer.body) {
+        return Err("unverified_engine");
+    }
+    if !keep_alive {
+        return Err("not_enabled");
+    }
+    Ok(())
+}
+
+struct DeadlineReader<'a> {
     socket: &'a TcpStream,
     deadline: Instant,
 }
 
-impl Read for ProofReader<'_> {
+impl Read for DeadlineReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -338,21 +367,17 @@ impl Read for ProofReader<'_> {
     }
 }
 
-fn read_import_proof(reader: impl BufRead) -> Option<(Value, bool)> {
-    let mut bounded = reader.take(MAX_PROOF_RESPONSE);
-    let (status, length, keep_alive) = read_import_headers(&mut bounded)?;
-    if status != 200 || length > bounded.limit() {
-        return None;
-    }
-    let mut body = vec![0; length as usize];
-    bounded.read_exact(&mut body).ok()?;
-    Some((serde_json::from_slice(&body).ok()?, keep_alive))
-}
-
-fn read_import_headers(mut headers: impl BufRead) -> Option<(u16, u64, bool)> {
+fn read_engine_headers(mut headers: impl BufRead) -> Option<(u16, u64, bool)> {
     let mut line = String::new();
     headers.read_line(&mut line).ok()?;
-    let status = line.split_ascii_whitespace().nth(1)?.parse().ok()?;
+    let mut status_line = line.split_ascii_whitespace();
+    if !matches!(status_line.next(), Some("HTTP/1.0" | "HTTP/1.1")) {
+        return None;
+    }
+    let status = status_line.next()?.parse().ok()?;
+    if !(200..=599).contains(&status) {
+        return None;
+    }
     let mut length = None;
     let mut keep_alive = false;
     loop {
@@ -369,6 +394,8 @@ fn read_import_headers(mut headers: impl BufRead) -> Option<(u16, u64, bool)> {
                 return None;
             }
             length = Some(value.trim().parse::<u64>().ok()?);
+        } else if key.eq_ignore_ascii_case("transfer-encoding") {
+            return None;
         } else if key.eq_ignore_ascii_case("connection") {
             keep_alive = value.trim().eq_ignore_ascii_case("keep-alive");
         }
@@ -377,23 +404,39 @@ fn read_import_headers(mut headers: impl BufRead) -> Option<(u16, u64, bool)> {
 }
 
 #[derive(Serialize)]
-pub struct ImportAnswer {
+pub struct EngineAnswer {
     status: u16,
     body: Value,
+}
+
+fn read_engine_response(
+    socket: impl Read,
+    response_limit: u64,
+) -> Result<(EngineAnswer, bool), &'static str> {
+    let mut reader = BufReader::new(socket.take(response_limit));
+    let (status, length, keep_alive) =
+        read_engine_headers((&mut reader).take(MAX_RESPONSE_HEADERS))
+            .ok_or("The engine returned invalid response headers.")?;
+    let remaining = reader.get_ref().limit() + reader.buffer().len() as u64;
+    if length > remaining {
+        return Err("The engine response is too large.");
+    }
+    let mut response = reader.take(length);
+    let body =
+        serde_json::from_reader(&mut response).map_err(|_| "The engine returned invalid JSON.")?;
+    if response.limit() != 0 {
+        return Err("The engine response was incomplete.");
+    }
+    Ok((EngineAnswer { status, body }, keep_alive))
 }
 
 fn send_import(
     connection: &ImportConnection,
     port: u16,
     request: Value,
-) -> Result<ImportAnswer, String> {
+) -> Result<EngineAnswer, String> {
     // This stream is consumed once. Never reconnect after the proof or retry an upload.
-    let mut stream = connection
-        .verified
-        .lock()
-        .map_err(|_| "The verified import connection is unavailable.")?
-        .take()
-        .ok_or("The verified import connection was already used.")?;
+    let mut stream = connection.0.take()?;
     let payload = serde_json::to_vec(&request).map_err(|_| "Invalid import request.")?;
     drop(request);
     let header = format!("POST /import/sbom HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len());
@@ -402,16 +445,10 @@ fn send_import(
         .and_then(|()| stream.write_all(&payload))
         .map_err(|_| "The verified import connection closed.")?;
     drop(payload);
-    let mut reader = BufReader::new(stream);
-    let (status, length, _) = read_import_headers((&mut reader).take(MAX_PROOF_RESPONSE))
-        .ok_or("The engine returned invalid import headers.")?;
-    let mut response = reader.take(length);
-    let body = serde_json::from_reader(&mut response)
-        .map_err(|_| "The engine returned invalid import JSON.")?;
-    if response.limit() != 0 {
-        return Err("The engine's import response was incomplete.".into());
-    }
-    Ok(ImportAnswer { status, body })
+    // Imports already allow the length declared by the verified engine. Future
+    // operations should supply the bound from their own response contract.
+    let (answer, _) = read_engine_response(stream, u64::MAX)?;
+    Ok(answer)
 }
 
 #[tauri::command]
@@ -441,7 +478,7 @@ pub async fn upload_import(
     app: AppHandle,
     connection: ResourceId,
     request: Value,
-) -> Result<ImportAnswer, String> {
+) -> Result<EngineAnswer, String> {
     trusted_window(&window)?;
     if !app.state::<EngineState>().owned() {
         return Err("unverified_engine".into());
@@ -716,6 +753,26 @@ mod tests {
         headers
     }
 
+    fn reply_to_import_probe(reader: &mut BufReader<TcpStream>, token: &str, keep_alive: bool) {
+        let headers = read_headers(reader);
+        assert!(headers.starts_with("GET /host/health?challenge="));
+        assert!(headers.contains("X-Tmodel-Import: 1\r\n"));
+        assert!(!headers.contains("Authorization"));
+        let challenge = headers.split(['=', ' ']).nth(2).unwrap();
+        let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).unwrap();
+        mac.update(PROOF_DOMAIN);
+        mac.update(challenge.as_bytes());
+        let proof = mac.finalize().into_bytes();
+        let body = json!({"challenge": challenge, "proof": format!("{proof:x}")}).to_string();
+        let connection = if keep_alive { "keep-alive" } else { "close" };
+        write!(
+            reader.get_mut(),
+            "HTTP/1.0 200 OK\r\nConnection: {connection}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
+
     #[test]
     fn an_independent_engine_receives_zero_import_bytes() {
         use std::net::TcpListener;
@@ -782,19 +839,7 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             let mut reader = BufReader::new(socket);
-            let headers = read_headers(&mut reader);
-            let challenge = headers.split(['=', ' ']).nth(2).unwrap();
-            let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).unwrap();
-            mac.update(PROOF_DOMAIN);
-            mac.update(challenge.as_bytes());
-            let proof = mac.finalize().into_bytes();
-            let body = json!({"challenge": challenge, "proof": format!("{proof:x}")}).to_string();
-            write!(
-                reader.get_mut(),
-                "HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
+            reply_to_import_probe(&mut reader, token, true);
 
             let headers = read_headers(&mut reader);
             assert!(headers.starts_with("POST /import/sbom HTTP/1.0\r\n"));
@@ -825,6 +870,113 @@ mod tests {
             200
         );
         assert!(send_import(&connection, port, request).is_err());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_valid_proof_on_a_closing_connection_grants_no_resource() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = "test-only-token";
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(socket);
+            reply_to_import_probe(&mut reader, token, false);
+            assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+        });
+        let credentials = HostCredentials {
+            token: token.into(),
+            identity: "test-only-identity".into(),
+        };
+        assert_eq!(
+            verify_import_connection(port, &credentials)
+                .err()
+                .as_deref(),
+            Some("not_enabled")
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn response_reader_checks_size_and_framing_before_accepting_json() {
+        let headers = b"HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\n";
+        assert_eq!(
+            read_engine_response(headers.as_slice(), headers.len() as u64 + 2).err(),
+            Some("The engine response is too large.")
+        );
+
+        for response in [
+            "HTTP/1.0 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+            "HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n{}",
+            "HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\n{}",
+        ] {
+            assert!(read_engine_response(response.as_bytes(), response.len() as u64 + 1).is_err());
+        }
+        let headers = format!(
+            "HTTP/1.0 200 OK\r\nX-Test: {}\r\nContent-Length: 2\r\n\r\n{{}}",
+            "a".repeat(MAX_RESPONSE_HEADERS as usize)
+        );
+        assert!(read_engine_response(headers.as_bytes(), headers.len() as u64).is_err());
+
+        let valid = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+        let (answer, _) = read_engine_response(valid.as_slice(), valid.len() as u64).unwrap();
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.body, json!({}));
+    }
+
+    #[test]
+    fn deadline_reader_refuses_to_read_after_the_absolute_deadline() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.write_all(b"{}").unwrap();
+        let mut reader = DeadlineReader {
+            socket: &socket,
+            deadline: Instant::now(),
+        };
+        assert_eq!(
+            reader.read(&mut [0; 2]).unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+
+    #[test]
+    fn canceling_the_resource_interrupts_a_blocked_response_read() {
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = "test-only-token";
+        let (received, waiting) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(socket);
+            reply_to_import_probe(&mut reader, token, true);
+            assert!(read_headers(&mut reader).starts_with("POST /import/sbom "));
+            let mut body = [0; 2];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(&body, b"{}");
+            received.send(()).unwrap();
+            assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+        });
+        let credentials = HostCredentials {
+            token: token.into(),
+            identity: "test-only-identity".into(),
+        };
+        let connection = Arc::new(verify_import_connection(port, &credentials).unwrap());
+        let worker = Arc::clone(&connection);
+        let in_flight = std::thread::spawn(move || send_import(&worker, port, json!({})));
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        Resource::close(connection);
+        assert!(in_flight.join().unwrap().is_err());
         server.join().unwrap();
     }
 

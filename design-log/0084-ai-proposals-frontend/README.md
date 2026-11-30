@@ -4,7 +4,7 @@ id: DL-0084
 title: "AI proposal generation in the desktop project workspace"
 type: process
 status: draft
-version: "0.1.1"
+version: "0.1.2"
 date: "2026-11-28"
 updated: "2026-11-29"
 record: DL-0084
@@ -30,6 +30,9 @@ the contract’s setup instructions with a copy action for the model pull comman
 Generation reports an indeterminate wait with a five-minute deadline. **Stop waiting**
 cancels the client request and discards its eventual response. The engine may finish
 the request independently and return busy on an immediate retry.
+The engine uses `generation_failed` for both an unusable draft and a prompt that
+exceeds the model's context. The panel gives size guidance for large imports
+using the same app-authored message for both cases.
 
 The primary toolbar action uses the existing button tokens and a small sparkle icon.
 The compact preview groups counts with its AI-proposed label and keeps the heading
@@ -67,9 +70,38 @@ The authenticated proposal save and the human review save are separate operation
   returns a JSON projection of the document. The native operation for generation
   needs canonical model text or an engine-owned lookup for that revision. Neither a
   loopback URL nor a report projection provides that operation.
-- The desktop build registers zero AI transports and zero persistence adapters.
-  The webview contacts no AI endpoint. Existing credentials stay in the existing
-  session flow. The GitHub Pages build excludes the entire desktop feature.
+- The production composition leaves the AI adapters unregistered. The current
+  launcher and session flow apply, and only the explicit desktop development
+  replay supplies AI operations.
+
+## Native transport preparation
+
+- `project_host.rs` factors the existing HMAC challenge and one-use socket out of
+  the import operation. The proof must be valid and the same socket must stay
+  open. The import probe sends only its fixed headers and fresh challenge.
+  The reader bounds headers, requires a single Content-Length, and checks
+  the declared body length against the response budget remaining after the
+  headers before parsing JSON. The proof has a two-second absolute read
+  deadline and a 4 KiB combined budget. The upload keeps its existing
+  response length behavior.
+- `ai-native.ts` adapts four host bindings to the existing readiness, generation,
+  save, and outcome-lookup interfaces. It opens a resource for the specific
+  operation before passing the project revision or candidate to the host. It
+  preserves the source and operation identifiers used by conflict and recovery
+  handling. An explicit refusal while opening the save resource leaves the
+  draft eligible to retry. An ambiguous failure after the save is sent still
+  requires outcome lookup. The host bindings await the backend contract.
+- `native-connection.ts` shares resource cleanup with import. Abort closes an
+  active socket, releases a resource if its proof finishes after cancellation,
+  and discards a late response. The existing five-minute generation timer
+  covers opening the resource and waiting for its response. Socket cancellation
+  ends the desktop wait while the engine can finish independently.
+- Regressions cover external-engine refusal, single use on the proved socket,
+  bounded and incomplete responses, socket shutdown, and the UI deadline.
+  Native macOS WKWebView rehearsal used the current replay for SBOM and scan
+  selection, project creation, proposal preview, and mock save. Version 2
+  opened in Review & Edit with `attack-paths/v2` provenance and keyboard focus on
+  the selected path. The replay uses in-memory versions.
 
 ## Contract and development replay
 
@@ -89,6 +121,8 @@ The authenticated proposal save and the human review save are separate operation
   The draft answer's only change is `generated_by.prompt` (`attack-paths/v2`), which the
   parser already took; its errors and their codes are unchanged. The review replay below is
   regenerated from the new fixture (only the prompt version changes).
+- The same fixture matches [#303 at `2c64bbb`](https://github.com/Threat-Radar/tmodel/tree/2c64bbb)
+  byte for byte. The backend's route test reproduced it at that head.
 - Review and risk data in `ai-proposals-revisions.json` comes from the same
   fixture’s request and response YAML through #296 base
   `a56154732978efcfbecde0422f47218963a46138` and its existing `ReviewService`.
@@ -112,9 +146,12 @@ The authenticated proposal save and the human review save are separate operation
 
 ## Integration after the backend stack lands
 
-1. **AI engine owner (@Clovier)** resolves #303’s local-only redirect, model digest
-   and timeout review findings and publishes the final route fixtures. Recheck
-   readiness and generation response shapes against the merged contract.
+1. **AI engine owner (@Clovier)** publishes an authenticated generation contract
+   for the exact current editable project revision, or provides authenticated
+   canonical YAML for that revision and an owned-engine operation for generation.
+   #303 addressed the redirect, model digest, and deadline review findings by
+   `2c64bbb`. Recheck the merged contract and confirm response bounds and
+   cancellation behavior for the desktop operations.
 2. **AI engine and review owners (@Clovier and @paria03)** agree on the authenticated
    engine operation for proposal persistence. It must authorize the app-owned
    session and project, compare the expected revision under the workspace lock,
@@ -126,18 +163,17 @@ The authenticated proposal save and the human review save are separate operation
    provenance should be bound to the issued draft, such as through a server-owned
    draft or a digest-bound issuance record. Do not use a human review endpoint
    for arbitrary model replacement.
-3. **Desktop host and launcher integration** wire the generation and persistence
-   adapters to verified native operations. Resolve the canonical source from the
-   exact editable revision on the owned engine, validate that revision’s identity
-   before sending it to inference, and use #296’s same-connection proof principle
-   or an authenticated in-engine operation. Never reuse an import resource for a
-   different route or connect again after verifying ownership. Define cancellation
-   and deadlines with the engine. Enable `--enable-import`, `--projects` and
-   `--enable-ai` only after those paths are integrated.
+3. **Desktop host and launcher integration** wires the approved adapters to
+   verified native operations. Preserve #296's same-socket import handshake as
+   the shared server lands. Give each AI command its own native operation scope
+   and keep the ownership proof on the connection that carries the request.
+   Enable `--enable-import`, `--projects`, and `--enable-ai` after the integrated
+   paths pass the packaged app rehearsal.
 4. **Review and risk owner (@paria03)** confirms effective human acceptance,
-   rejection and impact rating creation with #291 and the #269 risk service.
-   **Packaged schema owner** lands #301. The release uses #304’s bundled CAPEC
-   catalog with the pinned CWE release.
+   rejection, and creation of the first scoped impact rating with #291 and the
+   #269 risk service. **Packaged schema owner (@Maimcghee)** resolves #301's
+   validation review findings so #291 can ship validated project writes. The
+   release uses #304’s bundled CAPEC catalog with the pinned CWE release.
 5. **Frontend owner (@kriishnaa-18)** wires the approved adapters into the existing
    desktop backend composition and repeats the end-to-end rehearsal in a downloaded
    macOS build. Check setup, import to generation, local-only inference, regeneration,
@@ -152,7 +188,6 @@ and focused heading, which were missing when the proposal workflow used a modal.
 Rebuilding YAML from a graph or report would lose data. Direct loopback calls or
 file writes from the webview would bypass the verified engine boundary. The feature
 uses a revision-scoped panel and explicit development replay while production
-operations are unavailable. Drafts last for the app session. Current backend
-reviews also flag the CAPEC label when a record is reused. The preview displays
-the reference the engine supplies, and its provenance validation rejects a missing
-or malformed digest. No in-app model installation or risk calculation is added.
+operations are unavailable. Drafts last for the app session. #303 resolves the
+CAPEC label when reusing a record. The preview displays the reference the engine
+supplies, and its provenance validation rejects a missing or malformed digest.

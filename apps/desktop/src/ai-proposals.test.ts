@@ -164,6 +164,20 @@ describe("AI generation", () => {
     }
   });
 
+  it("offers size guidance for a generation failure without displaying engine diagnostics", async () => {
+    const { controller, transport } = setup();
+    await openReady(controller);
+    vi.mocked(transport.generate).mockResolvedValueOnce({
+      status: 422,
+      body: { error: { code: "generation_failed", message: "Private model text", problems: ["Private detail"] } },
+    });
+    await controller.generate();
+    expect(controller.state.message).toMatch(/could not produce a usable draft.*smaller import/i);
+    expect(controller.state.message).not.toMatch(/private|try generating again/i);
+    expect(controller.state.target?.revision).toBe(source.revision);
+    expect(controller.state.draft).toBeUndefined();
+  });
+
   it("times out, signals cancellation, and supports retry", async () => {
     const { controller, transport } = setup();
     await openReady(controller);

@@ -12,14 +12,13 @@ export function sameProposalSource(a: ProposalSource | undefined, b: ProposalSou
   return a?.projectId === b?.projectId && a?.revision === b?.revision;
 }
 
-interface AiResponse {
+export interface AiResponse {
   status: number;
   body: unknown;
 }
 
-/** Only a verified native adapter may implement real transport. Resolve the
- * canonical YAML for the exact revision inside that adapter, before calling
- * POST /ai/attack-paths. Readiness is GET /ai/status on the owned engine. */
+/** Production operations use the verified native host. Generation receives
+ * an exact revision so the host or engine can resolve its canonical model. */
 export interface AiTransport {
   status(signal: AbortSignal): Promise<AiResponse>;
   generate(source: ProposalSource, signal: AbortSignal): Promise<AiResponse>;

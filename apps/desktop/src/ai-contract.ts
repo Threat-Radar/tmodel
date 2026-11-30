@@ -175,7 +175,7 @@ const errors: Record<number, Readonly<Record<string, string>>> = {
   422: {
     validation_error: "The engine could not use this project version for generation.",
     nothing_to_draft: "This model has no component weaknesses with related attack patterns. Check the imported scan and its CWE references.",
-    generation_failed: "The engine could not validate the draft. Try generating again.",
+    generation_failed: "The engine could not produce a usable draft. If this keeps happening on a large model, try a smaller import.",
   },
   500: { internal_error: "The local engine could not generate proposals. Try again." },
   503: {
