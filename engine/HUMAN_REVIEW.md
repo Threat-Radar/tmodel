@@ -13,10 +13,12 @@ factory. The CLI reads `TMODEL_REVIEWER_ID` only with `--projects`, alongside th
 host token. The native launcher passes `--projects` only when it has private host
 credentials. Without them, ordinary browsing remains read-only.
 
-The workspace implementation merged in #298. This branch also includes #301's
-schema-validation follow-up, which must merge first: the standalone engine needs
-the bundled schema checker and schema files to validate every save without
-LinkML. No alternate storage implementation or risk formula is introduced here.
+The workspace implementation merged in #298, and #301's corrected schema checker
+merged at `510e270`. This branch incorporates both. The standalone engine validates
+every open and saved model using the bundled checker and schema files without
+LinkML. Invalid date/time provenance is refused; valid offset timestamps, including
+lowercase RFC 3339 `t`/`z`, survive review and rating saves unchanged. No alternate
+storage implementation or risk formula is introduced here.
 
 Real-project HTTP tests cover first review and rating saves, metadata, corrections,
 reopening after a server restart, immutable earlier YAML, stale/concurrent saves,
@@ -24,9 +26,9 @@ permission failures and failed disk writes. A separate packaged-engine test runs
 the same authenticated save/reopen flow with no source checkout, system Python or
 LinkML. Synthetic judgments in tests are not project human sign-offs.
 
-Before merging: land #269 and #301, then this PR, then #290/#295. The frontend's
-native picker/review/recalculation rehearsal remains a separate integration check;
-backend or packaged-engine tests alone do not declare all of C7 complete.
+#269 and #301 are merged. Review this backend, then integrate #290/#295 and the
+import screens. The combined native picker/review/recalculation rehearsal is tracked
+separately; backend or packaged-engine tests alone do not declare all of C7 complete.
 
 ### Native session and reviewer identity
 

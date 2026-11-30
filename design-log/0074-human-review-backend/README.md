@@ -242,3 +242,21 @@ Validation of this integration update:
 - **124 publishing tests**, preview freshness, architecture validation, published identity/link guards, Ruff lint/format and authored whitespace checks passed.
 
 These are local results for the integration update. Fresh hosted CI must run after an authorized push; the previous PR head's CI is not evidence for this commit.
+
+
+## Corrected schema dependency integrated (2026-11-30)
+
+The user requested checking the completed #301 and continuing #291. #301 merged
+at `510e270` after the author's fixes (`3c2d7c6`), independent approval and passing
+hosted checks. Merged current main, including those fixes, the CWE reconciliation
+and store exports. No conflicts required manual resolution; no schema-checker
+implementation or normative schema was changed by this follow-up.
+
+Added real-project HTTP coverage for the previously disputed timestamps: date-only
+text, a datetime without an offset and an unquoted YAML datetime are refused before
+a model is registered; lowercase RFC 3339 and explicit-offset strings open and
+survive an authenticated review/rating save without changing original provenance.
+The packaged regression checks the refusal and successful lowercase-timestamp
+review/save/reopen without system Python or LinkML. Removed the stale documentation
+claim that #301 is still an unmerged prerequisite. Frontend/native integration and
+AI proposal persistence remain separate from these schema/backend checks.

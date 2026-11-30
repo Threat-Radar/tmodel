@@ -6,6 +6,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import datetime
 from urllib.parse import urlencode
 
 import pytest
@@ -290,3 +291,42 @@ def test_import_and_review_share_one_server_without_changing_permissions(
         assert status == 200, saved
         assert saved["revision"] == "v002"
         assert saved["risk"]["assessments"][0]["derived_risk"]["safety"] == 5
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "valid"),
+    [
+        ("2026-11-27", False),
+        ("2026-11-27T10:00:00", False),
+        (datetime(2026, 11, 27, 10, 0), False),
+        ("2026-11-27t10:00:00z", True),
+        ("2026-11-27T10:00:00+01:00", True),
+    ],
+)
+def test_review_projects_enforce_schema_dates_and_preserve_valid_provenance(
+    tmp_path, source, timestamp, valid
+):
+    # Exercise the #301 fixes through real HTTP/project/review operations, not just
+    # the schema checker: invalid provenance never opens; valid provenance survives a save.
+    document = yaml.safe_load(source.read_text())
+    document["assertions"][0]["asserted_at"] = timestamp
+    source.write_text(yaml.safe_dump(document))
+    original = source.read_bytes()
+    folder = tmp_path / "Timestamp project"
+    with running() as url:
+        status, _, opened = call(url, "/workspace/host/open-file", "POST", {"path": str(source)})
+        if not valid:
+            assert status == 422, opened
+            assert opened["error"]["code"] == "validation_error"
+            assert "asserted_at" in json.dumps(opened)
+            assert not folder.exists() and source.read_bytes() == original
+            status, _, models = call(url, "/workspace/models")
+            assert status == 200 and models["models"] == []
+            return
+        assert status == 200, opened
+        model_id = project(url, folder, source)
+        status, _, saved = call(url, "/reviews/changes", "POST", changes(selection(url, model_id)))
+        assert status == 200 and saved["revision"] == "v002", saved
+        current = yaml.safe_load((folder / "versions/v002.yaml").read_text())
+        assert current["assertions"] == document["assertions"]
+        assert (folder / "original.yaml").read_bytes() == original

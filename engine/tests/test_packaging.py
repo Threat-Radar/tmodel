@@ -95,6 +95,21 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path):
             token.encode(), b"tmodel-host-session-v1:" + challenge.encode(), hashlib.sha256
         ).hexdigest()
         assert proof == {"challenge": challenge, "proof": expected}
+        # The packaged validator must enforce #301's corrected timestamp rules
+        # before opening a model, then preserve valid AI provenance through review saves.
+        original = source.read_text()
+        marker = "    asserted_by: party:example-agent\n"
+        assert original.count(marker) == 1
+        invalid = tmp_path / "invalid-timestamp.yaml"
+        invalid.write_text(
+            original.replace(marker, marker + '    asserted_at: "2026-11-27T10:00:00"\n')
+        )
+        status, refused = post(url, "/workspace/host/open-file", {"path": str(invalid)})
+        assert status == 422 and refused["error"]["code"] == "validation_error", refused
+        assert "asserted_at" in json.dumps(refused)
+        source.write_text(
+            original.replace(marker, marker + '    asserted_at: "2026-11-27t10:00:00z"\n')
+        )
         status, opened = post(url, "/workspace/host/open-file", {"path": str(source)})
         assert status == 200, opened
         status, created = post(
