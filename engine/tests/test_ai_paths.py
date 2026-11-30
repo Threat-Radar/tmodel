@@ -783,6 +783,7 @@ def build_contract():
     remote = FakeOllama(entry=CLOUD_ENTRY)
     unverified = FakeOllama(entry={"name": MODEL, "size": 6550000000})  # no digest
     failing = FakeOllama([{"paths": []}] * 3)
+    full = FakeOllama([{"__status__": 400, "__reply__": {"error": REFUSED}}])  # too long
     servers = []
     try:
 
@@ -799,6 +800,7 @@ def build_contract():
         busy_service = AiService(llm=fake.llm(), catalogs=CONTRACT_CATALOGS, clock=clock)
         busy = start(busy_service)
         bad = start(AiService(llm=failing.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
+        too_long = start(AiService(llm=full.llm(), catalogs=CONTRACT_CATALOGS, clock=clock))
         e = out["examples"]
         e["status_ready"] = _exchange(ready, "GET", "/ai/status")
         e["status_model_missing"] = _exchange(absent, "GET", "/ai/status")
@@ -818,6 +820,7 @@ def build_contract():
             ready, "POST", "/ai/attack-paths", {"model_text": "components: []\n"}
         )
         e["error_generation_failed"] = _exchange(bad, "POST", "/ai/attack-paths", request)
+        e["error_context_full"] = _exchange(too_long, "POST", "/ai/attack-paths", request)
         e["error_not_found"] = _exchange(ready, "GET", "/ai/other")
         e["error_permission_denied"] = _exchange(
             ready, "GET", "/ai/status", headers={"Origin": "https://attacker.example"}
@@ -826,7 +829,7 @@ def build_contract():
         for httpd in servers:
             httpd.shutdown()
             httpd.server_close()
-        for f in (fake, missing, remote, unverified, failing):
+        for f in (fake, missing, remote, unverified, failing, full):
             f.close()
     text_out = json.dumps(out, indent=1, ensure_ascii=False) + "\n"
     text_out = re.sub(r"http://127\.0\.0\.1:\d+", "http://127.0.0.1:11434", text_out)
@@ -2118,7 +2121,7 @@ def test_a_prompt_ollama_counts_past_the_context_ends_the_draft_at_once(model_te
     try:
         with pytest.raises(ai_paths.AiError) as exc:
             run_draft(model_text, fake)
-        assert exc.value.code == "generation_failed"
+        assert (exc.value.code, exc.value.reason) == ("generation_failed", "context_full")
         assert "7,000 of the model's 8,192 tokens" in exc.value.message
         assert len(fake.requests) == 1
     finally:
@@ -2160,10 +2163,10 @@ def test_a_full_context_is_named_and_not_retried(
     try:
         with pytest.raises(ai_paths.AiError) as exc:
             run_draft(model_text, fake)
-        assert (
-            exc.value.code == "generation_failed"
-            and "of the model's 8,192 tokens" in exc.value.message
-        )
+        assert (exc.value.code, exc.value.reason) == (
+            "generation_failed",
+            "context_full",
+        ) and "of the model's 8,192 tokens" in exc.value.message
         assert len(fake.requests) == 1
     finally:
         fake.close()
@@ -2275,7 +2278,7 @@ def test_ollamas_refusal_of_a_long_prompt_ends_the_draft_at_once(model_text, sta
     try:
         with pytest.raises(ai_paths.AiError) as exc:
             run_draft(model_text, fake)
-        assert exc.value.code == "generation_failed"
+        assert (exc.value.code, exc.value.reason) == ("generation_failed", "context_full")
         assert "longer than the model's context" in exc.value.message
         assert len(fake.requests) == 1  # no retry of a prompt that would be refused again
     finally:
@@ -2447,15 +2450,219 @@ def test_a_corrected_step_keeps_the_path_known_in_both_forms(model_text, ollama,
         if a["subject"] == step and a["predicate"] == "targets_element"
     )
     other = next(c["id"] for c in doc["components"] if c["id"] != old)
-    chains = ai_paths._existing_paths(
-        _with_links(doc, step, "targets_element", [old, other], rejected_first)
+    as_drafted = _route(doc, path)
+    known = _known(_with_links(doc, step, "targets_element", [old, other], rejected_first))
+    corrected = ((other, *as_drafted[0][1:]), *as_drafted[1:])
+    assert known[path["id"]].repeated_by(as_drafted)
+    assert known[path["id"]].repeated_by(corrected)
+
+
+def _route(doc, path):
+    """`path`'s (component, weakness, CAPEC id) per step, in the order it lists them."""
+    links = {}
+    for a in doc["assertions"]:
+        links.setdefault(a["subject"], {}).setdefault(a["predicate"], a["object"])
+    refs = {p["id"]: ai_paths._capec_ref(p["catalog_ref"]) for p in doc["attack_patterns"]}
+    return tuple(
+        (links[s]["targets_element"], links[s]["exploits"], refs[links[s]["instance_of"]])
+        for s in path["steps"]
     )
-    as_drafted = next(
-        chain for chain, pid in chains.items() if pid == path["id"] and chain[0][0] == old
+
+
+def _known(doc):
+    return {k.path: k for k in ai_paths._existing_paths(doc)}
+
+
+# kriishnaa-18's re-review of 2c64bbb --------------------------------------------------------
+
+
+def test_a_path_listed_in_another_order_is_still_the_models(model_text, ollama):
+    # A path's order is its steps' precedes, not the order `steps` lists them in.
+    doc = yaml.safe_load(run_draft(model_text, ollama).model_text)
+    for path in doc["attack_paths"]:
+        path["steps"].reverse()
+
+    def one_old_one_new(schema):
+        return {"paths": [good_answer(schema)["paths"][0], other_answer(schema)["paths"][0]]}
+
+    ollama.answers = [one_old_one_new]
+    second = run_draft(yaml.safe_dump(doc, sort_keys=False), ollama)
+    assert [p["name"] for p in second.paths] == ["Exhaust the library's memory"]
+
+
+def test_a_path_in_the_opposite_order_to_precedes_is_a_new_one(model_text, ollama):
+    # The same steps listed backwards are still the drafted order by precedes, so a draft
+    # that really goes the other way is a new path, not one to drop.
+    first = run_draft(model_text, ollama)
+    doc = yaml.safe_load(first.model_text)
+    for path in doc["attack_paths"]:
+        path["steps"].reverse()
+
+    def backwards(schema):
+        path = good_answer(schema)["paths"][0]
+        return {"paths": [{**path, "steps": path["steps"][::-1]}]}
+
+    ollama.answers = [backwards]
+    second = run_draft(yaml.safe_dump(doc, sort_keys=False), ollama)
+    assert second.generated_by["attempts"] == 1  # kept at once, not dropped and retried
+    (kept,) = second.paths
+    assert [s["name"] for s in kept["steps"]] == ["Exhaust its memory", "Open many connections"]
+
+
+def test_a_step_with_many_links_is_matched_by_each_one(model_text, ollama):
+    # A step's links are sets, so the path is known however many it has and in whatever
+    # order the file lists them: 10 by 10 per step was 10,000 forms for two steps.
+    doc = yaml.safe_load(run_draft(model_text, ollama).model_text)
+    path = next(p for p in doc["attack_paths"] if p["id"] == "attack-path:ai-flood-the-tls-client")
+    drafted = _route(doc, path)
+    for step in path["steps"]:
+        doc["assertions"][:0] = [
+            {
+                "id": f"assertion:extra-{step}-{kind}-{n}",
+                "subject": step,
+                "predicate": kind,
+                "object": f"{kind}:other-{n}",
+            }
+            for kind in ("targets_element", "exploits")
+            for n in range(9)
+        ]
+    known, (first, second) = _known(doc)[path["id"]], drafted
+    for component in (first[0], *(f"targets_element:other-{n}" for n in range(9))):
+        for weakness in (first[1], *(f"exploits:other-{n}" for n in range(9))):
+            assert known.repeated_by(((component, weakness, first[2]), second))
+
+
+def test_a_branching_path_is_repeated_by_its_steps_in_any_order_it_allows():
+    def step(n, *after):
+        return {"id": f"attack-step:s{n}", "name": f"Step {n}", "precedes": list(after)}
+
+    doc = {
+        "attack_steps": [step(1, "attack-step:s3"), step(2, "attack-step:s3"), step(3)],
+        "attack_paths": [
+            {"id": "attack-path:p", "steps": [f"attack-step:s{n}" for n in (1, 2, 3)]}
+        ],
+        "attack_patterns": [
+            {"id": f"attack-pattern:a{n}", "catalog_ref": f"CAPEC-{n}"} for n in (1, 2, 3)
+        ],
+        "assertions": [
+            {
+                "id": f"assertion:{n}-{p}",
+                "subject": f"attack-step:s{n}",
+                "predicate": p,
+                "object": o,
+            }
+            for n in (1, 2, 3)
+            for p, o in (
+                ("targets_element", f"component:c{n}"),
+                ("exploits", f"weakness:w{n}"),
+                ("instance_of", f"attack-pattern:a{n}"),
+            )
+        ],
+    }
+    known = _known(doc)["attack-path:p"]
+    one, two, three = ((f"component:c{n}", f"weakness:w{n}", f"CAPEC-{n}") for n in (1, 2, 3))
+    assert known.repeated_by((one, two, three)) and known.repeated_by((two, one, three))
+    assert not known.repeated_by((three, one, two))  # the third step comes after both
+    assert not known.repeated_by((one, three))  # not every step of the path
+
+
+class _Clock:
+    """A stand-in for ai_paths' `time`: the draft's own clock, set by the test."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+
+class _InstantLlm:
+    """An Ollama client that answers at once, on the draft's clock alone."""
+
+    model, url = MODEL, "http://127.0.0.1:11434"
+
+    def status(self, deadline):
+        return {"ready": True, "model": {"digest": "a" * 64}}
+
+    def chat_json(self, prompt, schema, *, answer_tokens, digest, deadline):
+        return good_answer(schema), {"seconds": 0.1}
+
+
+@pytest.mark.parametrize(
+    "ends_at, code", [(9.5, "generation_failed"), (10.5, "generation_timeout")]
+)
+def test_a_last_answer_that_fails_the_checks_is_a_timeout_only_past_the_deadline(
+    monkeypatch, model_text, ends_at, code
+):
+    # The last check ends after the answer's reserve (9.0 s of the 10), then before the
+    # deadline, a failed draft (422), or past it, a timeout (504): the deadline counts, not
+    # the reserve. On the draft's own clock, so no test waits.
+    clock = _Clock()
+    monkeypatch.setattr(ai_paths, "time", clock)
+    calls = []
+
+    def failing(answer, ctx, max_paths):
+        calls.append(answer)
+        if len(calls) == ai_paths.MAX_ATTEMPTS:
+            clock.now = ends_at
+        return ["a problem"], []
+
+    monkeypatch.setattr(ai_paths, "check_answer", failing)
+    with pytest.raises(ai_paths.AiError) as exc:
+        ai_paths.draft(model_text, llm=_InstantLlm(), catalogs=CATALOGS, seconds=10)
+    assert exc.value.code == code
+    assert len(calls) == ai_paths.MAX_ATTEMPTS  # the last answer was checked, and failed
+
+
+def _hand_built(precedes, links):
+    """The `_Known` of a model with one path of the steps in `precedes` (each step's next
+    steps), whose steps have the links in `links`: (components, weaknesses, CAPEC numbers)."""
+    doc = {"attack_steps": [], "attack_paths": [{"id": "attack-path:p", "steps": []}]}
+    doc["assertions"], patterns = [], set()
+    for n, after in precedes.items():
+        step = f"attack-step:s{n}"
+        doc["attack_steps"].append({"id": step, "precedes": [f"attack-step:s{a}" for a in after]})
+        doc["attack_paths"][0]["steps"].append(step)
+        components, weaknesses, capecs = links[n]
+        for predicate, objects in (
+            ("targets_element", [f"component:{c}" for c in components]),
+            ("exploits", [f"weakness:{w}" for w in weaknesses]),
+            ("instance_of", [f"attack-pattern:a{p}" for p in capecs]),
+        ):
+            doc["assertions"] += [
+                {"id": f"assertion:{n}-{o}", "subject": step, "predicate": predicate, "object": o}
+                for o in objects
+            ]
+        patterns |= set(capecs)
+    doc["attack_patterns"] = [
+        {"id": f"attack-pattern:a{p}", "catalog_ref": f"CAPEC-{p}"} for p in sorted(patterns)
+    ]
+    return _known(doc)["attack-path:p"]
+
+
+def test_a_draft_is_paired_with_the_path_by_trying_each_order():
+    # Both first steps could take the draft's first step, and only one pairing fits the
+    # second: a pairing that kept the first match it found would miss this repeat.
+    known = _hand_built(
+        {1: [3], 2: [3], 3: []},
+        {1: (["c"], ["w1", "w2"], [1]), 2: (["c"], ["w1"], [1]), 3: (["d"], ["w3"], [3])},
     )
-    corrected = (other, *as_drafted[0][1:])
-    assert chains.get(as_drafted) == path["id"]
-    assert chains.get((corrected, *as_drafted[1:])) == path["id"]
+    chain = (
+        ("component:c", "weakness:w1", "CAPEC-1"),
+        ("component:c", "weakness:w2", "CAPEC-1"),
+        ("component:d", "weakness:w3", "CAPEC-3"),
+    )
+    assert known.repeated_by(chain)
+
+
+@pytest.mark.parametrize("precedes", [{1: [2], 2: [1]}, {1: [1, 2], 2: []}])
+def test_a_path_whose_precedes_allows_no_order_is_matched_in_any_order(precedes):
+    # A cycle, or a step that precedes itself, which check_model does not refuse: the path
+    # is matched in any order, not in none, so a draft that repeats it is still caught.
+    known = _hand_built(precedes, {1: (["c1"], ["w1"], [1]), 2: (["c2"], ["w2"], [2])})
+    one = ("component:c1", "weakness:w1", "CAPEC-1")
+    two = ("component:c2", "weakness:w2", "CAPEC-2")
+    assert known.repeated_by((one, two)) and known.repeated_by((two, one))
 
 
 def test_a_path_whose_step_links_a_person_rejected_is_not_proposed_again(model_text, ollama):
@@ -2503,6 +2710,8 @@ def test_llama_servers_context_refusals_end_the_draft_too(model_text, said):
     try:
         with pytest.raises(ai_paths.AiError) as exc:
             run_draft(model_text, fake)
-        assert exc.value.code == "generation_failed" and len(fake.requests) == 1
+        assert (exc.value.code, exc.value.reason) == ("generation_failed", "context_full") and len(
+            fake.requests
+        ) == 1
     finally:
         fake.close()

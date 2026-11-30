@@ -26,11 +26,11 @@ Nothing here writes a file; the caller saves the text (a project's next version)
 
 from __future__ import annotations
 
-import itertools
+import functools
 import re
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -47,7 +47,7 @@ MAX_PATHS = 10
 DEFAULT_PATHS = 3
 MAX_CHOICES = 400  # bounds the prompt and the schema
 MAX_ATTEMPTS = 3
-MAX_CHAINS_PER_PATH = 64  # a path's chains, when a step has more than one link of a kind
+MAX_STEPS = 4  # the steps of a drafted path (answer_schema)
 DRAFT_SECONDS = 300.0  # the whole draft, every attempt: AI_PROPOSALS.md's five minutes
 MAX_MODEL_BYTES = 4 * 1024 * 1024
 PARENT_LEVELS = 2
@@ -80,13 +80,22 @@ Lookup = Callable[[str], Mapping[str, Any]]
 
 class AiError(Exception):
     """No draft. `code` is the route's error code: validation_error, nothing_to_draft,
-    ai_unavailable, generation_failed or generation_timeout."""
+    ai_unavailable, generation_failed or generation_timeout. `reason`, when set, tells one
+    kind of a code apart in the same error: `context_full`, a generation_failed whose prompt
+    did not fit the model's context (kriishnaa-18's re-review of 2c64bbb)."""
 
-    def __init__(self, code: str, message: str, problems: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        problems: list[str] | None = None,
+        reason: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.problems = problems or []
+        self.reason = reason
 
 
 def _cwe_entry(cwe: str) -> Mapping[str, Any]:
@@ -314,9 +323,10 @@ def build_context(
     # Each component and weakness pair, most important first, so what the prompt has room
     # for is what matters most (Clovier, 2026-11-28: Juice Shop's facts were 44,800
     # characters, past the context). The model records no CVE's severity (its
-    # Vulnerability has none: DEC-003, the risk metric, is open), so the order is the
-    # catalogs': the CWE's likelihood of exploit, then how likely and severe the
-    # weakness's top pattern is, then how many CVEs show the weakness in the component.
+    # Vulnerability has none, and ADR-0006 rates risk as a composite vector, not by CVSS),
+    # so the order is the catalogs': the CWE's likelihood of exploit, then how likely and
+    # severe the weakness's top pattern is, then how many CVEs show the weakness in the
+    # component.
     cwe_entries = {  # each weakness's CWE entry, looked up once, not on every fitting step
         weak: (catalogs.weakness(cwe) if (cwe := _cwe_of(weaknesses[weak])) else {})
         for weak in patterns_of
@@ -462,7 +472,7 @@ def answer_schema(ctx: Context, max_paths: int) -> dict[str, Any]:
             "name": {"type": "string"},
             "threat": {"type": "string"},
             "damage": {"type": "string"},
-            "steps": {"type": "array", "minItems": 2, "maxItems": 4, "items": step},
+            "steps": {"type": "array", "minItems": 2, "maxItems": MAX_STEPS, "items": step},
         },
     }
     return {
@@ -478,8 +488,8 @@ def prompt(ctx: Context, max_paths: int, problems: list[str] | None = None) -> s
     rules = [
         "You draft attack paths for a threat model of a software product. Every path is a "
         "hypothesis that a security reviewer will accept or reject.",
-        f"Draft at most {max_paths} attack paths, each with 2 to 4 ordered steps, from first "
-        "access to the damage done.",
+        f"Draft at most {max_paths} attack paths, each with 2 to {MAX_STEPS} ordered steps, "
+        "from first access to the damage done.",
         "Each step's `exploits` is one of the listed choices: a component (C), a weakness it "
         "has (W) and a CAPEC pattern related to that weakness. Pick the pattern whose "
         "description fits the step, and name the step for what the attacker does in it.",
@@ -515,8 +525,8 @@ def check_answer(answer: Any, ctx: Context, max_paths: int) -> tuple[list[str], 
             elif len(value) > TEXT_LIMIT:
                 problems.append(f"{where}: {key} is longer than {TEXT_LIMIT} characters")
         steps = path.get("steps")
-        if not isinstance(steps, list) or not 2 <= len(steps) <= 4:
-            problems.append(f"{where}: give 2 to 4 steps")
+        if not isinstance(steps, list) or not 2 <= len(steps) <= MAX_STEPS:
+            problems.append(f"{where}: give 2 to {MAX_STEPS} steps")
             continue
         keys = []
         for m, step in enumerate(steps, 1):
@@ -912,48 +922,107 @@ def _path_summary(record: Mapping[str, Any], doc: Mapping[str, Any]) -> list[dic
     return out
 
 
-def _existing_paths(doc: Mapping[str, Any]) -> dict[tuple[tuple[str, str, str], ...], str]:
-    """The model's attack paths by their chain, each step's targeted component, exploited
-    weakness and pattern's CAPEC id in order, from its Assertions, whatever their review
-    state: a draft never adds a path the model already has, nor one a person rejected
-    (kriishnaa-18's third re-review). A path whose chain is not whole cannot be a draft's.
+@dataclass(frozen=True)
+class _Known:
+    """A path the model has: each step's every targeted component, exploited weakness and
+    pattern's CAPEC id, from its Assertions whatever their review state, and the steps of
+    the path that `precedes` puts before each step (kriishnaa-18's re-review of 2c64bbb)."""
 
-    A step with more than one link of a kind, such as one a person rejected and the one
-    that corrects it, gives a chain for each, so the path is known in every form it has
-    had, whatever order the file lists its links in (the review of these fixes)."""
-    links: dict[str, dict[str, list[str]]] = {}
+    path: str
+    refs: Mapping[str, tuple[frozenset[str], frozenset[str], frozenset[str]]]
+    before: Mapping[str, frozenset[str]]
+
+    def repeated_by(self, chain: Sequence[tuple[str, str, str]]) -> bool:
+        """Whether a drafted chain, (component, weakness, CAPEC id) per step in order, is
+        this path: its steps pair one to one with the path's, in an order the path's
+        `precedes` allows, each within its partner's sets. The order comes from the graph,
+        not from the order `steps` lists them in, and a step's links are sets, so no form
+        of the path is cut off however many links its steps have."""
+        if len(chain) != len(self.refs):
+            return False
+
+        @functools.cache
+        def fits(left: frozenset[str]) -> bool:
+            if not left:
+                return True
+            component, weakness, capec = chain[len(chain) - len(left)]
+            return any(
+                not self.before[s] & left
+                and component in self.refs[s][0]
+                and weakness in self.refs[s][1]
+                and capec in self.refs[s][2]
+                and fits(left - {s})
+                for s in sorted(left)
+            )
+
+        return fits(frozenset(self.refs))
+
+
+def _existing_paths(doc: Mapping[str, Any]) -> list[_Known]:
+    """The model's attack paths, each as a `_Known`, whatever their review state: a draft
+    never adds a path the model already has, nor one a person rejected (kriishnaa-18's
+    third re-review). A step with more than one link of a kind, such as one a person
+    rejected and the one that corrects it, matches either. A path a draft cannot repeat
+    is left out: one with a step that has no component, weakness or pattern, or more steps
+    than a drafted path has."""
+    links: dict[str, dict[str, set[str]]] = {}
     for a in doc.get("assertions") or []:
         if isinstance(a, dict) and isinstance(a.get("subject"), str):
             if isinstance(a.get("predicate"), str) and isinstance(a.get("object"), str):
-                found = links.setdefault(a["subject"], {}).setdefault(a["predicate"], [])
-                if a["object"] not in found:
-                    found.append(a["object"])
-    refs = {
+                links.setdefault(a["subject"], {}).setdefault(a["predicate"], set()).add(
+                    a["object"]
+                )
+    patterns = {
         p["id"]: _capec_ref(p.get("catalog_ref"))
         for p in doc.get("attack_patterns") or []
         if isinstance(p, dict) and isinstance(p.get("id"), str)
     }
-    chains: dict[tuple[tuple[str, str, str], ...], str] = {}
+    precedes: dict[str, set[str]] = {}
+    for s in doc.get("attack_steps") or []:
+        if isinstance(s, dict) and isinstance(s.get("id"), str):
+            after = s.get("precedes")
+            if isinstance(after, list):
+                precedes.setdefault(s["id"], set()).update(x for x in after if isinstance(x, str))
+    known = []
     for path in doc.get("attack_paths") or []:
-        steps = path.get("steps") if isinstance(path, dict) else None
-        if not isinstance(steps, list) or not steps:
+        listed = path.get("steps") if isinstance(path, dict) else None
+        if not isinstance(listed, list) or not all(isinstance(s, str) for s in listed):
             continue
-        forms: list[list[tuple[str, str, str]]] = []  # each step's (component, weakness, CAPEC)s
+        steps = frozenset(listed)
+        if not steps or len(steps) > MAX_STEPS:
+            continue
+        refs = {}
         for step in steps:
-            found = links.get(step, {}) if isinstance(step, str) else {}
-            patterns = [r for r in (refs.get(o) for o in found.get("instance_of", [])) if r]
-            parts = (found.get("targets_element", []), found.get("exploits", []), patterns)
+            found = links.get(step, {})
+            capecs = {r for r in (patterns.get(o) for o in found.get("instance_of", ())) if r}
+            parts = (found.get("targets_element", set()), found.get("exploits", set()), capecs)
             if not all(parts):
                 break
-            forms.append(list(itertools.product(*parts)))
+            refs[step] = tuple(frozenset(part) for part in parts)
         else:
-            for chain in itertools.islice(itertools.product(*forms), MAX_CHAINS_PER_PATH):
-                chains.setdefault(chain, str(path.get("id")))
-    return chains
+            before = {s: frozenset(b for b in steps if s in precedes.get(b, ())) for s in steps}
+            if not _orderable(before):  # a cycle in precedes allows no order: take any order
+                before = {s: frozenset() for s in steps}
+            known.append(_Known(str(path.get("id")), refs, before))
+    return known
+
+
+def _orderable(before: Mapping[str, frozenset[str]]) -> bool:
+    """Whether some order of the steps puts each one after the steps `before` names for it:
+    false for a cycle in `precedes`, or a step that precedes itself, which `check_model`
+    does not refuse. Such a path is matched in any order, not in none, so a draft that
+    repeats it is still caught (the review of these fixes)."""
+    left = set(before)
+    while left:
+        ready = {s for s in left if not before[s] & left}
+        if not ready:
+            return False
+        left -= ready
+    return True
 
 
 def _without_existing(
-    answer: Mapping[str, Any], ctx: Context, existing: Mapping[tuple[Any, ...], str]
+    answer: Mapping[str, Any], ctx: Context, existing: Sequence[_Known]
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """(the answer without the paths the model already has, a warning for each left out,
     and, when none is left, the problems a retry is asked to fix)."""
@@ -963,7 +1032,7 @@ def _without_existing(
             (choice.component, choice.weakness, choice.capec)
             for choice in (ctx.choices[step["exploits"]] for step in path["steps"])
         )
-        known = existing.get(chain)
+        known = next((k.path for k in existing if k.repeated_by(chain)), None)
         if known is None:
             kept.append(path)
             continue
@@ -1063,7 +1132,9 @@ def draft(
                 if exc.code in READY_MESSAGES or exc.code == "model_changed":
                     raise AiError("ai_unavailable", exc.message, [exc.code]) from exc
                 if exc.code == "context_full":  # the same prompt again would not fit either
-                    raise AiError("generation_failed", exc.message, [exc.message]) from exc
+                    raise AiError(
+                        "generation_failed", exc.message, [exc.message], reason="context_full"
+                    ) from exc
                 problems = [exc.message]
                 continue
             total_seconds += stats["seconds"]
@@ -1100,9 +1171,10 @@ def draft(
         else:
             drafted = None
     # After the result is built and the temporary file is gone: a draft that finished past
-    # its deadline is a timeout, never a success (the review of these fixes). Only the
-    # route's writing of the answer comes after this.
-    if drafted is not None and time.monotonic() >= deadline:
+    # its deadline is a timeout, whether it succeeded or its last answer failed the checks
+    # (the review of these fixes; kriishnaa-18's re-review of 2c64bbb). Only the route's
+    # writing of the answer comes after this.
+    if time.monotonic() >= deadline:
         raise AiError("generation_timeout", _late(seconds))
     if drafted is None:
         raise AiError(

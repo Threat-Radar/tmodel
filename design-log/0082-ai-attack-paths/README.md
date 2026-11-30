@@ -4,7 +4,7 @@ id: DL-0082
 title: "AI-proposed attack paths: a local LLM drafts attack paths for an imported model, as proposals (#302)"
 type: process
 status: draft
-version: "0.3.1"
+version: "0.4.0"
 date: "2026-11-27"
 updated: "2026-11-29"
 record: DL-0082
@@ -299,8 +299,9 @@ descriptions. The engine never checked the prompt's size.
   to reach an admin dashboard), and every path named only "Path 1" to "Path 3".
 - **The margin is now 3.0,** below both measurements, and Ollama's own count is checked
   (`context_full`): when the prompt and what was written reach the context, or the answer
-  stopped at its limit with less room than it was given, the draft ends at once as
-  `generation_failed`, since the same prompt would not fit again.
+  stopped at its limit with less room than it was given, the draft ends at once, since
+  the same prompt would not fit again (as `generation_failed`, and since kriishnaa-18's
+  re-review of `2c64bbb` with `reason` `context_full`).
 - **A review agent's look before this went up** found the length check ran first, so a
   prompt that filled the context was retried three times as a bad answer; and that the
   first check added the answer's whole allowance, not what it wrote, so a whole answer
@@ -310,7 +311,8 @@ descriptions. The engine never checked the prompt's size.
   The CWE entries are read once, not on every fitting step (Juice Shop's summary took
   17 s; now 12 s, as before this change).
 - **No CVE severity.** The model has none: the object model's Vulnerability has no
-  severity or CVSS slot, by design, while DEC-003 is open. The order is only which facts
+  severity or CVSS slot, by design: ADR-0006 rates risk as a composite vector, not by
+  CVSS. The order is only which facts
   fit a prompt, not a risk rating.
 - **The releases named.** The headings said `CWE 4.20` and `CAPEC 3.9` whatever the
   engine served; since #262 main serves 4.21. They now come from the catalogs' answers.
@@ -386,9 +388,62 @@ part is removed. Two
 earlier tests drafted twice with the same stand-in answer and relied on the copies; they
 now give the second draft other paths, as a real second draft must.
 
+## kriishnaa-18's re-review of `2c64bbb` (2026-11-29)
+
+kriishnaa-18 found the earlier fixes working (ordinary repeats dropped, a full context not
+retried, no success past the deadline; 180 AI tests and 1,629 engine tests passing) and
+three more, each fixed here:
+
+1. **Whether a path was a repeat depended on how the file lists it.** The chains came
+   from the order `steps` lists a path's steps in, so listing them in another order,
+   without changing `precedes`, let the same path in again or dropped a different one; and
+   a path's chains were cut at 64, so a repeat depended on the order of the Assertions. Each path the model has is now a `_Known`: its steps' reference sets
+   (every targeted component, exploited weakness and pattern's CAPEC id) and, for each
+   step, the steps of the path that `precedes` puts before it. A drafted path repeats it
+   when its steps pair one to one with the path's, in an order the path's `precedes`
+   allows, each within its partner's sets. For a path whose steps form one chain, that is
+   each drafted step compared in turn with the path's, in `precedes` order. Most of the
+   repo's own paths branch (mvp-01's and the tv- models' all do), though none yet has the
+   step links a draft writes, so none can be repeated; for a branching path that has them,
+   a draft listing its parallel steps in either order repeats it. A path whose `precedes`
+   allows no order (a cycle, or a step that precedes itself, which `check_model` does not
+   refuse) is matched in any order rather than none. An OR join is compared as one route
+   made of all its steps, not once per alternative as `paths.py` routes it (a limit,
+   named in `AI_PROPOSALS.md`). There is no cutoff: a drafted path has at most four steps
+   (`MAX_STEPS`), so the pairing looks at most at 16 sets of steps.
+2. **A full context gave the same error as a failed draft.** It is still
+   `generation_failed` (422), now with a `reason`, `context_full`, in the same error, so
+   the app can say the model's facts did not fit instead of suggesting another try. A new
+   code was the first draft; the app (#305, at `c31c9e3`) reads only the codes it knows
+   under 422 and would have shown any other as an unreadable answer, while the field
+   leaves it working as it is until it uses the reason. The contract adds
+   `error_context_full`; the app's copy of the contract can take it at any time. The
+   reason also covers a model that cannot take the 8,192-token context the engine asks
+   for (llama-server's "requested context size too large for model"), whose answer is
+   the same: a model with a longer context.
+3. **A last answer that failed the checks past the deadline was a 422.** The deadline is
+   now checked once every attempt has ended, whether the last answer passed the checks or
+   not, so that is a timeout (504).
+
+Also, the four places that said no CVSS is used because DEC-003 is open (a code comment,
+`AI_PROPOSALS.md` and two lines here) now give the reason ADR-0006 gives: a risk vector,
+not a CVSS score. The pull request's description says the same. Against the code
+reviewed, the tests for the reordered list, the opposite order and the late rejection
+each fail; the many-links, branching, pairing-by-every-order and cycle tests are written
+against the new matching, which the old code did not have. The late-rejection test runs on
+the draft's own clock, on both sides of the deadline, so it also fails if the check were
+against the answer's earlier reserve.
+
+A reviewer pass found these, all fixed before this went up: the claim that the repo's
+paths could be repeated in any order (none has a draft's step links yet); a cycle in
+`precedes` that let a repeat through; the new error code, which the app would have shown
+as unreadable (now the `reason` field); the OR-join limit, now named; tests that a
+first-match pairing, or a check against the reserve, would have passed; and four stale
+numbers and lines.
+
 ## How it was checked
 
-- **Tests:** `tests/test_ai_paths.py`, 180 passed. The engine suite with Python 3.13 and no
+- **Tests:** `tests/test_ai_paths.py`, 189 passed. The engine suite with Python 3.13 and no
   pyoxigraph, on main with #297 and #304: 1587 passed, 17 skipped, with
   `tests/test_store.py` and `tests/test_store_library.py` left out, as both need
   pyoxigraph (CI installs it). `ruff format --check` and `ruff check` pass on every file this
@@ -439,6 +494,9 @@ now give the second draft other paths, as a real second draft must.
 - Clovier, 2026-11-28: the real run on alpine with Ollama 0.40.19 ("yes go ahead"), the
   Juice Shop SBOM, scan and import ("yes run the syft on the image…"), and "start on the
   ranking fix in 303, and the 4.21 heading", after the Juice Shop prompt did not fit.
+- Clovier, 2026-11-29: "do 303 first, them 307, then 293", after kriishnaa-18's re-review
+  of `2c64bbb`; and, for the DEC-003 wording, the pull request's description changed
+  first ("yes go ahead") and the four lines with this round.
 
 The code and the wording are Claude Code's draft until the pull request review accepts
 them.
@@ -463,8 +521,8 @@ them.
   which model wrote the proposals, which is what the digest is for.
 - **A larger context (16,384 tokens) for Juice Shop:** more memory than the model run
   should take on an 18 GB Mac, which a 16,384-token run of `gpt-oss` froze.
-- **Ordering by a CVE's CVSS score:** the model holds none, and choosing a risk metric is
-  DEC-003's; the catalogs' likelihoods only decide what fits a prompt.
+- **Ordering by a CVE's CVSS score:** the model holds none, and ADR-0006 rates risk
+  without a CVSS score; the catalogs' likelihoods only decide what fits a prompt.
 - **Two passes now** (Clovier's idea: the most important facts first, then the rest with
   the first pass's paths): a follow-up, built on this ordering.
 - **Refusing a path that reuses one pattern:** it would often end the draft with

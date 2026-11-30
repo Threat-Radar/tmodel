@@ -174,6 +174,8 @@ class AiRoutes:
             body: dict[str, Any] = {"code": exc.code, "message": exc.message}
             if exc.problems:
                 body["problems"] = exc.problems[:20]
+            if exc.reason:  # one kind of the code, such as a full context (context_full)
+                body["reason"] = exc.reason
             if exc.code == "ai_unavailable" and self.ai is not None:
                 reason = exc.problems[0] if exc.problems else None
                 body["setup"] = self.ai.llm.setup_steps(reason)
