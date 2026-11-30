@@ -2,6 +2,7 @@
 
   tmodel serve [--projects]    start the local engine (loopback only); --projects also
                                serves the project folders the host opens (#288)
+  tmodel serve --enable-import also answer the app's Import New Product screen (#287)
   tmodel health [--json]       ask the running engine whether it is healthy
   tmodel version [--json]      ask the running engine for its version
   tmodel risk FILE --matrix annex-h-table-h8 [--goal G] [--json]
@@ -48,13 +49,23 @@
                 [--verdict accepted|rejected|changes_requested] [--declare-sponsor GH]
                                the sponsor decides one proposal, in a branch; always
                                in-process, never through the API (DL-0046)
+  tmodel import-sbom SBOM [--scan SCAN] [--platform OS/ARCH[/VARIANT]] -o MODEL
+                [--report FILE] [--force]
+                               write a starter model from Syft's CycloneDX SBOM of a
+                               container image and Grype's JSON scan of it; every
+                               claim proposed (#257, DL-0068); always in-process.
+                               --platform names the build (linux/arm64/v8) unless
+                               the scan records it
 
 By default these go through the local API, exactly like the desktop app
 (APP-0001 A-030, A-060). `--in-process` calls the engine code directly
 instead, for scripts that do not want a server.
 
 Exit codes: 0 ok · 1 engine unreachable, unhealthy, an engine error, or incomplete
-risk inputs · 2 usage error.
+risk inputs; for `import-sbom`, a file it could not write (the error and what it left
+are printed) · 2 usage error, or an input `import-sbom` refuses. `import-sbom` exits 0
+with its warnings printed, such as an SBOM most of whose packages are another
+platform's, or a backup it could not remove once both outputs were written.
 """
 
 from __future__ import annotations
@@ -131,12 +142,17 @@ def _print_paths(payload: dict[str, Any]) -> None:
         print(f"{payload['file']}: {payload['steps']} steps; threats:")
         for threat in payload["threats"]:
             print(f"  {threat}" + ("" if threat in reviewed else "  [not reviewed]"))
+        if payload.get("assets"):
+            print("assets:")
+            for asset in payload["assets"]:
+                print(f"  {asset}")
         return
     paths = payload["paths"]
     print(f"{payload['goal']}: {len(paths)} path{'s' if len(paths) != 1 else ''}")
     for i, path in enumerate(paths, 1):
         steps = " -> ".join(_short(s) for s in path["steps"])
-        print(f"  {i}. {steps}{_review_note(path.get('review', {}))}")
+        threat = f" [{path['threat']}]" if path.get("threat") else ""
+        print(f"  {i}.{threat} {steps}{_review_note(path.get('review', {}))}")
 
 
 def _paths(args: argparse.Namespace) -> int:
@@ -643,6 +659,43 @@ def _accept(args: argparse.Namespace) -> int:
     return 0
 
 
+def _import_sbom(args: argparse.Namespace) -> int:
+    from engine import import_sbom  # file to file; the app's route is api/import_route.py (#287)
+
+    try:
+        result = import_sbom.run(
+            args.sbom,
+            scan=args.scan,
+            output=args.output,
+            report=args.report,
+            force=args.force,
+            platform=args.platform,
+        )
+    except import_sbom.SbomImportError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        _print_notes(exc)
+        return 2
+    except OSError as exc:
+        print(f"error: cannot write ({exc.strerror or exc})", file=sys.stderr)
+        _print_notes(exc)
+        return 1
+    if args.report is None:
+        print(result.report_text, end="")
+    else:
+        print(f"wrote {args.output} and the import report {args.report}")
+    # What the import wrote but the user should know (import_sbom.ImportResult.warnings),
+    # such as an SBOM most of whose packages are another platform's: the import stands.
+    for warning in result.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    return 0
+
+
+def _print_notes(exc: BaseException) -> None:
+    # What a failed import kept, such as the file --force was replacing (import_sbom).
+    for note in getattr(exc, "__notes__", ()):
+        print(f"  {note}", file=sys.stderr)
+
+
 def _coverage(args: argparse.Namespace) -> int:
     file = os.path.abspath(args.file) if os.path.dirname(args.file) else args.file
     params = {"file": file, "product": args.product}
@@ -679,7 +732,12 @@ def _serve(args: argparse.Namespace) -> int:
             )
             return 1
     try:
-        server.serve(port=args.port, exit_with_parent=args.exit_with_parent, host_token=host_token)
+        server.serve(
+            port=args.port,
+            exit_with_parent=args.exit_with_parent,
+            import_enabled=args.enable_import,
+            host_token=host_token,
+        )
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -692,6 +750,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     serve = sub.add_parser("serve", help="start the local engine (127.0.0.1 only)")
     serve.add_argument("--port", type=int, default=None, help="port (default 47811; 0 = any)")
+    serve.add_argument(
+        "--enable-import",
+        action="store_true",
+        help="answer POST /import/sbom, the app's Import New Product screen (#287); off by default",
+    )
     serve.add_argument(
         "--exit-with-parent",
         action="store_true",
@@ -718,7 +781,7 @@ def build_parser() -> argparse.ArgumentParser:
     paths.add_argument(
         "file", help="model file, e.g. spec/vectors/mvp-01-software-doc-service.yaml"
     )
-    paths.add_argument("--goal", default=None, help="step or threat id; omit to list threats")
+    paths.add_argument("--goal", default=None, help="asset, step or threat id; omit to list goals")
     _add_transport(paths)
     paths.set_defaults(func=_paths)
 
@@ -834,6 +897,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     decide.add_argument("--json", action="store_true", help="print JSON")
     decide.set_defaults(func=_accept)
+
+    imported = sub.add_parser(
+        "import-sbom",
+        help="write a starter model from an image's SBOM and its Grype scan (#257)",
+    )
+    imported.add_argument(
+        "sbom", help="Syft's CycloneDX 1.7 JSON SBOM of a container image named by digest"
+    )
+    imported.add_argument("--scan", help="Grype's JSON scan of that SBOM: grype sbom:FILE -o json")
+    imported.add_argument(
+        "--platform",
+        metavar="OS/ARCH[/VARIANT]",
+        help=(
+            "the platform of the build the SBOM's digest names, e.g. linux/arm64/v8: the "
+            "SBOM does not say whether its digest is a platform's or an index's, which "
+            "every platform shares. Needed unless the scan records it, as Grype does when "
+            "it read the image itself (not the SBOM)"
+        ),
+    )
+    imported.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        help="the model file to write, e.g. spec/vectors/im-01-NAME.yaml (#281)",
+    )
+    imported.add_argument("--report", help="write the import report here instead of printing it")
+    imported.add_argument(
+        "--force", action="store_true", help="replace the model or report if it exists"
+    )
+    imported.set_defaults(func=_import_sbom)
     return parser
 
 

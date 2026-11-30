@@ -292,15 +292,23 @@ def _row(r: LibraryRecord) -> dict[str, Any]:
 
 
 def _served_catalog() -> cwe.CweCatalog:
-    """The CWE release the library pins.
+    """The CWE release the library pins: its newest CWE record (`cwe.served_record`).
 
     The file `$TMODEL_CWE_CATALOG` names, or a packaged engine's bundled copy (ADR-0014).
     """
-    record = _served_library().get(cwe.LIBRARY_RECORD)
+    try:
+        record = cwe.served_record(_served_library())
+    except cwe.CweError as exc:
+        raise Unavailable(str(exc)) from exc
     pinned = record.content.sha256 if record is not None else None
     if record is None or not pinned:
+        why = (
+            f"its {record.id} record has no content.sha256"
+            if record is not None
+            else f"it has no {cwe.LIBRARY_RECORD} record"
+        )
         raise Unavailable(
-            "the library pins no CWE release: its cwe record has no content.sha256 "
+            f"the library pins no CWE release: {why} "
             "(the CWE extraction is Threat-Radar/library#21); set TMODEL_LIBRARY to a "
             "library checkout that has it"
         )
@@ -603,7 +611,8 @@ def _weakness_row(w: _Weakness) -> dict[str, Any]:
 
 
 def _served_capec_catalog() -> capec.CapecCatalog:
-    """The CAPEC release the library pins, read from the file `$TMODEL_CAPEC_CATALOG` names."""
+    """The CAPEC release the library pins: the file `$TMODEL_CAPEC_CATALOG` names, or the
+    copy a packaged engine bundles (ADR-0014's interim rule)."""
     record = _served_library().get(capec.LIBRARY_RECORD)
     pinned = record.content.sha256 if record is not None else None
     if record is None or not pinned:
@@ -612,7 +621,7 @@ def _served_capec_catalog() -> capec.CapecCatalog:
             "(it has one from library commit 4173143 on); set TMODEL_LIBRARY to a "
             "library checkout that has it"
         )
-    path = capec.configured_catalog()
+    path = capec.configured_catalog(record.content.url)
     if path is None:
         raise Unavailable(
             f"no CAPEC catalog: download {record.content.url} (SHA-256 {pinned}) "
@@ -778,7 +787,7 @@ def _attack_pattern_row(p: capec.CapecEntry) -> dict[str, Any]:
 
 
 def attack_paths(file: str, goal: str | None = None) -> dict[str, Any]:
-    """Attack paths to `goal` (a step or threat id) in a model file (#63).
+    """Attack paths to `goal` (an asset, step or threat id) in a model file (#63).
 
     Without a goal, lists the file's threats, each with whether it is reviewed,
     so a caller can pick one. Raises GraphError (a ValueError) for a bad file or
@@ -792,6 +801,7 @@ def attack_paths(file: str, goal: str | None = None) -> dict[str, Any]:
         return {
             "file": str(path),
             "threats": graph.threats(),
+            "assets": sorted(graph.asset_threats),
             "reviewed_threats": [t for t in graph.threats() if graph.threat_reviewed(t)],
             "steps": len(graph.steps),
         }
