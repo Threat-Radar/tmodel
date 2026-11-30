@@ -1104,10 +1104,12 @@ def test_a_link_written_on_the_older_record_joins_the_line(tmp_path):
     assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21")]
 
 
-def test_a_release_no_link_reaches_is_not_reconciled(tmp_path):
-    # a CWE 5.0 record outside the line, as the library might hold one for reference
+def test_a_cwe_list_record_no_link_joins_to_the_line_is_refused(tmp_path):
+    # It could be a newer release whose link was lost, so it is refused, as the engine
+    # refuses it (kriishnaa-18's review of #307), not left out.
     root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-5-0", "5.0", None))
-    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21")]
+    with pytest.raises(cwe.CweError, match="no link joins to its cwe line: cwe-5-0"):
+        cwe_reconcile.pinned_releases(load_library(root))
 
 
 def test_a_release_that_pins_no_digest_is_refused(tmp_path):
@@ -1121,8 +1123,12 @@ def test_a_release_that_pins_no_digest_is_refused(tmp_path):
 def test_a_served_release_outside_the_line_is_refused(tmp_path):
     root = _library(tmp_path, ("cwe-next", "4.21", "cwe"))
     record = root / "records" / "other" / "cwe-next" / "record.yaml"
+    # a CWE List file's name, so the engine serves it before and after #307, but not
+    # MITRE's URL, so it is not in the line of releases CI reconciles
     _rewritten(
-        record, "https://cwe.mitre.org/data/xml/cwec_v4.21.xml.zip", "https://example.org/a.zip"
+        record,
+        "https://cwe.mitre.org/data/xml/cwec_v4.21.xml.zip",
+        "https://example.org/cwec_v4.21.xml.zip",
     )
     with pytest.raises(cwe.CweError, match=r"serves \(cwe-next\) is not in the line"):
         cwe_reconcile.pinned_releases(load_library(root))

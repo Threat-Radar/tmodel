@@ -1344,9 +1344,9 @@ def pinned_releases(library: Library) -> list[dict[str, str]]:
     They are the library's `cwe` record and every record linked to it by `supersedes` or
     `superseded_by`, written on either record and through any number of such records,
     whose content.url is a MITRE CWE List zip: the line of releases the engine follows.
-    A record of another CWE release that no such link reaches (one the library holds for
-    reference, say) is not one of them. Refuses a release that pins no SHA-256, and a
-    library whose served release (`cwe.served_record`) is not in the line.
+    Refuses a CWE List record that no such link reaches, as the engine does once #307 is
+    in: it could be a newer release whose link was lost. Refuses too a release that pins no
+    SHA-256, and a library whose served release (`cwe.served_record`) is not in the line.
     """
     records = {record.id: record for record in library}
 
@@ -1369,7 +1369,13 @@ def pinned_releases(library: Library) -> list[dict[str, str]]:
             if other not in line and version(other) is not None:
                 line.add(other)
                 todo.append(other)
-    served = cwe.served_record(library)
+    served = cwe.served_record(library)  # first, so the engine's own reason is the one given
+    stray = sorted(i for i in records if i not in line and version(i) is not None)
+    if stray:
+        raise cwe.CweError(
+            f"the library holds CWE List records that no link joins to its "
+            f"{cwe.LIBRARY_RECORD} line: {', '.join(stray)}"
+        )
     if served is None or served.id not in line:
         name = served.id if served is not None else "none"
         raise cwe.CweError(f"the CWE release the engine serves ({name}) is not in the line")
