@@ -61,22 +61,20 @@ const EXAMPLE_KIND_NOTICES: Readonly<Record<string, string>> = {
   proposal: "This model was drafted by AI from published sources about a real product, "
     + "to exercise tmodel's object model. It is not a verified security assessment of the product it names.",
 };
-// An imported model says it used a scan only when it holds a scan's findings: the importer
-// takes the SBOM alone too (kriishnaa-18's review of #293). With none, the model cannot say
-// whether no scan was given or the scan found nothing, so the banner says both.
-const IMPORTED_WITH_SCAN = "This model was imported by tmodel import-sbom from a container image's SBOM "
-  + "and its vulnerability scan; every link in it is proposed until a person reviews it. It is a starter "
-  + "model, not a security assessment.";
-const IMPORTED_WITHOUT_FINDINGS = "This model was imported by tmodel import-sbom from a container image's "
-  + "SBOM. It names no known vulnerabilities: no vulnerability scan was given, or the scan found none, and "
-  + "a part with no known vulnerability is not proven safe. It is a starter model, not a security assessment.";
+// An imported model's banner calls the scan optional: the importer takes the SBOM alone too,
+// and a person may add a vulnerability by hand, so the vulnerabilities a model holds do not
+// show that a scan was given (kriishnaa-18's reviews of #293).
+const IMPORTED_NOTICE = "This model was imported by tmodel import-sbom from a container image's SBOM, "
+  + "with its vulnerability scan if one was given. Every link in it is proposed until a person reviews it, "
+  + "and a part with no known vulnerability is not proven safe. It is a starter model, not a security "
+  + "assessment.";
 const DEFAULT_KIND_NOTICE = "This is an illustrative threat model written for the tmodel project to exercise "
   + "its object model. It is not a security assessment of a real product.";
 
 /** The example-data banner for one model, without the leading "Example data." */
-export function exampleNotice(report: Pick<ModelReport, "model" | "reviewers" | "vulnerabilities">): string {
+export function exampleNotice(report: Pick<ModelReport, "model" | "reviewers">): string {
   const kind = report.model.kind === "imported"
-    ? (report.vulnerabilities.length > 0 ? IMPORTED_WITH_SCAN : IMPORTED_WITHOUT_FINDINGS)
+    ? IMPORTED_NOTICE
     : EXAMPLE_KIND_NOTICES[report.model.kind] ?? DEFAULT_KIND_NOTICE;
   // Read from the model's recorded Reviews, never assumed from its kind.
   const review = report.reviewers.length === 0

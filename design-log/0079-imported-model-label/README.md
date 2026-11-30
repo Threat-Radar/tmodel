@@ -4,7 +4,7 @@ id: DL-0079
 title: "Imported models: their own kind and label, by the im- prefix (#281)"
 type: process
 status: draft
-version: "0.2.0"
+version: "0.3.0"
 date: "2026-11-27"
 updated: "2026-11-29"
 record: DL-0079
@@ -29,9 +29,9 @@ in the report's banner?
   an SBOM)", and the list shows it after the proposals. (The first label also said
   "unreviewed"; see the review changes below.)
 - **The report banner:** `apps/desktop/src/report-render.ts` gives an imported model its own
-  notice: it was imported by `tmodel import-sbom` from a container image's SBOM and its
-  vulnerability scan, every link in it is proposed until a person reviews it, and it is a
-  starter model, not a security assessment. The sentence about recorded reviews still comes from
+  notice: it was imported by `tmodel import-sbom` from a container image's SBOM, with its
+  vulnerability scan if one was given (see the review changes below), every link in it is
+  proposed until a person reviews it, and it is a starter model, not a security assessment. The sentence about recorded reviews still comes from
   the model's Reviews, never from its kind.
 - **The list's banner:** the Pages index of models (`apps/desktop/src/model-pages.ts`) says that
   some of its models were imported only when it lists one (`modelListNotice`); with none, as
@@ -40,8 +40,9 @@ in the report's banner?
   the engine's proposal functions accept (`MODEL_PREFIXES`). Without it the list showed an
   imported model, but the Graph tab's saved views (`GET /proposals`), `tmodel propose` and
   `tmodel accept` refused it as "not a model file", and the proposals list left it out.
-- **The model picker:** `apps/desktop/src/model-catalog.ts` shows "Unreviewed" for an imported
-  model with no accepted review, as it does for a proposal.
+- **The model picker:** `apps/desktop/src/model-catalog.ts` shows an imported model's count of
+  accepted threat reviews, as for every model ("Unreviewed" for one with none accepted until
+  kriishnaa-18's second review, below).
 - **Three tests that walk spec/vectors:** `test_paths_vectors.py` and `test_graph.py` require
   every model they check to hold attack paths, so they leave `im-` files out, as they leave out
   SDL models (and the paths test `pv-` files): an imported model holds none until someone adds
@@ -55,7 +56,7 @@ in the report's banner?
   `test_an_imported_model_is_proposed_to_and_accepted_like_the_others` (engine); in
   `report-render.test.ts`, "tells an imported starter model apart from a proposal drafted by AI"
   and "names imported models in the list's banner only when the list holds one"; and the
-  picker's "Unreviewed" check in `model-catalog.test.ts`.
+  picker's count check in `model-catalog.test.ts`.
 
 ## Choices open to review
 
@@ -125,10 +126,40 @@ preview (`docs/app/`) is rebuilt for the new bundle. Two browser tests
 (`canvas-layout.test.ts`'s popover check and `risk-contrast.test.ts`'s light-mode text) fail
 on this Mac with or without the change; CI's frontend job runs them.
 
+## kriishnaa-18's second review (2026-11-29)
+
+kriishnaa-18 found the first round's cases fixed and the shared schema guard working, and
+two related labeling cases left:
+
+1. **A vulnerability added by hand implied a scan.** The report's banner chose its words by
+   whether the model holds vulnerabilities, so a person adding one to an SBOM-only import
+   made it say a scan was used. As she suggested, the banner now calls the scan optional,
+   whatever the model holds: "from a container image's SBOM, with its vulnerability scan if
+   one was given", and a part with no known vulnerability is not proven safe.
+2. **A model whose threats were rejected still said "Unreviewed".** The picker inferred a
+   review state from the absence of an accepted review, so rejections looked like no review
+   at all. As she suggested, it now shows the accepted count for every kind of model ("0/2
+   accepted"), proposals included, which had shown "Unreviewed" since #272 (imported models
+   since #281).
+
+Two tests cover these: the banner is the same text with and without vulnerabilities, and
+the label is the count for every kind of model (core, worked, proposal, imported, other). The branch is
+merged with main (`87dfb44`), and `docs/app` is rebuilt from the merged tree, since main had
+moved the library pin, and with it the app's library data, since the last rebuild.
+
+Left for later, since she asked for no engine changes here: the `pv-` kind's label in
+`engine/engine/core.py`, "Proposal example (AI-drafted, unreviewed)", still states a review
+state from the file's prefix; it is true while no `pv-` file records a Review, and the first
+accepted one would make it false. And `engine/engine/import_sbom.py` writes "The scanned
+build" into every import, SBOM-only ones too, meaning the build Syft's SBOM describes, not a
+vulnerability scan; "The build the SBOM describes" would say so.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-27: chose the `im-` prefix ("im- prefix (Recommended)", over `sbom-` and over
   a marker in the file) and asked for the label to be built; the wording and code are Claude
   Code's draft until the pull request review accepts them.
-- @Clovier, 2026-11-29: "krishna also reviewed 292, and 293, could you check those fixes". The
+- @Clovier, 2026-11-29: "[kriishnaa-18] also reviewed 292, and 293, could you check those fixes". The
   review changes above are Claude Code's draft until the pull request review accepts them.
+- @Clovier, 2026-11-29: "do 303 first, them 307, then 293", after kriishnaa-18's second review.
+  Claude Code's draft until the pull request review accepts it.

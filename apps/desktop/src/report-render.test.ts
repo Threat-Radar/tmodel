@@ -284,7 +284,6 @@ describe("renderer fixes from the #208 review", () => {
     const proposal = exampleNotice({
       model: { ...buildModelReport(MVP02).model, kind: "proposal" },
       reviewers: [],
-      vulnerabilities: [],
     });
     expect(proposal).toContain("drafted by AI from published sources about a real product");
     expect(proposal).toContain("not a verified security assessment of the product it names");
@@ -298,26 +297,27 @@ describe("renderer fixes from the #208 review", () => {
 
   it("tells an imported starter model apart from a proposal drafted by AI (#281)", () => {
     const report = buildModelReport(MVP02);
-    const imported = exampleNotice({ model: { ...report.model, kind: "imported" }, reviewers: [],
-      vulnerabilities: report.vulnerabilities });
-    expect(report.vulnerabilities.length).toBeGreaterThan(0);
+    const imported = exampleNotice({ model: { ...report.model, kind: "imported" }, reviewers: [] });
     expect(imported).toContain("imported by tmodel import-sbom from a container image's SBOM");
-    expect(imported).toContain("and its vulnerability scan");
-    expect(imported).toContain("every link in it is proposed until a person reviews it");
+    expect(imported).toContain("Every link in it is proposed until a person reviews it");
     expect(imported).toContain("No human review is recorded in it");
     expect(imported).not.toContain("drafted by AI");
     expect(imported).not.toContain("illustrative threat model");
   });
 
-  it("does not claim a scan for a model imported from an SBOM alone (#293 review)", () => {
-    // `tmodel import-sbom` without --scan: the model holds the image's parts and no vulnerabilities.
+  it("calls the scan optional, so a vulnerability added by hand claims no scan (#293 review)", () => {
+    // `tmodel import-sbom` takes the SBOM alone too, and a person may add a vulnerability by
+    // hand: the vulnerabilities a model holds do not show that a scan was given.
     const report = buildModelReport(MVP02);
-    const sbomOnly = exampleNotice({ model: { ...report.model, kind: "imported" }, reviewers: [], vulnerabilities: [] });
-    expect(sbomOnly).toContain("imported by tmodel import-sbom from a container image's SBOM.");
-    expect(sbomOnly).not.toContain("and its vulnerability scan");
-    expect(sbomOnly).toContain("no vulnerability scan was given, or the scan found none");
-    expect(sbomOnly).toContain("not proven safe");
-    expect(sbomOnly).toContain("not a security assessment");
+    const imported = { ...report, model: { ...report.model, kind: "imported" } };
+    const withNone: typeof imported = { ...imported, vulnerabilities: [] };
+    expect(imported.vulnerabilities.length).toBeGreaterThan(0);
+    const notice = exampleNotice(imported);
+    expect(exampleNotice(withNone)).toBe(notice);
+    expect(notice).toContain("with its vulnerability scan if one was given");
+    expect(notice).not.toContain("and its vulnerability scan;");
+    expect(notice).toContain("not proven safe");
+    expect(notice).toContain("not a security assessment");
   });
 
   it("names imported models in the list's banner only when the list holds one (#281)", () => {
