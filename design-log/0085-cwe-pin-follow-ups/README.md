@@ -4,7 +4,7 @@ id: DL-0085
 title: "CWE pin follow-ups: a newer release linked from either record, and the decision list and ADR-0014 brought up to date (#279)"
 type: process
 status: draft
-version: "0.1.0"
+version: "0.2.0"
 date: "2026-11-29"
 updated: "2026-11-29"
 record: DL-0085
@@ -62,8 +62,8 @@ kriishnaa-18's approving review of #304 left as a documentation follow-up); and
 - `apps/desktop/THIRD_PARTY_NOTICES.md`: the CAPEC section says what the CWE section says,
   that the app's engine carries the release. MITRE's copyright designation and license
   were already there; only the description changes.
-- `CONTRIBUTING.md`: the build downloads the CWE and CAPEC releases the library pins, so
-  building offline needs both `TMODEL_CWE_CATALOG` and `TMODEL_CAPEC_CATALOG`.
+- `CONTRIBUTING.md`: the build downloads the CAPEC release too, and the two catalog variables
+  replace those two downloads only: the build still needs the network for its Python packages.
 - `design-log/0083-packaged-capec/README.md` (0.1.1): its ADR-0014 follow-up points here.
 
 ## Choices
@@ -88,28 +88,26 @@ kriishnaa-18's approving review of #304 left as a documentation follow-up); and
 
 ## Limits
 
-- A newer record whose `supersedes` names a record the library no longer holds (a removed
-  middle release) cannot be reached from `cwe`. The library's CI refuses such a library (a
-  dangling relation), and ADR-0014 keeps every earlier release's record (Decision 3); the
-  engine does not check it.
-- The engine reads the library without strict checks (`core._served_library`), which
-  matters for a `$TMODEL_LIBRARY` checkout. There, a newer CWE record that fails to load is
-  left out and listed among the library's problems. If only its own `supersedes` links it,
-  the older release is served; if the older record's `superseded_by` names it, the engine
-  refuses, saying the library "does not hold or could not read" it. The build loads the
-  library strictly and stops on such a record, so a shipped app cannot reach this.
 - A record that names every older release in `supersedes` reads as a fork and is refused,
   as it was before: the line expects each release to name the one before it.
+- A record of the CWE line is known by its pinned file's name, MITRE's `cwec_vX.Y`, not by
+  its URL's host, so the test library's `cwec_v4.20-sample.xml` is one and CAPEC's
+  `capec_v3.9.xml` is not. A CWE release pinned under another file name would not be.
+- The two limits this entry first listed (a removed middle release, and a newer record
+  that fails to load in a non-strict library) are now refused (kriishnaa-18's review, below).
 
 ## How it was checked
 
-- `tests/test_load_cwe.py`: 71 passed, 1 skipped (the whole-release test, which needs
-  `TMODEL_CWE_FULL`). Seven of the eight new tests fail on main's `served_record`; the
-  eighth (a link on both records) passes on both and guards against reading it as a fork.
+- `tests/test_load_cwe.py`: 83 passed, 1 skipped (the whole-release test, which needs
+  `TMODEL_CWE_FULL`). Of the first round's eight new tests, seven fail on main's
+  `served_record`, and the eighth (a link on both records) passes on both and guards against
+  reading it as a fork; of the twelve cases added after kriishnaa-18's review, ten fail on
+  `667675b`.
   The pinned library still serves `cwe-4-21`, which names `cwe` in `supersedes`; `cwe`
   names nothing in `superseded_by`.
-- The engine suite: 1478 passed, 16 skipped. The two store test files need pyoxigraph,
-  which this Python lacks, so they did not run.
+- The engine suite: 1490 passed, 16 skipped. The two store test files need pyoxigraph,
+  which this Python lacks, so they did not run. This change and #308 merged together (with
+  `git merge-file`) pass the CWE and local weakness tests: 249, with both of MITRE's files.
 - `ruff check` and `ruff format --check` with ruff 0.17.6, the version CI runs, on both
   Python files.
 - Each statement ADR-0014 now makes was checked against main at `c668325` and on GitHub:
@@ -131,10 +129,49 @@ that leaves `cwe` behind, and a missing record further along); `CONTRIBUTING.md`
 the register's line should not have had; a repeated id in the refusal; and this entry's
 missing sections.
 
+## kriishnaa-18's review of `667675b` (2026-11-29)
+
+kriishnaa-18 found the first round's fixes resolved (links read from either record, the
+CAPEC wording, the two DEC-008 lines agreeing; 13 hosted checks and 1,527 engine tests
+passing, and both merge orders with #308 giving the same tree) and asked for two more:
+
+1. **No silent fallback.** A newer CWE record that is malformed, or not joined to the line,
+   left the runtime or the build serving 4.20 without a word; this entry had only listed
+   those as limits. Now `served_record` refuses a library some of whose records failed to
+   load (the engine reads the library without strict checks, so a newer release could be
+   one of them), and a record of a CWE List file that no link joins to the `cwe` line,
+   older and newer releases alike (`_line`). An older release linked behind `cwe`, and a
+   record about one weakness (as the library's `cwe-1426-genai-output-validation` is), are
+   not strays.
+2. **Both ends of every link.** The line could pass through a record of another catalog
+   (CAPEC's, say), or accept a newer record that names another record as the one it
+   supersedes. Now each record the line moves to must pin a CWE List file (`pins_a_release`,
+   by the file's name, `cwec_vX.Y`), and a newer record that writes `supersedes` must name
+   the record the line comes from.
+
+A review of these fixes found that the first draft still fell back in silence, and refused
+too much. A newer release linked the wrong way (written as the one `cwe` supersedes), or
+hanging off a release behind `cwe`, was joined to the line but never served, so 4.20 or
+4.21 was served in its place: `served_record` now also refuses a record of a newer CWE List
+file than the one the line leads to (`release_version`, from the file's name), whichever way
+its links point. And refusing any library with records that failed to load would have taken
+the Weaknesses tab down for the library's own main, which has six records whose title is
+empty: now only a record that failed and could be a release (its file names a `cwec_vX.Y`
+file, or cannot be read) is refused. `_line` is worked out once per call, not once per
+record.
+
+Twelve test cases cover these. Ten fail on `667675b`; two hold that records which are not
+releases (a weakness record, an older release behind `cwe`, a broken record that names no
+CWE List file) are not refused. Her non-blocking note is in `CONTRIBUTING.md`: the
+catalog variables replace the two catalog downloads only, and the build still installs its
+Python packages. ADR-0014's line on #279 now says what the engine refuses.
+
 ## What a human accepted
 
 - Clovier, 2026-11-29: "yes start on those" (#279, with ADR-0014's CAPEC line). The code
   and the wording are Claude Code's draft until the pull request review accepts them.
+- Clovier, 2026-11-29: "do 303 first, them 307, then 293", after kriishnaa-18's review of
+  `667675b`. Also Claude Code's draft until the review accepts it.
 
 ## What was rejected, and why
 

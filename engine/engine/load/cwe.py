@@ -546,6 +546,23 @@ def bundled_name(url: str) -> str:
     return PurePosixPath(urlparse(url).path).name
 
 
+# MITRE names each CWE List file `cwec_vX.Y` (cwec_v4.21.xml.zip): every record of the
+# CWE line pins one, and CAPEC's `capec_v3.9.xml` is not one (kriishnaa-18's review of #307).
+CWE_FILE = re.compile(r"cwec_v([0-9]+)\.([0-9]+)(?![0-9])")
+
+
+def release_version(record: LibraryRecord) -> tuple[int, int] | None:
+    """The CWE List release `record` pins, (4, 21) for cwec_v4.21.xml.zip, read from the
+    name of the file its content.url names; None when it pins no CWE List file."""
+    match = CWE_FILE.match(bundled_name(record.content.url or ""))
+    return (int(match[1]), int(match[2])) if match else None
+
+
+def pins_a_release(record: LibraryRecord) -> bool:
+    """Whether `record` pins one of MITRE's CWE List files, by its content.url's name."""
+    return release_version(record) is not None
+
+
 def served_record(library: Library) -> LibraryRecord | None:
     """The library record of the CWE release the engine serves: the newest one.
 
@@ -553,15 +570,29 @@ def served_record(library: Library) -> LibraryRecord | None:
     supersedes the one before, so this follows the line forward until nothing supersedes
     the current record: `cwe-4-21` once the library has it. The link may be written on
     either record, as `supersedes` on the newer one or `superseded_by` on the older one
-    (#279, from the review of #262). None when the library has no `cwe` record. A line
-    that forks, loops, or names a newer record the library does not hold or could not
-    read is a library mistake, so it raises rather than pick a record: serving the older
-    release instead would fall behind without a word.
+    (#279, from the review of #262). None when the library has no `cwe` record.
+
+    A library mistake raises rather than pick a record, since serving the older release
+    instead would fall behind without a word: a line that forks or loops; a link to a
+    record the library does not hold or could not read; a newer record that pins no CWE
+    List file (CAPEC's, say) or names another record as the one it supersedes; a record of
+    a CWE List file that no link joins to the line; a record of a newer CWE List file than
+    the one the line leads to, whichever way its links point; and a record that failed to
+    load and could be a CWE release, since its file names a `cwec_vX.Y` file or cannot be
+    read (kriishnaa-18's review of #307, and the review of its fixes).
     """
+    failed = [p for p in library.problems if _could_be_a_release(library.root, p)]
+    if failed:
+        shown = ", ".join(failed[:3]) + (f", and {len(failed) - 3} more" if len(failed) > 3 else "")
+        raise CweError(
+            f"the library has records that failed to load and could be CWE releases ({shown}), "
+            "so the CWE release it serves cannot be known"
+        )
     record = library.get(LIBRARY_RECORD)
-    seen: set[str] = set()
-    while record is not None:
-        seen.add(record.id)
+    if record is None:
+        return None
+    seen = {record.id}
+    while True:
         missing = sorted({i for i in record.related("superseded_by") if library.get(i) is None})
         if missing:
             raise CweError(
@@ -573,15 +604,73 @@ def served_record(library: Library) -> LibraryRecord | None:
             | set(record.related("superseded_by"))
         )
         if not newer:
-            return record
+            break
         if len(newer) > 1:
             raise CweError(
                 f"the library's CWE line forks: {', '.join(newer)} each supersede {record.id}"
             )
         if newer[0] in seen:
             raise CweError(f"the library's CWE line loops back to {newer[0]}")
-        record = library.get(newer[0])
-    return None
+        following = library.get(newer[0])
+        if not pins_a_release(following):
+            raise CweError(
+                f"the library's CWE line passes through {following.id}, which pins no CWE List file"
+            )
+        before = following.related("supersedes")
+        if before and record.id not in before:
+            raise CweError(
+                f"the library's CWE line is broken: {record.id} is superseded by "
+                f"{following.id}, but {following.id} supersedes {', '.join(before)}"
+            )
+        seen.add(following.id)
+        record = following
+    line = _line(library)
+    stray = sorted(r.id for r in library if pins_a_release(r) and r.id not in line)
+    if stray:
+        raise CweError(
+            f"the library holds CWE List records that no link joins to its {LIBRARY_RECORD} "
+            f"line: {', '.join(stray)}"
+        )
+    served = release_version(record)
+    if served is not None:
+        newer = sorted(
+            r.id for r in library if (v := release_version(r)) is not None and v > served
+        )
+        if newer:
+            raise CweError(
+                f"the library holds CWE List records newer than {record.id}, the release its "
+                f"{LIBRARY_RECORD} line leads to: {', '.join(newer)}"
+            )
+    return record
+
+
+def _could_be_a_release(root: str, problem: str) -> bool:
+    """Whether a record that failed to load could be a CWE release: its file cannot be read
+    again, or its text names a `cwec_vX.Y` file. Another record that fails (the library's
+    main has records whose title is empty) leaves the CWE line as it is."""
+    try:
+        text = (Path(root) / problem.split(": ", 1)[0]).read_text("utf-8", errors="replace")
+    except OSError:
+        return True
+    return CWE_FILE.search(text) is not None
+
+
+def _line(library: Library) -> set[str]:
+    """LIBRARY_RECORD and the records of CWE List files linked to it, by `supersedes` or
+    `superseded_by` written on either record, older and newer ones alike."""
+    linked: dict[str, set[str]] = {}
+    for r in library:
+        for other in (*r.related("supersedes"), *r.related("superseded_by")):
+            if library.get(other) is not None:
+                linked.setdefault(r.id, set()).add(other)
+                linked.setdefault(other, set()).add(r.id)
+    line, todo = {LIBRARY_RECORD}, [LIBRARY_RECORD]
+    while todo:
+        for other in linked.get(todo.pop(), ()):
+            if other not in line and pins_a_release(library.get(other)):
+                line.add(other)
+                todo.append(other)
+    return line
 
 
 _cache_lock = threading.Lock()

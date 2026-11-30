@@ -7,7 +7,7 @@ description: "Proposed (2026-11-22): tmodel reads MITRE's CWE and CAPEC, and NIS
 type: decision
 category: security
 status: proposed
-version: "0.3.1"
+version: "0.3.2"
 version_policy: "semver; an accepted ADR is 1.0.0 and only changes to record superseding"
 date: "2026-11-22"
 updated: "2026-11-29"
@@ -129,7 +129,10 @@ The sources and the choices behind this ADR are in DL-0064.
 - **CWE 4.21, #262** (merged 2026-11-28): moves the library pin to the commit that adds the record `cwe-4-21`
   (library#52), which supersedes `cwe`; `cwe` stays the 4.20 record with its URL and SHA-256 (Decision 3). Since
   #279 the engine also follows the link when it is written on the older record (`superseded_by`), not only on the
-  newer one (`supersedes`), so a release linked either way is the one served.
+  newer one (`supersedes`), so a release linked either way is the one served, and it refuses a line it cannot trust
+  rather than serve an older release: one that forks, loops or breaks, passes through a record that pins no CWE List
+  file, or leaves a CWE List record unjoined; a library holding a record of a newer CWE List file than the one its
+  line leads to; and one with a record that failed to load and could be a release.
 - **The lossless check, #249** (merged 2026-11-29, DL-0058): a report and a CI job prove the CWE 4.20 import loses
   nothing; the same for 4.21, the release the app serves, is #280.
 - **NVD, BACKLOG T-083** (todo): no tool yet, so models cite CVE records by link (Decision 4).
