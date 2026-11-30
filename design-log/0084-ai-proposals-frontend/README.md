@@ -4,7 +4,7 @@ id: DL-0084
 title: "AI proposal generation in the desktop project workspace"
 type: process
 status: draft
-version: "0.1.2"
+version: "0.1.3"
 date: "2026-11-28"
 updated: "2026-11-29"
 record: DL-0084
@@ -30,9 +30,15 @@ the contract’s setup instructions with a copy action for the model pull comman
 Generation reports an indeterminate wait with a five-minute deadline. **Stop waiting**
 cancels the client request and discards its eventual response. The engine may finish
 the request independently and return busy on an immediate retry.
-The engine uses `generation_failed` for both an unusable draft and a prompt that
-exceeds the model's context. The panel gives size guidance for large imports
-using the same app-authored message for both cases.
+The engine reports an exhausted context as HTTP 422 with code `generation_failed`
+and reason `context_full`. The panel explains the context limit and asks users
+to increase the context length in their local model settings or import a smaller
+threat model before trying again. **Retry After Adjusting Settings** lets users
+retry the same project revision. The guidance stays with that revision through
+availability checks until the next generation attempt. Ordinary generation
+failures, including those with missing or unrecognized reasons, retain the
+existing guidance and allow another attempt.
+The panel uses app-authored messages and keeps engine diagnostics out of alerts.
 
 The primary toolbar action uses the existing button tokens and a small sparkle icon.
 The compact preview groups counts with its AI-proposed label and keeps the heading
@@ -121,8 +127,11 @@ The authenticated proposal save and the human review save are separate operation
   The draft answer's only change is `generated_by.prompt` (`attack-paths/v2`), which the
   parser already took; its errors and their codes are unchanged. The review replay below is
   regenerated from the new fixture (only the prompt version changes).
-- The same fixture matches [#303 at `2c64bbb`](https://github.com/Threat-Radar/tmodel/tree/2c64bbb)
+- The fixture from `ad1699a` also matched [#303 at `2c64bbb`](https://github.com/Threat-Radar/tmodel/tree/2c64bbb)
   byte for byte. The backend's route test reproduced it at that head.
+- [#303 at `173459a`](https://github.com/Threat-Radar/tmodel/tree/173459adb34fe9bee9e84b317afec94113e5c311)
+  adds `error_context_full`. The fixture is a byte-for-byte copy at that head.
+  The successful generation example still yields the same review and risk replay.
 - Review and risk data in `ai-proposals-revisions.json` comes from the same
   fixture’s request and response YAML through #296 base
   `a56154732978efcfbecde0422f47218963a46138` and its existing `ReviewService`.

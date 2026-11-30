@@ -15,6 +15,7 @@ export interface ProposalTarget extends ProposalSource {
 interface DraftState {
   draft?: AiDraft;
   message?: string;
+  contextFull?: boolean;
   uncertain?: string;
   conflict?: boolean;
   saved?: ConfirmedProposalSave;
@@ -112,7 +113,7 @@ export class AiProposalController {
     if (!this.open || !this.target || this.target.blocked || !this.client
       || this.working || entry?.draft || this.availability.status === "checking") return;
     const request = this.requests.begin();
-    if (entry) entry.message = undefined;
+    if (entry && !entry.contextFull) entry.message = undefined;
     this.availability = { status: "checking" };
     this.render();
     try {
@@ -143,7 +144,10 @@ export class AiProposalController {
       if (this.requests.isCurrent(request)) this.drafts.set(key, { draft });
     } catch (error) {
       if (!this.requests.isCurrent(request) || !(error instanceof AiError)) return;
-      this.drafts.set(key, { message: error.message });
+      this.drafts.set(key, {
+        message: error.message,
+        contextFull: error.code === "generation_failed" && error.reason === "context_full",
+      });
       if (error.code === "ai_unavailable" || error.code === "not_enabled") {
         this.availability = { status: "failed", error };
       }

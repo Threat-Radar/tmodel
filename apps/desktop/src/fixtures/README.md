@@ -206,7 +206,7 @@ SHA-256 where they had 8; nothing else in them changed.
 ## AI proposal replay
 
 `ai-proposals-contract.json` is a byte-for-byte copy from #303 at
-`14de86ca72f74b3eb9be6fdbdaf597ba5be9ff91`. Its example is synthetic.
+`173459adb34fe9bee9e84b317afec94113e5c311`. Its example is synthetic.
 `ai-proposals-revisions.json` projects that example through the existing #289
 review service in the #296 base. The generator is
 `apps/desktop/scripts/render-ai-proposal-revisions.py`. See

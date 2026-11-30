@@ -111,7 +111,7 @@ export class AiProposalPanel {
   }
 
   render(state: ProposalState): void {
-    const { target, open, mock, availability, working, draft } = state;
+    const { target, open, mock, availability, working, draft, contextFull } = state;
     this.state = state;
     this.entry.hidden = !target;
     this.triggerLabel.textContent = draft ? "View Proposal Draft" : "Suggest Attack Paths";
@@ -148,7 +148,7 @@ export class AiProposalPanel {
       ${target.blocked ? html`<p class="review-notice">${target.blocked}</p>` : ""}
       ${draft ? renderAiPreview(draft)
         : !state.generationAvailable ? html`<p>${PRODUCTION_GENERATION}</p>`
-        : checked?.ready ? html`<div class="ai-readiness">
+        : checked?.ready && !contextFull ? html`<div class="ai-readiness">
           <span>Model <strong>${checked.model ?? DEFAULT_AI_MODEL}</strong></span>
           <span class="ai-ready">${mock ? "Ready · sample response" : "Ready · local model"}</span>
         </div><p class="ai-muted">Generation may take up to five minutes.</p>`
@@ -165,7 +165,7 @@ export class AiProposalPanel {
       : draft ? draft.paths.length
         ? state.persistenceAvailable ? button("save", mock ? "Save Mock Version" : "Save New Version", true)
           : html`<button type="button" class="primary-button" disabled>Save New Version</button>` : html``
-      : checked?.ready ? button("generate", "Generate Proposals", true)
+      : checked?.ready ? button("generate", contextFull ? "Retry After Adjusting Settings" : "Generate Proposals", !contextFull)
       : state.generationAvailable && availability.status !== "checking" ? button("recheck", "Recheck Availability") : html``;
 
     const focusInPanel = this.element.contains(this.doc.activeElement);

@@ -47,6 +47,7 @@ export class AiError extends Error {
     readonly code: string,
     message: string,
     readonly setup: readonly string[] = [],
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "AiError";
@@ -190,8 +191,12 @@ export function readAiError(status: number, value: unknown): AiError {
   const error = record(record(value).error);
   const code = text(error.code);
   text(error.message);
+  const reason = optionalText(error.reason);
   const message = errors[status]?.[code];
   if (typeof message !== "string" || !Object.prototype.hasOwnProperty.call(errors[status], code)) return invalid();
   // Use app-authored errors so raw engine diagnostics cannot echo a model into UI alerts.
-  return new AiError(code, message, error.setup === undefined ? [] : strings(error.setup));
+  const guidance = code === "generation_failed" && reason === "context_full"
+    ? "This project version exceeds the local AI model’s context limit. Increase the context length in your local model settings or import a smaller threat model before trying again."
+    : message;
+  return new AiError(code, guidance, error.setup === undefined ? [] : strings(error.setup), reason);
 }

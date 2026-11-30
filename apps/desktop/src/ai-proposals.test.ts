@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiClient, GENERATION_TIMEOUT_MS, type AiTransport } from "./ai-client";
-import { parseAiDraft, parseAiStatus } from "./ai-contract";
+import { parseAiDraft, parseAiStatus, readAiError } from "./ai-contract";
 import { AiProposalController, type ProposalTarget } from "./ai-controller";
 import { createAiMock, mockProposalImport, mockProposalReplay } from "./ai-mock";
+import { AiProposalPanel } from "./ai-panel";
 import { ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
 import { renderAiOverview, renderAiPreview } from "./ai-preview";
 import { parseImportResult } from "./import-client";
@@ -168,7 +169,7 @@ describe("AI generation", () => {
     const { controller, transport } = setup();
     await openReady(controller);
     vi.mocked(transport.generate).mockResolvedValueOnce({
-      status: 422,
+      status: examples.error_generation_failed.status,
       body: { error: { code: "generation_failed", message: "Private model text", problems: ["Private detail"] } },
     });
     await controller.generate();
@@ -176,6 +177,83 @@ describe("AI generation", () => {
     expect(controller.state.message).not.toMatch(/private|try generating again/i);
     expect(controller.state.target?.revision).toBe(source.revision);
     expect(controller.state.draft).toBeUndefined();
+    await controller.generate();
+    expect(controller.state.draft?.paths).toHaveLength(2);
+  });
+
+  it.each(["future_reason", null, 42])("keeps ordinary failure guidance for optional reason %j", (reason) => {
+    const { status, answer } = examples.error_generation_failed;
+    const error = readAiError(status, { error: { ...answer.error, reason } });
+    expect(error).toMatchObject({ code: "generation_failed", message: readAiError(status, answer).message });
+    expect(error.reason).toBe(typeof reason === "string" ? reason : undefined);
+  });
+
+  it("validates the status and code even when the response contains a context-full reason", () => {
+    const { status, answer } = examples.error_context_full;
+    expect(readAiError(status, answer)).toMatchObject({ code: "generation_failed", reason: "context_full" });
+    expect(() => readAiError(500, answer)).toThrow(/unreadable/);
+    const busy = { error: { ...answer.error, code: "busy" } };
+    expect(readAiError(503, busy).message).toMatch(/still generating another draft/);
+  });
+
+  it("guides the user to adjust context settings and allows an explicit retry on the same revision", async () => {
+    const { controller, transport } = setup();
+    const doc = new FakeDocument();
+    // FakeDocument does not parse innerHTML. Supply the nodes the panel queries in its template.
+    const createElement = doc.createElement.bind(doc);
+    const panelNodes = new Map<string, FakeElement>();
+    vi.spyOn(doc, "createElement").mockImplementation((tag) => {
+      const element = createElement(tag);
+      vi.spyOn(element, "querySelector").mockImplementation((selector) => {
+        const child = createElement("div");
+        panelNodes.set(selector, child);
+        element.append(child);
+        return child;
+      });
+      return Object.assign(element, {
+        contains: (node: FakeElement | null) => node !== null && element.all().includes(node),
+      });
+    });
+    const panel = new AiProposalPanel(doc.as(), controller);
+    const footer = panelNodes.get(".ai-panel-actions")!;
+    const status = panelNodes.get(".ai-status")!;
+    const contextFull = examples.error_context_full;
+    vi.mocked(transport.generate).mockResolvedValueOnce({ status: contextFull.status, body: contextFull.answer });
+    await openReady(controller);
+    panel.render(controller.state);
+    expect(footer.innerHTML).toContain("Generate Proposals");
+
+    await controller.generate();
+    panel.render(controller.state);
+    expect(status.textContent).toMatch(/context limit.*increase the context length.*settings.*before trying again/i);
+    expect(status.textContent).toContain("import a smaller threat model");
+    expect(status.textContent).not.toContain("Ollama refused");
+    expect(footer.innerHTML).toContain('class="review-secondary" data-ai-action="generate">Retry After Adjusting Settings');
+    expect(controller.state.draft).toBeUndefined();
+
+    controller.dismiss();
+    controller.openPanel();
+    await controller.recheck();
+    expect(transport.generate).toHaveBeenCalledTimes(1);
+    expect(controller.state.message).toBe(status.textContent);
+
+    controller.setTarget({ ...sourceTarget, revision: "v002" });
+    await openReady(controller);
+    panel.render(controller.state);
+    expect(footer.innerHTML).toContain("Generate Proposals");
+    expect(status.textContent).toBe("");
+
+    controller.setTarget(sourceTarget);
+    await openReady(controller);
+    panel.render(controller.state);
+    expect(status.textContent).toMatch(/context limit/);
+    expect(footer.innerHTML).toContain("Retry After Adjusting Settings");
+    (panel.element as unknown as FakeElement).dispatch("click", target({ "data-ai-action": "generate" }));
+    await flush();
+    expect(transport.generate).toHaveBeenCalledTimes(2);
+    expect(transport.generate).toHaveBeenLastCalledWith(source, expect.any(AbortSignal));
+    expect(controller.state.draft?.paths).toHaveLength(2);
+    expect(controller.state.message).toBeUndefined();
   });
 
   it("times out, signals cancellation, and supports retry", async () => {
