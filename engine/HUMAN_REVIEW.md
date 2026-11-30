@@ -10,8 +10,8 @@ The review service now uses #288's real `ProjectWorkspace` on the same server as
 its workspace routes. `make_desktop_server(host_token=..., reviewer_identity=...)`
 constructs the project registry and `HostReviewAPI` together; `serve` uses this
 factory. The CLI reads `TMODEL_REVIEWER_ID` only with `--projects`, alongside the
-host token. The native launcher passes `--projects` only when it has private host
-credentials. Without them, ordinary browsing remains read-only.
+host token. The native launcher passes `--projects --enable-import` only when it has private
+host credentials. Without them, ordinary browsing remains read-only.
 
 The workspace implementation merged in #298, and #301's corrected schema checker
 merged at `510e270`. This branch incorporates both. The standalone engine validates
@@ -56,6 +56,13 @@ header, requires no bearer, and returns no token. An unrelated health string or 
 replayed proof does not establish the session. An external engine is read-only
 from this desktop session. Tokens stay out of URLs, YAML, logs and command-line
 arguments; responses use `Cache-Control: no-store`.
+
+For #296's native import uploader, an enabled engine also accepts
+`X-Tmodel-Import: 1` on this proof request. Only that opt-in probe keeps its socket
+open (with a 30-second idle limit), so the native host can upload on the exact
+connection whose engine it verified. Ordinary probes retain their close-after-reply
+behavior, and the header does not enable import, disclose a token or grant review
+permissions.
 
 A read-only imported model can refresh without an existing reviewer Party. On the
 first permitted save, the host's verified local reviewer Party is added atomically

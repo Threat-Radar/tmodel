@@ -260,3 +260,51 @@ The packaged regression checks the refusal and successful lowercase-timestamp
 review/save/reopen without system Python or LinkML. Removed the stale documentation
 claim that #301 is still an unmerged prerequisite. Frontend/native integration and
 AI proposal persistence remain separate from these schema/backend checks.
+
+
+### Shared native import transport
+
+Combining the reviewed #295/#296 screens with the updated backend exposed the
+need to retain #296's opt-in keep-alive proof protocol. The native uploader must
+upload on the same socket whose engine it verified; the older #291 proof closed
+it. Reused that protocol in the shared server, while preserving current main's
+import route, static-origin response headers and real workspace configuration.
+A real-server regression first failed on the closed connection and now proves
+HMAC verification followed by the actual SBOM upload on the same socket. The two
+non-opt-in cases remain closed. The native launcher enables `--enable-import`
+alongside `--projects` only with its private credentials; no AI flag or proposal
+persistence implementation is added.
+
+A separate, unpublished checkout combines #291 with #295/#296 for build and
+frontend validation. Those frontend changes are not part of this backend branch.
+The actual native file-picker/review click-through remains pending: the desktop
+could be unlocked, but computer-use access was unavailable. Build and API/package
+checks do not claim that manual rehearsal was performed.
+
+
+Validation of the corrected-schema/native transport follow-up:
+
+- Full Python 3.13 engine suite without LinkML: **1,701 passed, 19 skipped**.
+- Real workspace/review integration with pinned LinkML: **18 passed**; the focused
+  review and host-proof checks also pass (**22 passed**).
+- The schema comparison reports **0 disagreements** on the fixture documents and
+  **138,889 edited example models**.
+- Rebuilt the standalone engine and passed every smoke check and **9 packaged
+  tests**. The enhanced stdlib-only case then passed against the engine inside the
+  combined app: HMAC proof and actual SBOM import on the same socket, invalid
+  timestamp refusal, valid provenance, authenticated review/rating save, stale-save
+  refusal, restart and exact reopening. No Python or LinkML is available to that
+  launched executable through PATH.
+- Backend-branch frontend typecheck and **792 tests passed**. In the unpublished
+  combined checkout, typecheck/build pass; the final full frontend run has **915
+  passed and one recurring canvas popover-focus failure**. Both browser files pass
+  in isolation (**28 passed**); no unrelated frontend source fix is claimed here.
+- Rust format, Clippy with warnings denied and **9 native tests pass**. The combined
+  debug app builds and passes strict signature and bundled-notice checks.
+- **124 publishing tests**, Ruff lint/format, architecture validation, published
+  identity/link checks and authored whitespace checks pass.
+
+Fresh hosted CI is required after an authorized push. The previous `013fade`
+checks do not validate these local commits. Keep the PR in draft pending review
+and the real native UI rehearsal; no new human implementation approval, sponsor
+acceptance or AI proposal persistence is recorded by these tests.

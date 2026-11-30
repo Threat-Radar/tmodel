@@ -114,7 +114,7 @@ pub fn start(app: &AppHandle) {
                 "--exit-with-parent",
             ]);
         let cmd = if let Some(credentials) = credentials {
-            cmd.args(["--projects"])
+            cmd.args(["--projects", "--enable-import"])
                 .env("TMODEL_HOST_TOKEN", &credentials.token)
                 .env("TMODEL_REVIEWER_ID", &credentials.identity)
         } else {

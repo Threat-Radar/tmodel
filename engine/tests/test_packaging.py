@@ -4,6 +4,7 @@ TMODEL_PACKAGED_ENGINE=/absolute/path/to/tmodel-engine pytest tests/test_packagi
 The normal engine suite skips these until a sidecar has been built.
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -15,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import contextmanager
+from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
@@ -65,7 +67,15 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path):
     @contextmanager
     def launched():
         proc = subprocess.Popen(
-            [str(executable), "serve", "--projects", "--port", "0", "--exit-with-parent"],
+            [
+                str(executable),
+                "serve",
+                "--projects",
+                "--enable-import",
+                "--port",
+                "0",
+                "--exit-with-parent",
+            ],
             cwd=tmp_path,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -95,6 +105,35 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path):
             token.encode(), b"tmodel-host-session-v1:" + challenge.encode(), hashlib.sha256
         ).hexdigest()
         assert proof == {"challenge": challenge, "proof": expected}
+        address = urllib.parse.urlsplit(url)
+        connection = HTTPConnection(address.hostname, address.port, timeout=20)
+        try:
+            connection.request(
+                "GET", f"/host/health?challenge={challenge}", headers={"X-Tmodel-Import": "1"}
+            )
+            verified = connection.getresponse()
+            assert verified.getheader("Connection") == "keep-alive"
+            assert json.load(verified) == proof
+            verified_socket = connection.sock
+            fixtures = Path(__file__).parent / "fixtures/sbom-import"
+            payload = {"platform": "linux/arm64/v8"}
+            for key, filename in (
+                ("sbom", "alpine-3.24.2.cdx.json"),
+                ("scan", "alpine-3.24.2.grype.json"),
+            ):
+                payload[key] = {
+                    "name": filename,
+                    "base64": base64.b64encode((fixtures / filename).read_bytes()).decode(),
+                }
+            connection.request(
+                "POST", "/import/sbom", json.dumps(payload), {"Content-Type": "application/json"}
+            )
+            assert connection.sock is verified_socket
+            imported = connection.getresponse()
+            assert imported.status == 200
+            assert json.load(imported)["counts"]["components"] == 17
+        finally:
+            connection.close()
         # The packaged validator must enforce #301's corrected timestamp rules
         # before opening a model, then preserve valid AI provenance through review saves.
         original = source.read_text()

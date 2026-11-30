@@ -316,7 +316,7 @@ class EngineHandler(BaseHTTPRequestHandler):
             self.connection.settimeout(seconds)  # for sending the answer
         return b"".join(chunks)
 
-    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def _send_json(self, status: int, payload: dict[str, Any], *, keep_alive: bool = False) -> None:
         try:
             body = json.dumps(payload).encode("utf-8")
         except (TypeError, ValueError):
@@ -325,6 +325,8 @@ class EngineHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        if keep_alive:
+            self.send_header("Connection", "keep-alive")
         origin = allowed_origin(self.headers.get("Origin"))
         if origin is not None:
             self.send_header("Access-Control-Allow-Origin", origin)
@@ -352,7 +354,14 @@ class EngineHandler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query, keep_blank_values=True)
                 if set(query) != {"challenge"} or len(query["challenge"]) != 1:
                     raise ReviewError("validation_error", "Provide exactly one host challenge.")
-                self._send_json(200, proof(query["challenge"][0]))
+                answer = proof(query["challenge"][0])
+                keep_alive = self.headers.get("X-Tmodel-Import") == "1" and self.import_enabled
+                if keep_alive:
+                    # #296's native uploader sends on the socket whose engine it verified.
+                    # Ordinary health probes keep their existing close-after-reply behavior.
+                    self.connection.settimeout(30)
+                    self.close_connection = False
+                self._send_json(200, answer, keep_alive=keep_alive)
                 return
             route = ROUTES.get(url.path)
             if route is None:

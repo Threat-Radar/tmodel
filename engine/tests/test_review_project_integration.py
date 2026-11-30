@@ -1,5 +1,7 @@
 """C7 against the production workspace, HTTP configuration and real YAML files."""
 
+import hashlib
+import hmac
 import json
 import os
 import threading
@@ -7,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime
-from urllib.parse import urlencode
+from http.client import HTTPConnection
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 import yaml
@@ -330,3 +333,38 @@ def test_review_projects_enforce_schema_dates_and_preserve_valid_provenance(
         current = yaml.safe_load((folder / "versions/v002.yaml").read_text())
         assert current["assertions"] == document["assertions"]
         assert (folder / "original.yaml").read_bytes() == original
+
+
+@pytest.mark.parametrize(("enabled", "probe"), [(True, "1"), (False, "1"), (True, None)])
+def test_native_import_uses_the_socket_verified_by_the_host_proof(enabled, probe):
+    with running(import_enabled=enabled) as url:
+        address = urlsplit(url)
+        connection = HTTPConnection(address.hostname, address.port, timeout=5)
+        try:
+            headers = {"X-Tmodel-Import": probe} if probe else {}
+            challenge = "a" * 64
+            connection.request("GET", f"/host/health?challenge={challenge}", headers=headers)
+            response = connection.getresponse()
+            expected = hmac.new(
+                TOKEN.encode(), b"tmodel-host-session-v1:" + challenge.encode(), hashlib.sha256
+            ).hexdigest()
+            assert json.loads(response.read()) == {"challenge": challenge, "proof": expected}
+            keep_alive = enabled and probe == "1"
+            assert response.getheader("Connection") == ("keep-alive" if keep_alive else None)
+            assert response.will_close is not keep_alive
+            if not keep_alive:
+                return
+            verified_socket = connection.sock
+            assert verified_socket is not None
+            # The native #296 uploader sends no bearer and must not reconnect
+            # between authenticating the engine and uploading the product data.
+            connection.request(
+                "POST", "/import/sbom", json.dumps(upload()), {"Content-Type": "application/json"}
+            )
+            assert connection.sock is verified_socket
+            answer = connection.getresponse()
+            imported = json.loads(answer.read())
+            assert answer.status == 200, imported
+            assert imported["counts"]["components"] == 17
+        finally:
+            connection.close()
