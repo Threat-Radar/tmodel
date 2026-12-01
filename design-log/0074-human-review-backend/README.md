@@ -308,3 +308,25 @@ Fresh hosted CI is required after an authorized push. The previous `013fade`
 checks do not validate these local commits. Keep the PR in draft pending review
 and the real native UI rehearsal; no new human implementation approval, sponsor
 acceptance or AI proposal persistence is recorded by these tests.
+
+
+## Hosted Python 3.11 framing-test correction (2026-12-01)
+
+The first hosted run on `cb487a8` passed eleven checks, including macOS build and
+packaged-resource tests, but Python 3.11 failed the malformed Transfer-Encoding
+case with a client-side BrokenPipeError. urllib sent the chunked request in
+several writes while the server deliberately rejected its framing and closed the
+connection. The client could therefore fail while writing, before reading the
+422 response the regression intended to assert.
+
+Changed only that test driver: send the complete malformed HTTP/1.1 request in
+one socket write and read its explicit response. The test still requires 422,
+validation_error, the framing error message and an unchanged model revision. Added
+Transfer-Encoding/Content-Length ambiguity and duplicate Content-Length cases.
+No production request validation, limits or rejection policy was relaxed.
+
+On Python 3.11, all **43 focused HTTP/project/host tests pass**. A 300-request
+stress check of the three malformed-framing cases also passes with 422 and no
+saved revision. The review HTTP suite passes on Python 3.13; Ruff lint/format and
+whitespace checks pass. Fresh hosted CI must validate the correction; the failed
+run is not described as green.
