@@ -159,6 +159,9 @@ class Context:
     choices: dict[str, Choice] = field(default_factory=dict)
     facts: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # The model's (weakness, pattern) links no person rejected, worked out once for the
+    # draft: `to_patch` reads them on every attempt (None: work them out from the model).
+    exploited_by: frozenset[tuple[Any, Any]] | None = None
 
 
 def _one_line(text: Any, limit: int) -> str:
@@ -237,13 +240,21 @@ def _split_rejected(
     statements = relationship_review_states(
         {"assertions": assertions, "reviews": reviews, "parties": list(parties.values())}
     )
+    # Each Assertion is given its own Reviews only, which are all `assertion_review_state`
+    # reads: handing it every Review made the work Assertions times Reviews, 9.9 s a call
+    # for 10,085 Assertions and 10,000 Reviews (the review of #303's fixes).
+    reviewing: dict[str, list[Mapping[str, Any]]] = {}
+    for r in reviews:
+        if isinstance(r.get("reviews"), str):
+            reviewing.setdefault(r["reviews"], []).append(r)
     kept: list[Mapping[str, Any]] = []
     rejected: list[Mapping[str, Any]] = []
     for a in assertions:
         key = (a.get("subject"), a.get("predicate"), a.get("object"))
         refused = (
             normalize_status(a.get("assertion_status")) == "rejected"
-            or assertion_review_state(a, reviews, parties)["status"] == "rejected"
+            or assertion_review_state(a, reviewing.get(a["id"], []), parties)["status"]
+            == "rejected"
             or statements.get(key, {}).get("review_status") == "rejected"
         )
         (rejected if refused else kept).append(a)
@@ -266,6 +277,9 @@ def build_context(
     weaknesses = {w["id"]: w for w in doc.get("weaknesses") or [] if isinstance(w, dict)}
     vulns = {v["id"]: v for v in doc.get("vulnerabilities") or [] if isinstance(v, dict)}
     links, rejected = _split_rejected(doc)
+    ctx.exploited_by = frozenset(
+        (a.get("subject"), a.get("object")) for a in links if a.get("predicate") == "exploited_by"
+    )
     pattern_refs = {
         p["id"]: _capec_ref(p.get("catalog_ref"))
         for p in doc.get("attack_patterns") or []
@@ -367,6 +381,7 @@ def build_context(
         else:
             high = middle - 1
     fitted = facts.context(capped[:low], releases, ctx.warnings)
+    fitted.exploited_by = ctx.exploited_by
     if low < len(pairs):
         left = len(pairs) - low
         why = (
@@ -608,7 +623,8 @@ def to_patch(
     digest: str,
     target: str,
 ) -> dict[str, Any]:
-    """The answer as a `tmodel.patch/v1` patch: objects plus `proposed` Assertions."""
+    """The answer as a `tmodel.patch/v1` patch: objects plus `proposed` Assertions. `ctx`
+    is the context `build_context` made for `doc`."""
     taken = propose._ids(doc)
     party = agent_party(model)
     generated_by = (
@@ -631,11 +647,18 @@ def to_patch(
         capec = _capec_ref(p.get("catalog_ref")) if isinstance(p, dict) else None
         if capec and isinstance(p.get("id"), str):
             pattern_ids.setdefault(capec, p["id"])
-    linked = {  # a rejected link does not count: its pairing is not offered at all
-        (a.get("subject"), a.get("object"))
-        for a in _split_rejected(doc)[0]
-        if a.get("predicate") == "exploited_by"
-    }
+    # A rejected link does not count: its pairing is not offered at all. The links come
+    # from the context, worked out once, not again on every attempt (the review of #303's
+    # fixes: 9.9 s each time for a model with 10,000 Reviews).
+    linked = set(
+        ctx.exploited_by
+        if ctx.exploited_by is not None
+        else (
+            (a.get("subject"), a.get("object"))
+            for a in _split_rejected(doc)[0]
+            if a.get("predicate") == "exploited_by"
+        )
+    )
 
     def assertion(slug: str, subject: str, predicate: str, obj: str) -> None:
         assertions.append(
@@ -834,12 +857,70 @@ COLLECTIONS = (
 ADDED = ("parties", *COLLECTIONS[4:9])  # the collections a draft adds objects to
 
 
+# What YAML aliases may add to a model when it is written out in full, as `_dump` writes it
+# and as comparing two models walks it: in values, each long text counting once per 64
+# characters. A 13 KB model whose aliases nest six deep holds 10^6 values written out, and
+# its dry run took 20.8 s and 888 MiB (the review of #303's fixes).
+ALIAS_GROWTH = 100_000
+_LONG_TEXT = 64
+
+
+def _alias_growth(doc: Any) -> int | None:
+    """How much YAML aliases add to `doc` written out in full: the values each shared list,
+    mapping or long text adds in every place past its first. None for a value that holds
+    itself, which cannot be written out at all."""
+
+    def weight(value: Any) -> int:
+        return 1 + len(value) // _LONG_TEXT if isinstance(value, str) else 1
+
+    sizes: dict[int, int] = {}  # each list or mapping, written out in full
+    texts: set[int] = set()  # the long texts counted once
+    active: set[int] = set()
+    once = 0
+    stack: list[tuple[Any, bool]] = [(doc, False)]
+    while stack:
+        node, finished = stack.pop()
+        key = id(node)
+        children = list(node.values()) if isinstance(node, dict) else node
+        if finished:
+            active.discard(key)
+            sizes[key] = 1 + sum(
+                sizes[id(c)] if isinstance(c, dict | list) else weight(c) for c in children
+            )
+            continue
+        if key in sizes:
+            continue
+        if key in active:
+            return None
+        active.add(key)
+        once += 1
+        for c in children:
+            if isinstance(c, dict | list):
+                continue
+            if isinstance(c, str) and len(c) >= _LONG_TEXT:
+                if id(c) in texts:
+                    continue
+                texts.add(id(c))
+            once += weight(c)
+        stack.append((node, True))
+        stack.extend((c, False) for c in children if isinstance(c, dict | list))
+    return sizes.get(id(doc), 0) - once
+
+
 def check_model(model_text: str, doc: Mapping[str, Any]) -> None:
     """Refuse, before any prompt, a model a draft could not be added to: one whose
+    YAML aliases would grow it past ALIAS_GROWTH when written out in full, whose
     collections are not lists of objects with ids, that fails the checks a proposal
     must pass (they would refuse every answer: three runs of the local LLM for
     nothing), or that could not be written back with new objects in it (a dry run of
     merged_text). Raises AiError."""
+    growth = _alias_growth(dict(doc))
+    if growth is None or growth > ALIAS_GROWTH:
+        raise AiError(
+            "validation_error",
+            "The model's YAML aliases repeat its values too many times to write it back "
+            "with the proposals, so nothing was drafted. Write the model without them.",
+        )
     for coll in COLLECTIONS:
         items = doc.get(coll)
         if items is None:
@@ -983,22 +1064,34 @@ def _existing_paths(doc: Mapping[str, Any]) -> list[_Known]:
             after = s.get("precedes")
             if isinstance(after, list):
                 precedes.setdefault(s["id"], set()).update(x for x in after if isinstance(x, str))
+    # Each step's sets are frozen once and shared by every path that has the step. Frozen
+    # again for each path, they held 384 MiB for a model of 3,000 routes over shared steps
+    # (kriishnaa-18's re-review of 173459a).
+    step_refs: dict[str, tuple[frozenset[str], ...] | None] = {}
+    # Paths with the same steps match the same drafts, and the first of them is the one a
+    # repeat is named after, so one `_Known` stands for them all (the review of #303's
+    # fixes: 40,000 routes over 40 steps held 51.0 MiB, one each).
+    seen: set[frozenset[str]] = set()
     known = []
     for path in doc.get("attack_paths") or []:
         listed = path.get("steps") if isinstance(path, dict) else None
         if not isinstance(listed, list) or not all(isinstance(s, str) for s in listed):
             continue
         steps = frozenset(listed)
-        if not steps or len(steps) > MAX_STEPS:
+        if not steps or len(steps) > MAX_STEPS or steps in seen:
             continue
+        seen.add(steps)
         refs = {}
         for step in steps:
-            found = links.get(step, {})
-            capecs = {r for r in (patterns.get(o) for o in found.get("instance_of", ())) if r}
-            parts = (found.get("targets_element", set()), found.get("exploits", set()), capecs)
-            if not all(parts):
+            if step not in step_refs:
+                found = links.get(step, {})
+                capecs = {r for r in (patterns.get(o) for o in found.get("instance_of", ())) if r}
+                parts = (found.get("targets_element", set()), found.get("exploits", set()), capecs)
+                step_refs[step] = tuple(frozenset(p) for p in parts) if all(parts) else None
+            shared = step_refs[step]
+            if shared is None:
                 break
-            refs[step] = tuple(frozenset(part) for part in parts)
+            refs[step] = shared
         else:
             before = {s: frozenset(b for b in steps if s in precedes.get(b, ())) for s in steps}
             if not _orderable(before):  # a cycle in precedes allows no order: take any order

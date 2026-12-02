@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import copy
 import functools
+import itertools
 import json
 import os
 import re
 import tempfile
 import threading
+import tracemalloc
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1069,7 +1071,9 @@ def test_a_draft_keeps_every_record_whatever_the_layout(model_text, ollama, layo
     if layout == "commented saved version":
         assert drafted.model_text.startswith("# a note on the model\n")
     if layout == "byte order mark and document start":
-        assert drafted.model_text.startswith("# a note on the model\n---\n")
+        # the comment and the document start kept; the byte order mark too, once the text
+        # edit can be used on PyYAML's lists (#293)
+        assert drafted.model_text.lstrip("\ufeff").startswith("# a note on the model\n---\n")
     if layout == "imported":  # the importer's own layout is edited in place: comments stay
         assert drafted.model_text.startswith(model_text.split("\n", 1)[0])
         assert drafted.model_text.startswith(
@@ -1080,7 +1084,7 @@ def test_a_draft_keeps_every_record_whatever_the_layout(model_text, ollama, layo
 def test_a_model_that_would_not_read_back_is_refused(monkeypatch):
     # No model PyYAML reads is known to fail this; the check still stands in front of
     # the answer, so a writer that went wrong would never hand back a damaged model.
-    text = "components:\n- id: component:a\n"  # PyYAML's layout: the edit cannot be used
+    text = 'components: [{"id": "component:a"}]\n'  # an inline list: the edit cannot add to it
     record = {"objects": {"components": [{"id": "component:b"}]}, "assertions": []}
     assert ai_paths.merged_text(text, yaml.safe_load(text), record)  # rewritten whole
     monkeypatch.setattr(ai_paths, "_dump", lambda doc: "components: [\n")
@@ -1245,6 +1249,14 @@ def _odd(model_text, change):
     return yaml.safe_dump(doc, sort_keys=False)
 
 
+def _inline_parties(text):
+    """The model with its parties as one inline list, which the text edit cannot add to,
+    whichever list layouts it can (#293 teaches it PyYAML's), so it is written whole."""
+    doc = yaml.safe_load(text)
+    parties = doc.pop("parties")
+    return f"parties: {json.dumps(parties)}\n" + model_workspace._dump(doc).decode()
+
+
 @pytest.mark.parametrize(
     "make",
     [
@@ -1255,7 +1267,7 @@ def _odd(model_text, change):
         lambda t: _odd(t, lambda d: d["assertions"][0].update(object=["a", "b"])),
         lambda t: t + "# \ud800\n",
         lambda t: t + "deep: " + "[" * 1200 + "]" * 1200 + "\n",
-        lambda t: model_workspace._dump(yaml.safe_load(t)).decode() + "extra: !!omap [{a: 1}]\n",
+        lambda t: _inline_parties(t) + "extra: !!omap [{a: 1}]\n",
     ],
     ids=[
         "parties a number",
@@ -1265,7 +1277,7 @@ def _odd(model_text, change):
         "an assertion's object a list",
         "a lone surrogate",
         "nesting 1200 deep",
-        "flush-left lists and an !!omap",
+        "an inline list and an !!omap",
     ],
 )
 def test_an_odd_model_is_refused_before_any_prompt(model_text, make):
@@ -2715,3 +2727,173 @@ def test_llama_servers_context_refusals_end_the_draft_too(model_text, said):
         ) == 1
     finally:
         fake.close()
+
+
+# kriishnaa-18's re-review of 173459a --------------------------------------------------------
+
+
+def _shared_steps(steps, paths, width):
+    """A model of `paths` two-step paths over `steps` steps, each path a different pair of
+    them, so every step is in several paths; each step targets `width` components."""
+    pairs = list(itertools.combinations(range(steps), 2))[:paths]
+    assert len(pairs) == paths
+    doc = {
+        "attack_steps": [{"id": f"attack-step:s{n}"} for n in range(steps)],
+        "attack_paths": [
+            {"id": f"attack-path:p{n}", "steps": [f"attack-step:s{a}", f"attack-step:s{b}"]}
+            for n, (a, b) in enumerate(pairs)
+        ],
+        "attack_patterns": [{"id": "attack-pattern:a1", "catalog_ref": "CAPEC-1"}],
+        "assertions": [],
+    }
+    for n in range(steps):
+        step = f"attack-step:s{n}"
+        links = [("targets_element", f"component:c{c}") for c in range(width)]
+        links += [("exploits", "weakness:w1"), ("instance_of", "attack-pattern:a1")]
+        doc["assertions"] += [
+            {"id": f"assertion:s{n}-{k}", "subject": step, "predicate": p, "object": o}
+            for k, (p, o) in enumerate(links)
+        ]
+    return doc
+
+
+def test_paths_that_share_a_step_share_its_frozen_sets():
+    # A step's sets are frozen once, for every path that has the step, not once per path.
+    known = ai_paths._existing_paths(_shared_steps(steps=4, paths=6, width=5))
+    by_step = {}
+    for path in known:
+        for step, refs in path.refs.items():
+            by_step.setdefault(step, []).append(refs)
+    assert len(known) == 6 and len(by_step) == 4
+    for shared in by_step.values():
+        assert len(shared) == 3 and all(refs is shared[0] for refs in shared)
+    one, two = (("component:c0", "weakness:w1", "CAPEC-1"),) * 2
+    assert all(path.repeated_by((one, two)) for path in known)  # the sets still match
+
+
+def test_routes_over_shared_steps_hold_one_copy_of_each_steps_sets():
+    # 300 routes over 25 steps of 1,000 links each: a copy per path held 600 sets of 1,000
+    # links (about 19 MiB); a copy per step holds 25 of them, under 4 MiB with the paths.
+    doc = _shared_steps(steps=25, paths=300, width=1000)
+    tracing = tracemalloc.is_tracing()
+    if not tracing:
+        tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        known = ai_paths._existing_paths(doc)
+        held = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        if not tracing:  # leave a caller's tracing on
+            tracemalloc.stop()
+    assert len(known) == 300
+    assert held < 4 * 1024 * 1024
+
+
+# The review of these fixes: the rest of the module, at the same scale
+
+
+def test_paths_with_the_same_steps_are_known_once_by_the_first():
+    # One `_Known` for each set of steps, named after the first path that has it, which
+    # is the path a repeat was named after when each path had its own.
+    doc = _shared_steps(steps=3, paths=3, width=2)
+    first = doc["attack_paths"][0]
+    doc["attack_paths"] += [
+        {"id": "attack-path:again", "steps": first["steps"][::-1]},
+        {"id": "attack-path:twice", "steps": [*first["steps"], first["steps"][0]]},
+    ]
+    known = ai_paths._existing_paths(doc)
+    assert [k.path for k in known] == [p["id"] for p in doc["attack_paths"][:3]]
+    chain = (("component:c0", "weakness:w1", "CAPEC-1"),) * 2
+    assert next(k.path for k in known if k.repeated_by(chain)) == first["id"]
+
+
+def test_each_assertion_is_given_only_its_own_reviews(monkeypatch):
+    # Every Review for every Assertion made the work Assertions times Reviews: 9.9 s a call
+    # for 10,085 Assertions and 10,000 Reviews. The split itself is the same.
+    doc = {
+        "parties": [{"id": "party:p", "name": "P", "party_kind": "person"}],
+        "assertions": [
+            {
+                "id": f"assertion:a{n}",
+                "subject": "s",
+                "predicate": "exploited_by",
+                "object": f"o{n}",
+            }
+            for n in range(50)
+        ],
+        "reviews": [
+            {
+                "id": f"review:r{n}",
+                "reviews": f"assertion:a{n % 50}",
+                "reviewer": "party:p",
+                "review_status": "rejected" if n % 7 == 0 else "accepted",
+                "justification": "Checked.",
+            }
+            for n in range(200)
+        ],
+    }
+    real = ai_paths.assertion_review_state
+    given = []
+
+    def recording(assertion, reviews, parties):
+        reviews = list(reviews)
+        given.append((assertion["id"], {r["reviews"] for r in reviews}, len(reviews)))
+        return real(assertion, reviews, parties)
+
+    monkeypatch.setattr(ai_paths, "assertion_review_state", recording)
+    split = ai_paths._split_rejected(doc)
+    assert all(targets <= {aid} for aid, targets, _ in given)  # its own Reviews only
+    assert sum(n for *_, n in given) == 200  # and every one of them
+    monkeypatch.setattr(
+        ai_paths, "assertion_review_state", lambda a, _r, p: real(a, doc["reviews"], p)
+    )
+    every = ai_paths._split_rejected(doc)  # as before: every Review handed to each
+    assert [[a["id"] for a in part] for part in split] == [
+        [a["id"] for a in part] for part in every
+    ]
+    assert split[1]  # some were rejected
+
+
+def test_a_draft_works_out_the_rejected_links_once(monkeypatch, model_text, ollama):
+    # to_patch worked them out again on every attempt: 9.9 s each time with 10,000 Reviews.
+    real = ai_paths._split_rejected
+    calls = []
+
+    def counted(doc):
+        calls.append(1)
+        return real(doc)
+
+    monkeypatch.setattr(ai_paths, "_split_rejected", counted)
+    run_draft(model_text, ollama)
+    assert len(calls) == 1
+
+
+def _aliased(levels, width=10):
+    """Top-level YAML lists, each naming the one before it `width` times: `width`**levels
+    values when the model is written out in full."""
+    lines = [f"x-l0: &l0 [{', '.join(str(n) for n in range(width))}]"]
+    lines += [f"x-l{n}: &l{n} [{', '.join([f'*l{n - 1}'] * width)}]" for n in range(1, levels)]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        _aliased(5),  # 10^5 values written out, from a model 600 bytes longer
+        "x-text: &t " + "a" * 6400 + "\nx-many: [" + ", ".join(["*t"] * 2000) + "]\n",
+        "x-loop: &loop [*loop]\n",  # a value that holds itself
+    ],
+    ids=["nested", "long-text", "itself"],
+)
+def test_a_model_whose_aliases_grow_it_too_far_is_refused(model_text, extra):
+    # Writing it back expanded every alias: six levels took 20.8 s and 888 MiB in the dry
+    # run before any prompt.
+    text = model_text + extra
+    with pytest.raises(ai_paths.AiError) as exc:
+        ai_paths.check_model(text, yaml.safe_load(text))
+    assert exc.value.code == "validation_error" and "aliases" in exc.value.message
+
+
+def test_a_model_with_a_few_aliases_is_still_drafted_for(model_text):
+    text = model_text + "x-pair: &pair [1, 2]\nx-again: *pair\n"
+    ai_paths.check_model(text, yaml.safe_load(text))  # no error

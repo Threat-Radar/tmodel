@@ -4,9 +4,9 @@ id: DL-0082
 title: "AI-proposed attack paths: a local LLM drafts attack paths for an imported model, as proposals (#302)"
 type: process
 status: draft
-version: "0.4.0"
+version: "0.4.1"
 date: "2026-11-27"
-updated: "2026-11-29"
+updated: "2026-12-01"
 record: DL-0082
 human_owner: Clovier
 bears_on: [DEC-001a]
@@ -441,14 +441,71 @@ as unreadable (now the `reason` field); the OR-join limit, now named; tests that
 first-match pairing, or a check against the reserve, would have passed; and four stale
 numbers and lines.
 
+## kriishnaa-18's re-review of `173459a` (2026-11-30)
+
+kriishnaa-18 found the three earlier fixes resolved and the contract compatible with #305
+(11 hosted jobs, 189 AI tests, 1,641 engine tests and 37 AI frontend tests passing), and
+one more, fixed here:
+
+1. **Each path held its own copy of its steps' sets.** `_existing_paths` froze a step's
+   targeted components, exploited weaknesses and CAPEC ids again for every path that has
+   the step, so routes that share steps each held a copy: kriishnaa-18 measured 384 MiB
+   kept for a valid 2.92 MB model with 3,000 routes, against 34 MiB at `2c64bbb`. Each
+   step's sets are now frozen once and shared by every path that has it. On a model built
+   to match (2.84 MB: 3,000 four-step routes over 40 steps, each step targeting 600
+   components), the paths `_existing_paths` returns held 387.0 MiB at `173459a` and hold
+   5.1 MiB now (6.4 MiB at the peak), measured with `tracemalloc`.
+
+A reviewer pass over the whole module, at the same scale, found more of the kind, all fixed
+here:
+
+- **Each Assertion was checked against every Review.** `_split_rejected` handed every
+  Review to `assertion_review_state` for each Assertion, `to_patch` worked the split out
+  again on every attempt, and main's `relationship_review_states`, which each proposal
+  check runs twice, scanned every Review for every statement. On a 2.42 MB model with
+  10,085 Assertions and 10,000 person Reviews, a one-attempt draft with a stand-in model
+  took 70.7 s, and an answer that came in time (at 269.0 s of 300) still ended in
+  `generation_timeout`, at 302.6 s: the checks and the writing after it took more than the
+  30 s the draft keeps for them. Each Review is now looked up under the Assertion it
+  reviews, in both places (`engine/engine/review.py` too, with the same answers on 300
+  random models), and the context carries the split to `to_patch`. The same draft takes
+  17.3 s, the proposal checks 0.59 s of it (39.7 s before), and an answer that comes 1 s
+  before the time for it ends (at 285.2 s) is drafted from, by 293.8 s.
+- **Paths with the same steps each had a `_Known`.** 40,000 routes over 40 steps held
+  51.0 MiB, and comparing a draft with them took up to 6.9 s an attempt. Paths with the
+  same steps match the same drafts, so one stands for them all, named after the first, as
+  a repeat was before: 0.1 MiB, and no time that registers.
+- **YAML aliases could grow a model a millionfold.** A 13 KB model whose lists name the
+  one before them six deep holds 10^6 values once written out, and the dry run before any
+  prompt took 20.8 s and 888 MiB to write it back. A model whose aliases add more than
+  100,000 values (a long text counting once per 64 characters), or that holds a value
+  inside itself, is now refused before any prompt.
+- **The memory test** counts from its own start, so a caller's tracing
+  (`PYTHONTRACEMALLOC`) does not count against it, and leaves that tracing on. Its bound
+  is 4 MiB, which the comments said as "4 MB".
+- **Three tests assumed the text edit refuses PyYAML's list layout**, which #293 teaches
+  it (`accept.apply_text`). Merged with #293 they failed, as such a model is then edited in
+  place. They now use an inline list, which neither version can add to, as the model that
+  must be written whole, and the byte order mark layout allows the mark to stay; they pass
+  with and without #293.
+
+Eleven test cases cover this round, and nine fail on `173459a`: paths that share a step
+share its frozen sets (and still match a draft); 300 routes over 25 steps of 1,000 links
+each hold less than 4 MiB; paths with the same steps are known once, by the first; each
+Assertion is handed only its own Reviews, in `ai_paths` and in `review.py`; a draft works
+the split out once; and a model whose aliases nest, repeat a long text, or hold a value in
+itself is refused. The other two hold on both: a model with a few aliases is still drafted
+for, and `relationship_review_states` gives the same answers as scanning every Review.
+Still slow at that scale, and outside this module: a draft parses the model eight times
+with pure-Python PyYAML (13.6 s of the 17.3).
+
 ## How it was checked
 
-- **Tests:** `tests/test_ai_paths.py`, 189 passed. The engine suite with Python 3.13 and no
-  pyoxigraph, on main with #297 and #304: 1587 passed, 17 skipped, with
-  `tests/test_store.py` and `tests/test_store_library.py` left out, as both need
-  pyoxigraph (CI installs it). `ruff format --check` and `ruff check` pass on every file this
-  change touches; the 7 `ruff check` findings left are main's (`model_graph.py`,
-  `store/facade.py`, `tara.py`).
+- **Tests:** `tests/test_ai_paths.py`, 198 passed, and `tests/test_review.py`, 6. The
+  engine suite with Python 3.13 and no pyoxigraph: 1610 passed, 17 skipped; the 8
+  failures and 1 error are `tests/test_store_library.py` and `tests/test_store.py`, which
+  need pyoxigraph (CI installs it). `ruff check` and `ruff format --check` (0.17.6, CI's
+  version) pass on the whole engine.
 - **The pipeline with a stand-in model** on the alpine fixture, the real CWE 4.20 and
   CAPEC 3.9 releases (both checked against the library's pinned SHA-256): 2 paths, 4
   steps, 3 patterns and 20 Assertions added, all `proposed` by `party:ai-qwen3-5-9b`; the
@@ -497,6 +554,8 @@ numbers and lines.
 - Clovier, 2026-11-29: "do 303 first, them 307, then 293", after kriishnaa-18's re-review
   of `2c64bbb`; and, for the DEC-003 wording, the pull request's description changed
   first ("yes go ahead") and the four lines with this round.
+- Clovier, 2026-12-01: "check where i stand, review what needs to be reviewed, then apply
+  the fixes, commit, push and open pr", after kriishnaa-18's re-review of `173459a`.
 
 The code and the wording are Claude Code's draft until the pull request review accepts
 them.
