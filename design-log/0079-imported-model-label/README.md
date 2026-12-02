@@ -4,9 +4,9 @@ id: DL-0079
 title: "Imported models: their own kind and label, by the im- prefix (#281)"
 type: process
 status: draft
-version: "0.3.0"
+version: "0.4.0"
 date: "2026-11-27"
-updated: "2026-11-29"
+updated: "2026-12-01"
 record: DL-0079
 human_owner: Clovier
 bears_on: [R-018]
@@ -154,6 +154,75 @@ accepted one would make it false. And `engine/engine/import_sbom.py` writes "The
 build" into every import, SBOM-only ones too, meaning the build Syft's SBOM describes, not a
 vulnerability scan; "The build the SBOM describes" would say so.
 
+## kriishnaa-18's third review, of `417b155` (2026-11-30)
+
+kriishnaa-18 found the labeling cases and the schema guard resolved (13 hosted checks, 796
+frontend tests and 93 targeted engine tests passing, checked with #292 and main) and one
+blocking problem in what #281 newly allows, `tmodel accept` on an `im-` model:
+
+1. **A decision could corrupt valid YAML whose lists are not indented.** `tmodel accept`
+   rewrites only the blocks it touches, and it found and wrote list items as `  - `, the
+   example models' layout. YAML that puts a list's items at their key's indent (`- id:` at
+   the start of the line), as PyYAML writes by default and as a project's saved versions
+   are written (`model_workspace._dump`), broke it: accepting raised an unhandled
+   `ParserError`, and rejecting with `--declare-sponsor` wrote invalid YAML, reported
+   success and took the proposal off the pending list. Now each edit, removal and addition
+   uses the indent the file's own list uses (for a list the file does not have yet, the
+   indent of its other lists). And under either verdict, a rewritten model must read back
+   as the model the decision makes, and pass the model checks, before the model, the
+   proposals or the decision log is written; otherwise the command refuses, says why, and
+   writes nothing. A model file that is not valid YAML is refused the same way, not with a
+   traceback. `tmodel import-sbom` itself indents its lists, so a fresh import was not hit;
+   an import saved as a project version is.
+
+Six test cases cover this, and all six fail on `417b155`: accepting (additions, an edit and
+an accepted Assertion), rejecting, and a removal on a model in PyYAML's own layout; a layout
+the edits cannot extend (the parties as an inline list), refused with nothing written under
+either verdict; and a model file that is not valid YAML. On the real alpine import
+(`im-alpine.yaml`, 1,000 lines), both as the importer wrote it and as a project save writes
+it, a proposal that adds a party and a mitigation and edits a component was accepted and a
+second one rejected, each file staying valid YAML whose graph loads; on `417b155` the saved
+layout's edit was refused, as no `  - id:` line was found.
+
+Her non-blocking note is a follow-up: where a model records whether a scan was given, the
+Model Report could tell an SBOM-only import from a scan that found nothing. The report
+cannot tell them apart today, so the importer would first need to record that in the model.
+The safety sentence stays as it is.
+
+A reviewer pass over the rest of `tmodel accept` and `tmodel propose` found more, all
+fixed here:
+
+- **Other reads still ended in a traceback:** a proposals file or decision log left with
+  merge-conflict markers (as two branches deciding on one model leave them), an empty
+  decision log, and a model `tmodel propose` could not read. Each is now refused, naming
+  the file (`propose.read_yaml`), and an empty decision log starts a new one. So is a model
+  holding an impossible date, which PyYAML refuses with a `ValueError`.
+- **A second key passed the read-back check.** A list written `"views": []` was not found
+  by the edits, which added a second `views:`, and PyYAML reads the last of two keys. The
+  read-back now refuses a mapping that has a key twice.
+- **A value holding U+2028** (a line separator, which a project save writes inside a quoted
+  value) was split there: `417b155` turned "owns a" into "owns a", and the first fix
+  refused the decision. The text is now split at newlines alone.
+- **A file that could not be written** (a read-only folder for the decision log) left the
+  model changed and the proposal gone, with no decision logged. All three files are now
+  written beside their targets first and then put in place, so a write that fails changes
+  nothing.
+- **Smaller:** an id that only starts with the one edited (`component:render-worker#2`)
+  was taken for it; items written `-   id:` (PyYAML with `indent=4`) could not be edited; an
+  empty list took `  - ` in a file whose lists have none; `[]` with a comment after it was
+  not extended; and rejecting on a model that does not hold together blamed "the proposal".
+
+Thirteen more test cases cover these, all failing on `417b155`. The reviewer's stress run,
+1,005 cases (three models, among them the real alpine import, in about a hundred layouts,
+every kind of change, both verdicts), now ends in 873 decisions recorded and 94 refused with
+all three files unchanged; none writes a wrong file or ends in a traceback. On `417b155`, 151
+wrote a wrong file and 9 crashed. The engine suite with Python 3.13 and no pyoxigraph: 1492
+passed, 16 skipped, with the two store test files failing for want of pyoxigraph as before.
+
+Left as limits: a file with CRLF line endings is written back with LF ones, and a comment
+indented deeper than an item's keys, just before the next item, goes with the item above
+when that item is edited.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-27: chose the `im-` prefix ("im- prefix (Recommended)", over `sbom-` and over
@@ -163,3 +232,6 @@ vulnerability scan; "The build the SBOM describes" would say so.
   review changes above are Claude Code's draft until the pull request review accepts them.
 - @Clovier, 2026-11-29: "do 303 first, them 307, then 293", after kriishnaa-18's second review.
   Claude Code's draft until the pull request review accepts it.
+- @Clovier, 2026-12-01: "check where i stand, review what needs to be reviewed, then apply the
+  fixes, commit, push and open pr", after kriishnaa-18's third review. Claude Code's draft
+  until the pull request review accepts it.

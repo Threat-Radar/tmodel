@@ -7,16 +7,23 @@ read-only. It refuses to run on `main`, so the decision lands as a pull request.
 - `--verdict accepted` applies the proposal to the model file: its additions, edits
   and removals, and its Assertions with `assertion_status: accepted`, each with a
   Review by the deciding sponsor. The rest of the file, comments included, is kept:
-  only the touched blocks are rewritten.
-- `--verdict rejected` or `changes_requested` leaves the model alone.
+  only the touched blocks are rewritten, with each list's items at the indent the file
+  gives them: `  - ` as the example models and `tmodel import-sbom` write them, or `- `
+  as PyYAML writes by default, as a project's saved versions do (kriishnaa-18's
+  re-review of #293).
+- `--verdict rejected` or `changes_requested` leaves the model alone, but for the
+  sponsor's Party when `--declare-sponsor` adds it.
 
-Either way the proposal leaves the proposals file and goes to the model's decision
-log, spec/vectors/proposals/<model stem>.decided.yaml, with who decided, when and why.
+Either way, a rewritten model must read back as the model the decision makes, and hold
+together, before anything is written. Then the proposal leaves the proposals file and
+goes to the model's decision log, spec/vectors/proposals/<model stem>.decided.yaml, with
+who decided, when and why.
 """
 
 from __future__ import annotations
 
 import copy
+import os
 import re
 import subprocess
 from collections.abc import Mapping
@@ -70,11 +77,48 @@ def _slug(text: str) -> str:
 # ---- Text edits that keep the rest of the YAML file as it is ----
 
 _TOP = re.compile(r"^[^\s#-]")
+# A list item's first line, with its indent: "  - " in the example models and imports,
+# "- " (at the key's own indent) where PyYAML's default layout wrote the file, as
+# `model_workspace` saves a project's versions.
+_ITEM = re.compile(r"^( *)-(?:\s|$)")
+INDENT = "  "  # for a list's items, when the file has no list of items to copy the indent of
 
 
-def _dump_item(item: Mapping[str, Any]) -> list[str]:
+def _lines(text: str) -> list[str]:
+    """`text` split at its newlines alone. `str.splitlines` also splits at U+2028, U+2029 and
+    U+0085, which PyYAML writes as they are inside a quoted value (the review of #293's
+    fixes): splitting there broke the value apart."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _dump_item(item: Mapping[str, Any], indent: str = INDENT) -> list[str]:
     text = yaml.safe_dump([dict(item)], sort_keys=False, allow_unicode=True, width=88)
-    return ["  " + line if line else line for line in text.splitlines()]
+    return [indent + line if line else line for line in _lines(text)]
+
+
+def _indent(lines: list[str], head: int, end: int) -> str | None:
+    """The indent of the items of the list `key:` heads at `head`, from its first item;
+    None when its first line is not an item (an empty or inline list, or no list)."""
+    for line in lines[head + 1 : end]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        found = _ITEM.match(line)
+        return found[1] if found else None
+    return None
+
+
+def _style(lines: list[str]) -> str:
+    """The indent the file's lists use, from its first block list; INDENT if it has none."""
+    for line in lines:
+        if _TOP.match(line) and re.match(r"^[^:]+:\s*(#.*)?$", line):
+            found = _block(lines, line.split(":", 1)[0])
+            indent = _indent(lines, *found) if found else None
+            if indent is not None:
+                return indent
+    return INDENT
 
 
 def _block(lines: list[str], key: str) -> tuple[int, int] | None:
@@ -105,33 +149,45 @@ def _block(lines: list[str], key: str) -> tuple[int, int] | None:
     return None
 
 
-def _item(lines: list[str], key: str, object_id: str) -> tuple[int, int]:
+def _item(lines: list[str], key: str, object_id: str) -> tuple[int, int, str]:
+    """(first line, end, indent) of the item `object_id` in the list `key:` heads."""
     found = _block(lines, key)
     if found is None:
         raise AcceptError(f"{key}: not in the model file")
     head, end = found
-    pattern = re.compile(rf"^  - id:\s*['\"]?{re.escape(object_id)}['\"]?\s*(#.*)?$")
+    indent = _indent(lines, head, end)
+    if indent is None:
+        raise AcceptError(f"{object_id}: {key} is not a list of items in the model file")
+    start = f"{indent}- "
+    # A comment needs a space before its `#`: `party:a#b` is another id than `party:a`.
+    pattern = re.compile(rf"^{indent}-\s+id:\s*['\"]?{re.escape(object_id)}['\"]?(\s+#.*)?\s*$")
     for i in range(head + 1, end):
         if pattern.match(lines[i]):
             j = i + 1
-            while j < end and not lines[j].startswith("  - "):
+            while j < end and not lines[j].startswith(start):
                 j += 1
             while j > i + 1 and (not lines[j - 1].strip() or re.match(r"^\s{0,2}#", lines[j - 1])):
                 j -= 1
-            return i, j
-    raise AcceptError(f"{object_id}: cannot find its `  - id:` line under {key}")
+            return i, j, indent
+    raise AcceptError(f"{object_id}: cannot find its `{start}id:` line under {key}")
 
 
 def _append(lines: list[str], key: str, items: list[Mapping[str, Any]]) -> list[str]:
-    body = [line for item in items for line in _dump_item(item)]
     found = _block(lines, key)
     if found is None:
+        body = [line for item in items for line in _dump_item(item, _style(lines))]
         while lines and not lines[-1].strip():
             lines = lines[:-1]
         return [*lines, "", f"{key}:", *body]
     head, end = found
-    if re.match(rf"^{re.escape(key)}:\s*\[\]\s*$", lines[head]):
-        lines = [*lines[:head], f"{key}:", *lines[head + 1 :]]
+    indent = _indent(lines, head, end)
+    empty = re.match(rf"^{re.escape(key)}:\s*\[\]\s*(#.*)?$", lines[head])
+    if empty:  # `key: []`, with or without a comment, becomes a list of items
+        header = f"{key}:" + (f" {empty[1]}" if empty[1] else "")
+        lines = [*lines[:head], header, *lines[head + 1 :]]
+    if indent is None:  # no items yet: the file's own layout
+        indent = _style(lines)
+    body = [line for item in items for line in _dump_item(item, indent)]
     return [*lines[:end], *body, *lines[end:]]
 
 
@@ -139,9 +195,56 @@ def _bare(doc: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in doc.items() if v not in (None, [])}
 
 
+def _first_line(exc: Exception) -> str:
+    return str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+
+
+class _UniqueKeys(yaml.SafeLoader):
+    """A SafeLoader that refuses a mapping with the same key twice. PyYAML keeps the last
+    one, so a second `views:` added after a `"views": []` the edits did not recognize
+    read back as right (the review of #293's fixes); YAML 1.2 forbids it."""
+
+
+def _unique_mapping(loader: _UniqueKeys, node: yaml.MappingNode, deep: bool = False) -> Any:
+    seen: set[Any] = set()
+    for key_node, _value in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            continue  # `<<` merges may repeat a key, as YAML allows
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"found the key {key!r} twice", key_node.start_mark
+                )
+            seen.add(key)
+        except TypeError:
+            continue  # an unhashable key, which construct_mapping refuses itself
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+
+
+_UniqueKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping)
+
+
+def _reads_back(new_text: str, expected: Mapping[str, Any], name: str) -> None:
+    """Refuse a rewritten model text that is not valid YAML, that has a key twice, or that
+    reads back as anything but `expected`: the caller then writes nothing."""
+    try:
+        got = yaml.load(new_text, Loader=_UniqueKeys)  # a SafeLoader
+    except (yaml.YAMLError, ValueError) as exc:
+        raise AcceptError(
+            f"the decision would leave {name} as invalid YAML ({_first_line(exc)}); nothing "
+            "was written, so apply it by hand"
+        ) from exc
+    if not isinstance(got, dict) or _bare(got) != _bare(expected):
+        raise AcceptError(
+            f"could not apply the decision to {name}'s text; nothing was written, so apply it "
+            "by hand"
+        )
+
+
 def apply_text(text: str, record: Mapping[str, Any], extra: Mapping[str, list]) -> str:
     """The model text with `record` applied (accepted) and `extra` objects appended."""
-    lines = text.splitlines()
+    lines = _lines(text)
     doc = yaml.safe_load(text) or {}
     for e in record.get("edits") or []:
         i = P._find(doc, e["collection"], e["id"])
@@ -151,13 +254,13 @@ def apply_text(text: str, record: Mapping[str, Any], extra: Mapping[str, list]) 
         obj.update(copy.deepcopy(e.get("set") or {}))
         for key in e.get("unset") or []:
             obj.pop(key, None)
-        a, b = _item(lines, e["collection"], e["id"])
-        lines = [*lines[:a], *_dump_item(obj), *lines[b:]]
+        a, b, indent = _item(lines, e["collection"], e["id"])
+        lines = [*lines[:a], *_dump_item(obj, indent), *lines[b:]]
     for r in record.get("removals") or []:
-        a, b = _item(lines, r["collection"], r["id"])
+        a, b, indent = _item(lines, r["collection"], r["id"])
         lines = [*lines[:a], *lines[b:]]
         head, end = _block(lines, r["collection"]) or (0, 0)
-        if not any(line.startswith("  - ") for line in lines[head + 1 : end]):
+        if not any(line.startswith(f"{indent}- ") for line in lines[head + 1 : end]):
             lines = [*lines[:head], *lines[end:]]  # the last one: drop the empty key
     additions: dict[str, list] = {}
     for coll, items in (record.get("objects") or {}).items():
@@ -194,7 +297,12 @@ def decide(
                 f"on branch {branch}: decide in a branch and open a pull request (PROC-0002)"
             )
     text = model.read_text(encoding="utf-8")
-    doc = yaml.safe_load(text) or {}
+    try:
+        doc = yaml.safe_load(text) or {}
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: an impossible date, say
+        raise AcceptError(f"{model.name} is not valid YAML: {_first_line(exc)}") from exc
+    if not isinstance(doc, dict):
+        raise AcceptError(f"{model.name}: not a model (its top level is not a mapping)")
     pending = P.load_proposals(model)
     record = next((p for p in pending if p.get("id") == proposal_id), None)
     if record is None:
@@ -250,20 +358,34 @@ def decide(
             extra["reviews"] = reviews
         new_text = apply_text(text, accepted, extra)
         expected = P.apply_record(copy.deepcopy(dict(doc)), accepted)
-        for coll, items in extra.items():
-            expected[coll] = list(expected.get(coll) or []) + copy.deepcopy(items)
-        if _bare(yaml.safe_load(new_text)) != _bare(expected):
-            raise AcceptError("could not apply the proposal to the file text; apply it by hand")
-        P.validate(expected, P.model_kind(model), xwalk)
     else:
         new_text = apply_text(text, {}, extra) if extra else text
+        expected = copy.deepcopy(dict(doc))
+    for coll, items in extra.items():
+        expected[coll] = list(expected.get(coll) or []) + copy.deepcopy(items)
+    if new_text != text:
+        # Either verdict: the text written must read back as the model the decision makes,
+        # and that model must hold together, before the model, the proposals or the
+        # decision log is written (kriishnaa-18's re-review of #293).
+        _reads_back(new_text, expected, model.name)
+        try:
+            P.validate(expected, P.model_kind(model), xwalk)
+        except P.ProposalError as exc:
+            if verdict == "accepted":
+                raise
+            # Only the sponsor's Party was added: the model itself is what fails.
+            detail = str(exc).split("would not hold together: ", 1)[-1]
+            raise AcceptError(
+                f"{model.name} does not hold together ({detail}), so the sponsor's Party "
+                "cannot be added to it; nothing was written. Fix the model first."
+            ) from exc
 
     log_path = decided_path(model)
-    log = (
-        yaml.safe_load(log_path.read_text(encoding="utf-8"))
-        if log_path.is_file()
-        else {"schema": DECIDED_SCHEMA, "target": model.name, "decisions": []}
-    )
+    log = P.read_yaml(log_path) if log_path.is_file() else None
+    if log is None:  # no decision log yet, or an empty one
+        log = {"schema": DECIDED_SCHEMA, "target": model.name, "decisions": []}
+    if not isinstance(log, dict) or not isinstance(log.get("decisions") or [], list):
+        raise AcceptError(f"{log_path.name}: not a {DECIDED_SCHEMA} file")
     entry = {
         "proposal": proposal_id,
         "verdict": verdict,
@@ -279,9 +401,48 @@ def decide(
         entry["proposal_record"] = record
     log["decisions"] = [*(log.get("decisions") or []), entry]
 
-    if new_text != text:
-        model.write_text(new_text, encoding="utf-8")
-    P.write_proposals(model, [p for p in pending if p.get("id") != proposal_id])
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text(yaml.safe_dump(log, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    remaining = [p for p in pending if p.get("id") != proposal_id]
+    _write_all(
+        [
+            *([(model, new_text)] if new_text != text else []),
+            (P.proposals_path(model), P.proposals_text(model, remaining)),
+            (log_path, yaml.safe_dump(log, sort_keys=False, allow_unicode=True)),
+        ]
+    )
     return {"model_changed": new_text != text, **entry}
+
+
+def _write_all(files: list[tuple[Path, str | None]]) -> None:
+    """Write each (path, text), or remove the file where the text is None, so that a file
+    that cannot be written leaves all of them as they were (the review of #293's fixes: the
+    model was updated, then the decision log failed). Every text goes to a temporary file
+    beside its target first; only then do they take the targets' places."""
+    staged: list[tuple[Path, Path | None]] = []
+    try:
+        for path, text in files:
+            if text is None:
+                staged.append((path, None))
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(f".{path.name}.accept-tmp")
+            temporary.write_text(text, encoding="utf-8")
+            staged.append((path, temporary))
+    except OSError as exc:
+        for _path, temporary in staged:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        raise AcceptError(
+            f"could not write {exc.filename or 'a file'} ({exc.strerror or exc}); nothing "
+            "was changed"
+        ) from exc
+    try:
+        for path, temporary in staged:
+            if temporary is None:
+                path.unlink(missing_ok=True)
+            else:
+                os.replace(temporary, path)
+    except OSError as exc:
+        raise AcceptError(
+            f"could not finish writing ({exc.strerror or exc}): check the model, its "
+            "proposals and its decision log"
+        ) from exc

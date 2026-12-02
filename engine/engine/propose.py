@@ -123,22 +123,35 @@ def proposals_path(model: Path) -> Path:
     return model.parent / "proposals" / f"{model.stem}.proposals.yaml"
 
 
+def read_yaml(path: Path) -> Any:
+    """A YAML file's document. Raises ProposalError, not a traceback, for text that is not
+    YAML, such as merge-conflict markers left in it (the review of #293's fixes), or for a
+    value PyYAML cannot build, such as an impossible date."""
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, ValueError) as exc:
+        first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+        raise ProposalError(f"{path.name} is not valid YAML: {first}") from exc
+
+
 def load_proposals(model: Path) -> list[dict[str, Any]]:
     path = proposals_path(model)
     if not path.is_file():
         return []
-    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    if doc.get("schema") != PROPOSALS_SCHEMA or not isinstance(doc.get("proposals"), list):
+    doc = read_yaml(path) or {}
+    if (
+        not isinstance(doc, dict)
+        or doc.get("schema") != PROPOSALS_SCHEMA
+        or not isinstance(doc.get("proposals"), list)
+    ):
         raise ProposalError(f"{path.name}: not a {PROPOSALS_SCHEMA} file")
     return doc["proposals"]
 
 
-def write_proposals(model: Path, proposals: list[Mapping[str, Any]]) -> None:
-    path = proposals_path(model)
+def proposals_text(model: Path, proposals: list[Mapping[str, Any]]) -> str | None:
+    """The proposals file's text for `proposals`; None when there are none, and no file."""
     if not proposals:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
+        return None
     out = {
         "schema": PROPOSALS_SCHEMA,
         "target": model.name,
@@ -146,7 +159,17 @@ def write_proposals(model: Path, proposals: list[Mapping[str, Any]]) -> None:
         "the sponsor decides each one with `tmodel accept` in a PR (PROC-0002).",
         "proposals": list(proposals),
     }
-    path.write_text(yaml.safe_dump(out, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return yaml.safe_dump(out, sort_keys=False, allow_unicode=True)
+
+
+def write_proposals(model: Path, proposals: list[Mapping[str, Any]]) -> None:
+    path = proposals_path(model)
+    text = proposals_text(model, proposals)
+    if text is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
 def _find(doc: Mapping[str, Any], collection: str, object_id: str) -> int | None:
@@ -430,7 +453,9 @@ def propose(
     """
     kind = model_kind(model)
     check_patch(patch, kind)
-    doc = yaml.safe_load(model.read_text(encoding="utf-8")) or {}
+    doc = read_yaml(model) or {}
+    if not isinstance(doc, dict):
+        raise ProposalError(f"{model.name}: not a model (its top level is not a mapping)")
     pending = load_proposals(model)
     current = merged(doc, pending)
     known = _ids(current)

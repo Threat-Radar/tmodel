@@ -3,6 +3,7 @@ the read-only GET /proposals route, and `tmodel accept`, the sponsor's decision.
 
 import copy
 import json
+import os
 import shutil
 import subprocess
 import urllib.request
@@ -268,6 +269,286 @@ def test_an_imported_model_is_proposed_to_and_accepted_like_the_others(vectors):
     out = decide(vectors, imported, pid, declare_sponsor="nymble")
     assert out["model_changed"] and out["verdict"] == "accepted"
     assert core.model_graph(imported)["nodes"]
+
+
+# kriishnaa-18's re-review of 417b155: an imported model's lists in PyYAML's own layout
+
+
+def _indentless(vectors, name="im-02-indentless.yaml"):
+    """mvp-01 in PyYAML's default layout, each list's items at their key's indent (`- id:`
+    at the start of the line), as a project's saved versions are written: valid YAML an
+    im- model can hold, though `tmodel import-sbom` itself indents its lists."""
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    text = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    assert "parties:\n- id: " in text and "\n  - id: " not in text
+    (vectors / name).write_text(text, encoding="utf-8")
+    return name
+
+
+def _untouched(vectors, name, pid, before):
+    """Nothing written: the model as it was, the proposal still pending, no decision log."""
+    assert (vectors / name).read_bytes() == before
+    assert [p["id"] for p in P.load_proposals(vectors / name)] == [pid]
+    assert not A.decided_path(vectors / name).exists()
+
+
+def test_accepting_on_an_imported_models_lists_keeps_it_valid(vectors):
+    imported = _indentless(vectors)
+    pid = core.propose(patch(target=imported))["proposal"]["id"]
+    out = decide(vectors, imported, pid, declare_sponsor="nymble")
+    assert out["model_changed"] and out["verdict"] == "accepted"
+    text = (vectors / imported).read_text()
+    doc = yaml.safe_load(text)
+    assert "\n  - id: " not in text  # the file's own layout, kept
+    ids = {o["id"] for c in doc.values() if isinstance(c, list) for o in c}
+    assert {"mitigation:reject-doctype-uploads", "view:xxe-focus", "party:nymble"} <= ids
+    worker = next(c for c in doc["components"] if c["id"] == "component:render-worker")
+    assert "agent clarification" in worker["description"]
+    (a,) = [x for x in doc["assertions"] if x["id"] == "assertion:doctype-reject-mitigates-xxe"]
+    assert a["assertion_status"] == "accepted"
+    assert core.model_graph(imported)["nodes"]
+
+
+def test_rejecting_on_an_imported_models_lists_keeps_it_valid(vectors):
+    # 417b155 wrote invalid YAML here, said it had succeeded and dropped the proposal.
+    imported = _indentless(vectors)
+    pid = core.propose(patch(target=imported))["proposal"]["id"]
+    before = yaml.safe_load((vectors / imported).read_text())
+    out = decide(
+        vectors,
+        imported,
+        pid,
+        verdict="rejected",
+        justification="Not now.",
+        declare_sponsor="nymble",
+    )
+    assert out["model_changed"] and out["verdict"] == "rejected"
+    after = yaml.safe_load((vectors / imported).read_text())
+    assert [p["id"] for p in after["parties"]] == [p["id"] for p in before["parties"]] + [
+        "party:nymble"
+    ]
+    assert {k: v for k, v in after.items() if k != "parties"} == {
+        k: v for k, v in before.items() if k != "parties"
+    }
+    assert not P.load_proposals(vectors / imported)
+    assert core.model_graph(imported)["nodes"]
+
+
+def test_a_removal_on_an_imported_models_lists_keeps_it_valid(vectors):
+    imported = _indentless(vectors)
+    p = patch(
+        target=imported,
+        add={"parties": PATCH["add"]["parties"]},
+        edit=[],
+        assertions=[],
+        remove=[{"collection": "views", "id": "view:papermill-attack-graph"}],
+    )
+    pid = core.propose(p)["proposal"]["id"]
+    decide(vectors, imported, pid, declare_sponsor="nymble")
+    doc = yaml.safe_load((vectors / imported).read_text())
+    assert "view:papermill-attack-graph" not in {v["id"] for v in doc.get("views") or []}
+    assert "party:example-agent" in {p["id"] for p in doc["parties"]}
+
+
+@pytest.mark.parametrize("verdict", ["accepted", "rejected"])
+def test_a_rewrite_that_would_not_read_back_writes_nothing(vectors, verdict):
+    # A layout the text edits cannot extend (the parties as an inline list): refused, with
+    # nothing written, under either verdict.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    parties = doc.pop("parties")
+    name = "im-03-inline-parties.yaml"
+    text = f"parties: {json.dumps(parties)}\n" + yaml.safe_dump(doc, sort_keys=False)
+    (vectors / name).write_text(text, encoding="utf-8")
+    pid = core.propose(patch(target=name))["proposal"]["id"]
+    before = (vectors / name).read_bytes()
+    with pytest.raises(A.AcceptError, match="nothing was written"):
+        decide(
+            vectors, name, pid, verdict=verdict, justification="Checked.", declare_sponsor="nymble"
+        )
+    _untouched(vectors, name, pid, before)
+
+
+def test_a_model_that_is_not_valid_yaml_is_refused_cleanly(vectors):
+    imported = _indentless(vectors)
+    pid = core.propose(patch(target=imported))["proposal"]["id"]
+    (vectors / imported).write_text("parties: [\n", encoding="utf-8")
+    before = (vectors / imported).read_bytes()
+    with pytest.raises(A.AcceptError, match="is not valid YAML"):
+        decide(vectors, imported, pid, declare_sponsor="nymble")
+    _untouched(vectors, imported, pid, before)
+
+
+# The review of these fixes: the rest of `tmodel accept` and `tmodel propose`
+
+CONFLICTED = "<<<<<<< ours\nschema: x\n=======\nschema: y\n>>>>>>> theirs\n"
+
+
+def test_a_proposals_file_left_with_merge_markers_is_refused_cleanly(vectors):
+    pid = core.propose(PATCH)["proposal"]["id"]
+    P.proposals_path(vectors / THREAT).write_text(CONFLICTED, encoding="utf-8")
+    before = (vectors / THREAT).read_bytes()
+    with pytest.raises(P.ProposalError, match="is not valid YAML"):
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    with pytest.raises(P.ProposalError, match="is not valid YAML"):
+        core.propose(patch(add={"parties": PATCH["add"]["parties"]}, edit=[], assertions=[]))
+    assert (vectors / THREAT).read_bytes() == before
+
+
+@pytest.mark.parametrize("log", [CONFLICTED, ""], ids=["merge-markers", "empty"])
+def test_a_decision_log_that_is_broken_or_empty(vectors, log):
+    # Merge markers: refused, with nothing written. Empty: a new log, with this decision.
+    pid = core.propose(PATCH)["proposal"]["id"]
+    path = A.decided_path(vectors / THREAT)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(log, encoding="utf-8")
+    before = (vectors / THREAT).read_bytes()
+    if log:
+        with pytest.raises(P.ProposalError, match="is not valid YAML"):
+            decide(vectors, THREAT, pid, declare_sponsor="nymble")
+        _untouched_but_log(vectors, THREAT, pid, before)
+    else:
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+        assert [d["proposal"] for d in yaml.safe_load(path.read_text())["decisions"]] == [pid]
+
+
+def _untouched_but_log(vectors, name, pid, before):
+    assert (vectors / name).read_bytes() == before
+    assert [p["id"] for p in P.load_proposals(vectors / name)] == [pid]
+
+
+@pytest.mark.parametrize("bad", ["parties: [\n", "when: 2026-02-30\n"], ids=["yaml", "date"])
+def test_a_model_that_cannot_be_read_is_refused_by_propose_too(vectors, bad):
+    (vectors / "im-04-broken.yaml").write_text(bad, encoding="utf-8")
+    with pytest.raises(P.ProposalError, match="im-04-broken.yaml is not valid YAML"):
+        core.propose(patch(target="im-04-broken.yaml"))
+
+
+def test_an_impossible_date_in_the_model_is_refused_with_its_name(vectors):
+    imported = _indentless(vectors)
+    pid = core.propose(patch(target=imported))["proposal"]["id"]
+    (vectors / imported).write_text("parties: []\nwhen: 2026-02-30\n", encoding="utf-8")
+    with pytest.raises(A.AcceptError, match=f"{imported} is not valid YAML"):
+        decide(vectors, imported, pid, declare_sponsor="nymble")
+
+
+def test_a_second_key_the_edits_would_add_is_refused(vectors):
+    # A quoted `"views": []` is not found by the edits, which added a second views: that
+    # PyYAML read as the only one, so it passed the read-back check.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    doc.pop("views", None)
+    name = "im-05-quoted-key.yaml"
+    text = yaml.safe_dump(doc, sort_keys=False) + '"views": []\n'
+    (vectors / name).write_text(text, encoding="utf-8")
+    pid = core.propose(patch(target=name))["proposal"]["id"]
+    before = (vectors / name).read_bytes()
+    with pytest.raises(A.AcceptError, match=r"found the key 'views' twice\); nothing was written"):
+        decide(vectors, name, pid, declare_sponsor="nymble")
+    _untouched(vectors, name, pid, before)
+
+
+def test_a_line_separator_inside_a_value_is_kept(vectors):
+    # U+2028, as a project save writes it inside a quoted value: splitting the text there
+    # broke the value apart, and 417b155 wrote "owns a" for "owns a".
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    doc["components"][0]["description"] = "owns a"
+    name = "im-06-separator.yaml"
+    text = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    assert " " in text
+    (vectors / name).write_text(text, encoding="utf-8")
+    pid = core.propose(patch(target=name))["proposal"]["id"]
+    decide(vectors, name, pid, verdict="rejected", justification="No.", declare_sponsor="nymble")
+    after = yaml.safe_load((vectors / name).read_text())
+    assert after["components"][0]["description"] == "owns a"
+    assert "party:nymble" in {p["id"] for p in after["parties"]}
+
+
+def test_an_id_that_only_starts_with_the_one_edited_is_not_taken_for_it(vectors):
+    # `component:render-worker#2` came first, and the edit's line search took it for
+    # `component:render-worker`, so the decision was refused.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    twin = dict(next(c for c in doc["components"] if c["id"] == "component:render-worker"))
+    doc["components"].insert(0, {**twin, "id": "component:render-worker#2"})
+    name = "im-07-twin-ids.yaml"
+    (vectors / name).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    pid = core.propose(patch(target=name))["proposal"]["id"]
+    decide(vectors, name, pid, declare_sponsor="nymble")
+    after = {c["id"]: c for c in yaml.safe_load((vectors / name).read_text())["components"]}
+    assert "agent clarification" in after["component:render-worker"]["description"]
+    assert after["component:render-worker#2"] == twin | {"id": "component:render-worker#2"}
+
+
+def test_items_written_with_a_wider_indent_are_edited_too(vectors):
+    # PyYAML with indent=4 writes `-   id:`, which the edits refused.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    name = "im-08-wide.yaml"
+    text = yaml.safe_dump(doc, sort_keys=False, indent=4)
+    assert "\n-   id: " in text
+    (vectors / name).write_text(text, encoding="utf-8")
+    pid = core.propose(patch(target=name))["proposal"]["id"]
+    decide(vectors, name, pid, declare_sponsor="nymble")
+    worker = next(
+        c
+        for c in yaml.safe_load((vectors / name).read_text())["components"]
+        if c["id"] == "component:render-worker"
+    )
+    assert "agent clarification" in worker["description"]
+
+
+def test_an_empty_list_takes_the_files_own_layout(vectors):
+    # `views:` with no items, in a file whose lists sit at their key's indent: the new items
+    # are written as the file's other lists are, not as `  - `.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    doc.pop("views")
+    imported = "im-09-empty-views.yaml"
+    text = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True) + "views:\n"
+    (vectors / imported).write_text(text, encoding="utf-8")
+    pid = core.propose(
+        patch(target=imported, edit=[], assertions=[], add={**PATCH["add"], "mitigations": []})
+    )["proposal"]["id"]
+    decide(vectors, imported, pid, declare_sponsor="nymble")
+    after = (vectors / imported).read_text()
+    assert "\nviews:\n- id: view:xxe-focus" in after and "\n  - id: " not in after
+
+
+def test_rejecting_on_a_model_that_does_not_hold_together_blames_the_model(vectors):
+    imported = _indentless(vectors)
+    pid = core.propose(patch(target=imported))["proposal"]["id"]
+    doc = yaml.safe_load((vectors / imported).read_text())
+    doc["attack_paths"][0]["steps"] = ["attack-step:not-there"]
+    (vectors / imported).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    before = (vectors / imported).read_bytes()
+    with pytest.raises(A.AcceptError, match=f"{imported} does not hold together") as exc:
+        decide(
+            vectors,
+            imported,
+            pid,
+            verdict="rejected",
+            justification="No.",
+            declare_sponsor="nymble",
+        )
+    assert "proposal refused" not in str(exc.value)
+    _untouched(vectors, imported, pid, before)
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root ignores modes")
+def test_a_file_that_cannot_be_written_leaves_everything_as_it_was(vectors):
+    # The decision log's folder read-only: 417b155 updated the model and dropped the
+    # proposal, then failed on the log.
+    pid = core.propose(PATCH)["proposal"]["id"]
+    folder = A.decided_path(vectors / THREAT).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    before = (vectors / THREAT).read_bytes()
+    proposals = P.proposals_path(vectors / THREAT).read_bytes()
+    folder.chmod(0o500)
+    try:
+        with pytest.raises(A.AcceptError, match="nothing was changed"):
+            decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    finally:
+        folder.chmod(0o755)
+    assert (vectors / THREAT).read_bytes() == before
+    assert P.proposals_path(vectors / THREAT).read_bytes() == proposals
+    assert not A.decided_path(vectors / THREAT).exists()
+    assert not list(folder.glob(".*accept-tmp"))
 
 
 def test_accept_applies_keeps_comments_and_writes_reviews(vectors):
