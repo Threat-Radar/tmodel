@@ -1,0 +1,134 @@
+# LinkML features that engine/schema_check.py implements but today's example
+# containers do not use (Clovier's review of #301, DL-0081). Each schema gets
+# `id`, `name`, `default_range: string` and `imports: [linkml:types]`, and its
+# tree root is Root. `valid` is linkml-validate 1.12.1's verdict:
+# spec/schema/compare_schema_check.py checks LinkML and the engine against it in
+# the schema workflow, and engine/tests/test_schema_check.py checks the engine.
+
+- name: a parent's slot_usage holds when the subclass lists the slot again
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {things: {range: Child, multivalued: true, inlined_as_list: true}}}
+      Parent: {slots: [id, label], slot_usage: {label: {required: true}}}
+      Child: {is_a: Parent, slots: [label]}
+    slots: {id: {identifier: true}, label: {}}
+  documents:
+    - {valid: false, doc: {things: [{id: a}]}}
+    - {valid: true, doc: {things: [{id: a, label: b}]}}
+
+- name: a parent's slot_usage applies to the subclass's own attribute
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {things: {range: Child, multivalued: true, inlined_as_list: true}}}
+      Parent: {slots: [id, size], slot_usage: {size: {range: integer}}}
+      Child: {is_a: Parent, attributes: {size: {range: string}}}
+    slots: {id: {identifier: true}, size: {}}
+  documents:
+    - {valid: false, doc: {things: [{id: a, size: big}]}}
+    - {valid: true, doc: {things: [{id: a, size: 3}]}}
+
+- name: a subclass's slot_usage can make a slot optional again
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {things: {range: Child, multivalued: true, inlined_as_list: true}}}
+      Parent: {slots: [id, label], slot_usage: {label: {required: true}}}
+      Child: {is_a: Parent, slot_usage: {label: {required: false}}}
+    slots: {id: {identifier: true}, label: {}}
+  documents:
+    - {valid: true, doc: {things: [{id: a}]}}
+
+- name: inlined_as_list alone inlines a class with an identifier
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {things: {range: Thing, multivalued: true, inlined_as_list: true}}}
+      Thing: {slots: [id, label]}
+    slots: {id: {identifier: true}, label: {}}
+  documents:
+    - {valid: true, doc: {things: [{id: a, label: b}]}}
+    - {valid: false, doc: {things: [a]}}
+
+- name: a class with no identifier is inlined even with inlined false
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {points: {range: Point, multivalued: true, inlined: false}}}
+      Point: {attributes: {x: {range: integer}}}
+  documents:
+    - {valid: true, doc: {points: [{x: 1}]}}
+    - {valid: false, doc: {points: [p]}}
+
+- name: an inlined abstract range takes any one concrete subclass
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {shapes: {range: Shape, multivalued: true, inlined_as_list: true}}}
+      Shape: {abstract: true, slots: [id]}
+      Circle: {is_a: Shape, attributes: {radius: {range: integer}}}
+      Square: {is_a: Shape, attributes: {side: {range: integer}}}
+    slots: {id: {identifier: true}}
+  documents:
+    - {valid: true, doc: {shapes: [{id: a, radius: 1}, {id: b, side: 2}]}}
+    - {valid: true, doc: {shapes: [{id: a}]}}
+    - {valid: false, doc: {shapes: [{id: a, radius: 1, side: 2}]}}
+    - {valid: false, doc: {shapes: [{id: a, radius: wide}]}}
+
+- name: an abstract range with no concrete subclass takes itself
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {shapes: {range: Shape, multivalued: true, inlined_as_list: true}}}
+      Shape: {abstract: true, slots: [id]}
+    slots: {id: {identifier: true}}
+  documents:
+    - {valid: true, doc: {shapes: [{id: a}]}}
+    - {valid: false, doc: {shapes: [{id: a, colour: red}]}}
+
+- name: any_of over types
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {when: {any_of: [{range: integer}, {range: date}]}}}
+  documents:
+    - {valid: true, doc: {when: 1}}
+    - {valid: true, doc: {when: 1.0}}
+    - {valid: true, doc: {when: "2026-11-27"}}
+    - {valid: false, doc: {when: soon}}
+    - {valid: false, doc: {when: 2026-11-27}}
+
+- name: with any_of, a range other than the default must hold as well
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {n: {range: integer, any_of: [{range: integer}, {range: string}]}}}
+  documents:
+    - {valid: true, doc: {n: 2}}
+    - {valid: false, doc: {n: two}}
+
+- name: any_of over an inlined class and a type
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {at: {any_of: [{range: Point}, {range: string}]}}}
+      Point: {attributes: {x: {range: integer, required: true}}}
+  documents:
+    - {valid: true, doc: {at: {x: 1}}}
+    - {valid: true, doc: {at: here}}
+    - {valid: false, doc: {at: {y: 1}}}
+    - {valid: false, doc: {at: 3}}
+
+- name: a reference has the type of the class's identifier
+  schema:
+    classes:
+      Root:
+        tree_root: true
+        attributes:
+          things: {range: Thing, multivalued: true, inlined_as_list: true}
+          pick: {range: Thing}
+      Thing: {attributes: {code: {range: integer, identifier: true}}}
+  documents:
+    - {valid: true, doc: {things: [{code: 1}], pick: 1}}
+    - {valid: false, doc: {pick: "1"}}
+    - {valid: false, doc: {things: [{}]}}
+
+- name: an identifier with another name makes the class a reference
+  schema:
+    classes:
+      Root: {tree_root: true, attributes: {items: {range: Item, multivalued: true}}}
+      Item: {attributes: {code: {identifier: true}}}
+  documents:
+    - {valid: true, doc: {items: [a]}}
+    - {valid: false, doc: {items: [{code: a}]}}

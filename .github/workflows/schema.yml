@@ -11,7 +11,9 @@ name: schema
 # 5. The SDL example (sdl-*.yaml, DL-0040) validates against the SDL proposal
 #    container. render_sdl.py --check resolves its references, applies the PROC-0002
 #    review rules (DL-0042) and fails if docs/sdl/ is stale.
-# 6. Every imported starter model (im-*.yaml, made by tmodel import-sbom, #281)
+# 6. The app's schema check (engine/engine/schema_check.py, used where LinkML is not
+#    installed) gives linkml-validate's verdict (#288, DL-0081).
+# 7. Every imported starter model (im-*.yaml, made by tmodel import-sbom, #281)
 #    validates against the proposed container, when there are any.
 # GitHub runners only, no cloud services (APP-0001 A-043).
 
@@ -28,6 +30,9 @@ on:
       - "docs/publishing/test_render_sdl.py"
       - "docs/publishing/sdl.yaml"
       - "docs/sdl/**"
+      - "engine/engine/schema_check.py"
+      - "engine/tests/fixtures/schema-check-cases.yaml"
+      - "spec/schema/compare_schema_check.py"
       - ".github/workflows/schema.yml"
   push:
     branches: [main]
@@ -42,6 +47,9 @@ on:
       - "docs/publishing/test_render_sdl.py"
       - "docs/publishing/sdl.yaml"
       - "docs/sdl/**"
+      - "engine/engine/schema_check.py"
+      - "engine/tests/fixtures/schema-check-cases.yaml"
+      - "spec/schema/compare_schema_check.py"
       - ".github/workflows/schema.yml"
 
 concurrency:
@@ -101,6 +109,8 @@ jobs:
             echo "== $v"
             linkml-validate -s spec/vectors/example-container-sdl.linkml.yaml -C ExampleModelSdl "$v"
           done
+      - name: The app's schema check gives LinkML's verdict (#288, DL-0081)
+        run: python3 -B spec/schema/compare_schema_check.py
       - name: Imported starter models validate (proposed container, #281)
         run: |
           shopt -s nullglob
