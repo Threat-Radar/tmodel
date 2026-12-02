@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import html
 import io
+import itertools
 import os
 import re
 import stat
@@ -546,16 +547,23 @@ def bundled_name(url: str) -> str:
     return PurePosixPath(urlparse(url).path).name
 
 
-# MITRE names each CWE List file `cwec_vX.Y` (cwec_v4.21.xml.zip): every record of the
-# CWE line pins one, and CAPEC's `capec_v3.9.xml` is not one (kriishnaa-18's review of #307).
-CWE_FILE = re.compile(r"cwec_v([0-9]+)\.([0-9]+)(?![0-9])")
+# MITRE names each CWE List file `cwec_vX.Y` (cwec_v4.21.xml.zip), or `cwec_vX.Y.Z` for a
+# patch release: every record of the CWE line pins one, and CAPEC's `capec_v3.9.xml` is
+# not one (kriishnaa-18's review of #307). The whole version is kept (#308's review).
+CWE_FILE = re.compile(r"cwec_v([0-9]+(?:\.[0-9]+)+)(?![0-9])")
 
 
-def release_version(record: LibraryRecord) -> tuple[int, int] | None:
-    """The CWE List release `record` pins, (4, 21) for cwec_v4.21.xml.zip, read from the
-    name of the file its content.url names; None when it pins no CWE List file."""
-    match = CWE_FILE.match(bundled_name(record.content.url or ""))
-    return (int(match[1]), int(match[2])) if match else None
+def release_version(record: LibraryRecord) -> tuple[int, ...] | None:
+    """The CWE List release `record` pins, read from the name of the file its content.url
+    names: (4, 21) for cwec_v4.21.xml.zip, (4, 19, 1) for cwec_v4.19.1.xml.zip, so a patch
+    release is newer than the release it patches. None when it pins no CWE List file, or
+    its URL cannot be read at all."""
+    try:
+        name = bundled_name(record.content.url or "")
+    except ValueError:  # urlparse refuses a malformed URL, such as an unclosed "[" host
+        return None
+    match = CWE_FILE.match(name)
+    return tuple(int(n) for n in match[1].split(".")) if match else None
 
 
 def pins_a_release(record: LibraryRecord) -> bool:
@@ -573,13 +581,16 @@ def served_record(library: Library) -> LibraryRecord | None:
     (#279, from the review of #262). None when the library has no `cwe` record.
 
     A library mistake raises rather than pick a record, since serving the older release
-    instead would fall behind without a word: a line that forks or loops; a link to a
-    record the library does not hold or could not read; a newer record that pins no CWE
-    List file (CAPEC's, say) or names another record as the one it supersedes; a record of
-    a CWE List file that no link joins to the line; a record of a newer CWE List file than
-    the one the line leads to, whichever way its links point; and a record that failed to
-    load and could be a CWE release, since its file names a `cwec_vX.Y` file or cannot be
-    read (kriishnaa-18's review of #307, and the review of its fixes).
+    instead would fall behind without a word: a line that forks or loops, ahead of `cwe`
+    or behind it; a link to a record the library does not hold or could not read; a record
+    in the line that pins no CWE List file (CAPEC's, say); a release said to supersede
+    anything besides the record before it, or to be superseded by anything besides the
+    record after it, whichever side of the link says so; a record of a CWE List file that
+    no link joins to the line; a record of a newer CWE List file than the one the line
+    leads to, whichever way its links point, a patch release (4.21.1) included; and a
+    record that failed to load and could be a CWE release, since its file names a
+    `cwec_vX.Y` file or cannot be read (kriishnaa-18's reviews of #307, and the reviews
+    of their fixes).
     """
     failed = [p for p in library.problems if _could_be_a_release(library.root, p)]
     if failed:
@@ -591,6 +602,7 @@ def served_record(library: Library) -> LibraryRecord | None:
     record = library.get(LIBRARY_RECORD)
     if record is None:
         return None
+    walked = [record]
     seen = {record.id}
     while True:
         missing = sorted({i for i in record.related("superseded_by") if library.get(i) is None})
@@ -616,12 +628,7 @@ def served_record(library: Library) -> LibraryRecord | None:
             raise CweError(
                 f"the library's CWE line passes through {following.id}, which pins no CWE List file"
             )
-        before = following.related("supersedes")
-        if before and record.id not in before:
-            raise CweError(
-                f"the library's CWE line is broken: {record.id} is superseded by "
-                f"{following.id}, but {following.id} supersedes {', '.join(before)}"
-            )
+        walked.append(following)
         seen.add(following.id)
         record = following
     line = _line(library)
@@ -641,7 +648,110 @@ def served_record(library: Library) -> LibraryRecord | None:
                 f"the library holds CWE List records newer than {record.id}, the release its "
                 f"{LIBRARY_RECORD} line leads to: {', '.join(newer)}"
             )
+    # Last, every predecessor, read from both sides of each link: checked after the walk, so
+    # a loop or a newer release left behind is still named as one. The links ahead of cwe
+    # come first, so a link written on a newer release is named on the record that holds it.
+    for before, after in itertools.pairwise(walked):
+        others = _other_predecessors(library, before, after)
+        if others:
+            raise CweError(
+                f"the library's CWE line is broken: {before.id} is superseded by "
+                f"{after.id}, but {'; and '.join(others)}"
+            )
+    _check_behind(library, walked[0])
     return record
+
+
+def _other_predecessors(
+    library: Library, record: LibraryRecord, following: LibraryRecord
+) -> list[str]:
+    """What else the library says `following` supersedes, read from both sides of the link,
+    when the line reaches it from `record`: each release supersedes exactly the one before
+    it, so any other is a mistake, held or not (kriishnaa-18's re-review of #307)."""
+    written = following.related("supersedes")
+    named = sorted(set(written) - {record.id})
+    held = [i for i in named if library.get(i) is not None]
+    gone = [i for i in named if library.get(i) is None]
+    also = " as well" if record.id in written else ""
+    claims = sorted(
+        r.id
+        for r in library
+        if r.id not in (record.id, following.id) and following.id in r.related("superseded_by")
+    )
+    found = []
+    if held:
+        found.append(f"{following.id} supersedes {', '.join(held)}{also}")
+    if gone:
+        found.append(
+            f"{following.id} supersedes {', '.join(gone)}{also}, which the library does not "
+            "hold or could not read"
+        )
+    if claims:
+        said = "says it is" if len(claims) == 1 else "say they are"
+        found.append(f"{', '.join(claims)} {said} superseded by {following.id}")
+    return found
+
+
+def _check_behind(library: Library, first: LibraryRecord) -> None:
+    """The line behind its first record, `cwe`, walked backward as `served_record` walks it
+    forward, reading each link from both sides. Each record there supersedes at most one
+    record: a CWE List record the library holds, which nothing else supersedes. No release
+    behind `cwe` is served, but a mistake there is a mistake in the line all the same, so
+    it is refused rather than passed over (the review of #307's fixes)."""
+    record, seen = first, {first.id}
+    while True:
+        written = record.related("supersedes")
+        gone = sorted({i for i in written if library.get(i) is None})
+        if gone:
+            raise CweError(
+                f"the library's CWE line is broken: {record.id} supersedes {', '.join(gone)}, "
+                "which the library does not hold or could not read"
+            )
+        claims = sorted(r.id for r in library if record.id in r.related("superseded_by"))
+        older = sorted(set(written) | set(claims))
+        if not older:
+            return
+        other = [i for i in older if not pins_a_release(library.get(i))]
+        if other:
+            found = []
+            if on_record := [i for i in other if i in written]:
+                pin = "pins" if len(on_record) == 1 else "pin"
+                found.append(
+                    f"{record.id} supersedes {', '.join(on_record)}, which {pin} no CWE List file"
+                )
+            if elsewhere := [i for i in other if i not in written]:
+                said, pin = (
+                    ("says it is", "pins") if len(elsewhere) == 1 else ("say they are", "pin")
+                )
+                found.append(
+                    f"{', '.join(elsewhere)} {said} superseded by {record.id}, but {pin} no "
+                    "CWE List file"
+                )
+            raise CweError(f"the library's CWE line is broken: {'; and '.join(found)}")
+        if len(older) > 1:
+            raise CweError(
+                f"the library's CWE line forks behind {first.id}: {record.id} supersedes "
+                f"{', '.join(older)}"
+            )
+        previous = library.get(older[0])
+        if previous.id in seen:
+            raise CweError(f"the library's CWE line loops back to {previous.id}")
+        gone = sorted({i for i in previous.related("superseded_by") if library.get(i) is None})
+        if gone:
+            raise CweError(
+                f"the library's CWE line is broken: {previous.id} is superseded by "
+                f"{', '.join(gone)}, which the library does not hold or could not read"
+            )
+        newer = set(previous.related("superseded_by")) | {
+            r.id for r in library if previous.id in r.related("supersedes")
+        }
+        if others := sorted(newer - {record.id}):
+            raise CweError(
+                f"the library's CWE line is broken: {previous.id} is superseded by {record.id}, "
+                f"but also by {', '.join(others)}"
+            )
+        seen.add(previous.id)
+        record = previous
 
 
 def _could_be_a_release(root: str, problem: str) -> bool:

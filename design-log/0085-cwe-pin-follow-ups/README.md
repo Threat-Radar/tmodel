@@ -4,9 +4,9 @@ id: DL-0085
 title: "CWE pin follow-ups: a newer release linked from either record, and the decision list and ADR-0014 brought up to date (#279)"
 type: process
 status: draft
-version: "0.2.0"
+version: "0.3.0"
 date: "2026-11-29"
-updated: "2026-11-29"
+updated: "2026-12-01"
 record: DL-0085
 human_owner: Clovier
 bears_on: [DEC-008]
@@ -88,10 +88,12 @@ kriishnaa-18's approving review of #304 left as a documentation follow-up); and
 
 ## Limits
 
-- A record that names every older release in `supersedes` reads as a fork and is refused,
-  as it was before: the line expects each release to name the one before it.
-- A record of the CWE line is known by its pinned file's name, MITRE's `cwec_vX.Y`, not by
-  its URL's host, so the test library's `cwec_v4.20-sample.xml` is one and CAPEC's
+- A record that names more than the release before it in `supersedes` is refused. Until
+  this round that held only when the extra release was also ahead on the line, as a fork;
+  one behind `cwe` was accepted. Other library records may supersede several
+  (`omb-m-26-05` supersedes two memos); a CWE release may not.
+- A record of the CWE line is known by its pinned file's name, MITRE's `cwec_vX.Y` (or
+  `cwec_vX.Y.Z` for a patch release), not by its URL's host, so the test library's `cwec_v4.20-sample.xml` is one and CAPEC's
   `capec_v3.9.xml` is not. A CWE release pinned under another file name would not be.
 - The two limits this entry first listed (a removed middle release, and a newer record
   that fails to load in a non-strict library) are now refused (kriishnaa-18's review, below).
@@ -166,12 +168,65 @@ CWE List file) are not refused. Her non-blocking note is in `CONTRIBUTING.md`: t
 catalog variables replace the two catalog downloads only, and the build still installs its
 Python packages. ADR-0014's line on #279 now says what the engine refuses.
 
+## kriishnaa-18's re-review of `905948d` (2026-11-30)
+
+kriishnaa-18 found the silent fallbacks resolved and the documentation right (13 hosted
+checks, 1,534 engine tests, eight packaging tests, and 388 tests with #308 merged in), and
+one more:
+
+1. **Only the expected predecessor was checked.** A newer record that names the record
+   before it passed whatever else it named: `supersedes: [cwe, capec]` was accepted, and so
+   was one naming a record the library does not hold. Now, once the line is walked, every
+   record it moves to must supersede exactly the record before it, read from both sides of
+   the link: nothing else in its own `supersedes`, held or not, and no other record's
+   `superseded_by` naming it. The record the line starts from, `cwe`, may supersede only
+   CWE List records the library holds (older releases), whichever side writes the link.
+   The check runs after the walk and the two checks that follow it, so a loop and a newer
+   release left behind keep their own messages.
+
+A reviewer pass over the whole line found more, all fixed here:
+
+- **Behind `cwe` only the first link was checked.** `cwe-4-19` superseded by `cwe` and by a
+  record the library does not hold served `cwe` without a word, and so did a fork or a
+  second successor further back. The line behind `cwe` is now walked backward as it is
+  walked forward: each record supersedes at most one, a CWE List record the library holds,
+  which nothing else supersedes, read from both sides of each link.
+- **A patch release read as the release it patches.** `release_version` read only two
+  numbers, so `cwec_v4.20.1.xml.zip` was 4.20, no newer than `cwe`'s 4.20: linked behind
+  `cwe`, it was never served, and a line 4.20, 4.21.1, 4.21 served 4.21. It now keeps every
+  number, (4, 20, 1), as #308's review asks of release discovery. This was in `905948d`
+  already.
+- **A URL that cannot be parsed** (an unclosed `[` in the host) raised `ValueError` from
+  `urlparse` on any record, which the Weaknesses tab answered as a bad request; such a
+  record pins no release now. Also in `905948d`.
+- **Messages:** a link written on another record names that record ("capec says it is
+  superseded by cwe"), and the links ahead of `cwe` are checked before those behind it,
+  so a wrong link on a newer release is named where it is written.
+
+Twenty-four test cases cover this round, and nineteen fail on `905948d`: a newer record
+that also supersedes CAPEC's record, one the library does not hold, or the release behind
+`cwe`; a record of CAPEC or an older release whose `superseded_by` names the next release;
+`cwe` superseding CAPEC's record (written on either side) or one the library does not hold;
+the same mistake two releases on; five mistakes behind `cwe` (a missing successor, a second
+successor at the first and the second release back, a fork, CAPEC's record); a patch
+release behind `cwe` and one ahead of the release served; a 4.19.1 file read as (4, 19, 1);
+and a URL that cannot be parsed. The other five hold on both: a chain behind `cwe` linked
+from both sides is served, and four file names `release_version` reads the same as before.
+The library this branch pins is unchanged by the checks: its only CWE link is `cwe-4-21`
+superseding `cwe`. `tests/test_load_cwe.py`: 107 passed, 1 skipped (the whole-release test,
+which needs `TMODEL_CWE_FULL`). The engine suite with Python 3.13 and no pyoxigraph: 1514
+passed, 16 skipped, with the two store test files failing for want of pyoxigraph as before.
+`ruff check` and `ruff format --check` with ruff 0.17.6.
+
 ## What a human accepted
 
 - Clovier, 2026-11-29: "yes start on those" (#279, with ADR-0014's CAPEC line). The code
   and the wording are Claude Code's draft until the pull request review accepts them.
 - Clovier, 2026-11-29: "do 303 first, them 307, then 293", after kriishnaa-18's review of
   `667675b`. Also Claude Code's draft until the review accepts it.
+- Clovier, 2026-12-01: "check where i stand, review what needs to be reviewed, then apply
+  the fixes, commit, push and open pr", after kriishnaa-18's re-review of `905948d`. Also
+  Claude Code's draft until the review accepts it.
 
 ## What was rejected, and why
 
