@@ -78,6 +78,13 @@ def relationship_review_states(
     """
     reviews = doc.get("reviews") or []
     parties = {party["id"]: party for party in doc.get("parties") or []}
+    # Each Review under the Assertion it reviews, once: scanning every Review for every
+    # statement and Assertion took 6.2 s a call for 10,085 Assertions and 10,000 Reviews,
+    # twice in each proposal check (the review of #303's fixes). Same answers.
+    reviewing: dict[str, list[Mapping[str, Any]]] = {}
+    for review in reviews:
+        if isinstance(review.get("reviews"), str):
+            reviewing.setdefault(review["reviews"], []).append(review)
     groups: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
     for assertion in doc.get("assertions") or []:
         key = tuple(assertion.get(name) for name in ("subject", "predicate", "object"))
@@ -88,10 +95,9 @@ def relationship_review_states(
         ids = {assertion["id"] for assertion in assertions}
         matching = [
             review
-            for review in reviews
-            if isinstance(review.get("reviews"), str)
-            and review.get("reviews") in ids
-            and isinstance(review.get("reviewer"), str)
+            for target in ids
+            for review in reviewing.get(target, ())
+            if isinstance(review.get("reviewer"), str)
             and parties.get(review.get("reviewer"), {}).get("party_kind") == "person"
         ]
         verdicts = {normalize_status(review.get("review_status")) for review in matching}
@@ -109,7 +115,10 @@ def relationship_review_states(
             if len(recorded) == 1
             else "mixed"
         )
-        accepted = any(assertion_review_state(a, reviews, parties)["reviewed"] for a in assertions)
+        accepted = any(
+            assertion_review_state(a, reviewing.get(a["id"], ()), parties)["reviewed"]
+            for a in assertions
+        )
         justified = all(
             isinstance(review.get("justification"), str) and bool(review["justification"].strip())
             for review in matching
