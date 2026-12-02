@@ -405,3 +405,24 @@ standalone/combined rating requests, unchanged revisions on rejection, valid own
 ratings and subsequent correction. A real YAML/HTTP test checks atomic rejection,
 legitimate saving and exact reopening with the other threat's rating unchanged.
 No new schema, risk formula or proposal acceptance policy is introduced.
+
+Merged current main at `aff8d9a` (#303) to resolve the server/CLI conflicts.
+Preserved the OS-bound review workspace factory, import proof protocols and every
+new opt-in AI route/CLI switch. AI configuration is validated before binding;
+AI routes wrap the same configured workspace/review/import handler. The native
+launcher still does not automatically enable AI, and authenticated proposal
+persistence remains separate. Real-server regressions exercise optional AI on/off,
+import, project opening and a review/rating save through the merged `serve` entry.
+
+Validation before pushing this integration:
+
+- Focused review, workspace, host, HTTP and AI suites: **288 passed**. The latest
+  review-service file also passes all **40 tests** after strengthening its displayed
+  feasibility assertions with deliberately different ratings.
+- Production workspace integration with pinned LinkML: **22 passed**, including
+  the new rating-isolation/reopen and combined server regressions.
+- Rebuilt standalone engine, all smoke checks and **9 packaged tests passed**.
+- **13 native tests**, Rust formatting, Ruff lint/format, authored whitespace and
+  architecture validation (**30 documents, 0 errors**) pass.
+- A full engine run is continuing on the merged tree; fresh hosted checks must
+  validate the pushed head. These local checks do not record teammate approval.

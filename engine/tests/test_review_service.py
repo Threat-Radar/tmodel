@@ -608,9 +608,11 @@ def test_rejected_assertion_only_shared_route_remains_correctable_without_affect
 def overlapping_review_model():
     """A rejected link shares A's steps, but its path is effective only for B."""
     document = review_model()
+    document["attack_paths"][0]["attack_feasibility"] = "medium"
     document["attack_paths"].append(
         {
             **document["attack_paths"][0],
+            "attack_feasibility": "low",
             "id": "path:b",
             "realizes_threat": "threat:other",
         }
@@ -652,6 +654,8 @@ def test_review_inventory_cannot_grant_another_threats_feasibility_owner(combine
     selected = request(ws)
     context = service.get_review_context(selected, PRINCIPAL)
     assert context["route"]["rating_paths"] == ["path:a"]
+    assert context["route"]["feasibility"] == "medium"
+    assert context["route"]["problems"] == []
     assert [path["id"] for path in context["attack_paths"]] == ["path:a"]
     assert {a["id"] for a in context["assertions"]} == {"assertion:path", "assertion:rejected-link"}
     before = deepcopy(ws.versions)

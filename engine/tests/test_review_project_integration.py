@@ -523,3 +523,73 @@ def test_overlapping_review_targets_cannot_change_another_threats_saved_rating(t
             context["attack_paths"][0]["attack_feasibility"] == original_path["attack_feasibility"]
         )
         assert (folder / "original.yaml").read_bytes() == source.read_bytes() == original
+
+
+@pytest.mark.parametrize("ai_enabled", [False, True])
+def test_merged_serve_keeps_review_import_and_optional_ai_on_one_server(
+    monkeypatch, source, tmp_path, ai_enabled
+):
+    from types import SimpleNamespace
+
+    from engine.api import ai_routes, server
+
+    service = SimpleNamespace(
+        llm=SimpleNamespace(model="test-only-model", url="http://127.0.0.1:11434"),
+        status=lambda: {"enabled": True, "ready": False, "reason": "test-only"},
+    )
+    monkeypatch.setattr(ai_routes, "AiService", lambda: service)
+    original_factory = server.make_desktop_server
+    captured = []
+    ready = threading.Event()
+    serving = threading.Event()
+    errors = []
+
+    def capture(*args, **kwargs):
+        httpd = original_factory(*args, **kwargs)
+        captured.append(httpd)
+        original_serve = httpd.serve_forever
+
+        def announce():
+            serving.set()
+            ready.set()
+            original_serve()
+
+        httpd.serve_forever = announce
+        return httpd
+
+    monkeypatch.setattr(server, "make_desktop_server", capture)
+
+    def run():
+        try:
+            server.serve(
+                port=0,
+                host_token=TOKEN,
+                reviewer_identity=IDENTITY,
+                import_enabled=True,
+                ai_enabled=ai_enabled,
+            )
+        except Exception as exc:
+            errors.append(exc)
+            ready.set()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        assert ready.wait(5) and not errors, errors
+        httpd = captured[0]
+        url = f"http://127.0.0.1:{httpd.server_address[1]}"
+        status, _, ai = call(url, "/ai/status")
+        assert status == 200 and ai["enabled"] is ai_enabled
+        status, _, imported = call(url, "/import/sbom", "POST", upload())
+        assert status == 200 and imported["counts"]["components"] == 17, imported
+        model_id = project(url, tmp_path / "Merged routes", source)
+        status, _, saved = call(url, "/reviews/changes", "POST", changes(selection(url, model_id)))
+        assert status == 200 and saved["revision"] == "v002", saved
+    finally:
+        if captured:
+            if serving.is_set():
+                captured[0].shutdown()
+            else:
+                captured[0].server_close()
+        thread.join(timeout=5)
+    assert not errors and not thread.is_alive(), errors

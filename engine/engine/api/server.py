@@ -473,10 +473,14 @@ def serve(
     import_enabled: bool = False,
     reviewer_identity: str | None = None,
     review_api: ReviewAPI | None = None,
+    ai_enabled: bool = False,
 ) -> None:
-    """Run the configured desktop API; workspace and review remain opt-in."""
+    """Run one desktop API; workspace, review, import and AI remain opt-in."""
+    from engine.api.ai_routes import AiService, install_ai_routes
+
     if port is None:
         port = int(os.environ.get("TMODEL_ENGINE_PORT", DEFAULT_PORT))
+    ai = AiService() if ai_enabled else None  # validate AI settings before binding
     httpd = make_desktop_server(
         host,
         port,
@@ -485,6 +489,7 @@ def serve(
         reviewer_identity=reviewer_identity,
         review_api=review_api,
     )
+    install_ai_routes(httpd, ai)
     bound_host, bound_port = httpd.server_address[:2]
     print(
         f"tmodel-engine {core.version()['version']} listening on http://{bound_host}:{bound_port}",
@@ -492,6 +497,11 @@ def serve(
     )
     if host_token is not None:
         print("project folders: on, for callers with the host token (#288)", flush=True)
+    if ai is not None:
+        print(
+            f"AI proposals: on, with {ai.llm.model} through Ollama at {ai.llm.url} (#302)",
+            flush=True,
+        )
     if exit_with_parent:
         _shutdown_when_stdin_closes(httpd)
     try:

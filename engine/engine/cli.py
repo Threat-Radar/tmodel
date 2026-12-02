@@ -1,8 +1,10 @@
 """`tmodel` command line — the agentic surface over the same engine the GUI uses.
 
-  tmodel serve [--projects]    start the local engine (loopback only); --projects also
-                               serves the project folders the host opens (#288)
-  tmodel serve --enable-import also answer the app's Import New Product screen (#287)
+  tmodel serve [--projects] [--enable-import] [--enable-ai]
+                               start the local engine (loopback only); --projects also
+                               serves the project folders the host opens (#288),
+                               --enable-import the app's Import New Product screen
+                               (#287), and --enable-ai its AI-proposed attack paths (#302)
   tmodel health [--json]       ask the running engine whether it is healthy
   tmodel version [--json]      ask the running engine for its version
   tmodel risk FILE --matrix annex-h-table-h8 [--goal G] [--json]
@@ -56,6 +58,12 @@
                                claim proposed (#257, DL-0068); always in-process.
                                --platform names the build (linux/arm64/v8) unless
                                the scan records it
+  tmodel ai-status [--json]    is the local LLM ready (Ollama running, the model
+                               installed)? If not, the setup steps (#302)
+  tmodel ai-paths MODEL -o OUT [--max-paths N] [--force] [--json]
+                               write MODEL with a local LLM's attack paths added, each
+                               a proposal for a person to review (#302, DL-0082);
+                               always in-process
 
 By default these go through the local API, exactly like the desktop app
 (APP-0001 A-030, A-060). `--in-process` calls the engine code directly
@@ -73,6 +81,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
+import stat
 import sys
 import tempfile
 from collections.abc import Callable
@@ -740,6 +750,7 @@ def _serve(args: argparse.Namespace) -> int:
             reviewer_identity=(os.environ.get("TMODEL_REVIEWER_ID") or None)
             if args.projects
             else None,
+            ai_enabled=args.enable_ai,
         )
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -768,6 +779,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="let the host open and create threat model project folders (#288); the "
         "host's secret is read from TMODEL_HOST_TOKEN; off by default",
+    )
+    serve.add_argument(
+        "--enable-ai",
+        action="store_true",
+        help="answer POST /ai/attack-paths through a local Ollama (#302); off by default",
     )
     serve.set_defaults(func=_serve)
 
@@ -930,7 +946,156 @@ def build_parser() -> argparse.ArgumentParser:
         "--force", action="store_true", help="replace the model or report if it exists"
     )
     imported.set_defaults(func=_import_sbom)
+
+    status = sub.add_parser("ai-status", help="is the local LLM ready? (#302)")
+    status.add_argument("--json", action="store_true", help="print JSON")
+    status.set_defaults(func=_ai_status)
+
+    drafting = sub.add_parser(
+        "ai-paths", help="add a local LLM's attack paths to a model, as proposals (#302)"
+    )
+    drafting.add_argument("model", help="the model file to draft attack paths for")
+    drafting.add_argument("-o", "--output", required=True, help="the model file to write")
+    drafting.add_argument(
+        "--max-paths", type=int, default=3, help="at most this many paths (1 to 10; default 3)"
+    )
+    drafting.add_argument("--force", action="store_true", help="replace OUT if it exists")
+    drafting.add_argument("--json", action="store_true", help="print JSON")
+    drafting.set_defaults(func=_ai_paths)
     return parser
+
+
+def _ai_status(args: argparse.Namespace) -> int:
+    from engine.api.ai_routes import AiService
+
+    try:
+        status = AiService().status()
+    except ValueError as exc:  # a TMODEL_OLLAMA_URL that is not this machine's
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(status, indent=2))
+    elif status["ready"]:
+        print(f"ready: {status['model']['name']} through Ollama {status['ollama']['version']}")
+    else:
+        print(f"not ready: {status['reason']}")
+        for step in status["setup"]:
+            print(f"  {step}")
+    return 0 if status["ready"] else 1
+
+
+def _write_model(out: Path, text: str, *, force: bool) -> None:
+    """Write `text` to `out` by way of a temporary file of this run's own beside it,
+    created exclusively under a random name, so no other file, the input included, is
+    written over or removed (kriishnaa-18's re-review of #303). Without `force`, `out`
+    must still not exist when the text goes in, however long the draft took: the file
+    gets its second name by a hard link, which fails if anything is there, even a
+    dangling link, or on a volume without hard links (FAT, exFAT) `out` is created
+    exclusively. FileExistsError then. With `force`, `out` is replaced in one step, and a
+    regular file's permission bits stay, so a private model stays private: they are the
+    temporary file's before any text is in it. Its name does not grow with `out`'s, so
+    a long name fits."""
+    mode = None
+    if force:
+        try:
+            info = os.lstat(out)
+        except FileNotFoundError:
+            pass
+        else:
+            mode = info.st_mode & 0o777 if stat.S_ISREG(info.st_mode) else None
+    for _ in range(16):
+        temporary = out.parent / f".tmodel-ai-{secrets.token_hex(8)}.tmp"
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        except FileExistsError:
+            continue
+        break
+    else:
+        raise OSError(f"could not make a temporary file beside {out.name}")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            if mode is not None:
+                os.chmod(temporary, mode)  # before the text: a private model stays private
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if force:
+            os.replace(temporary, out)
+            return
+        try:
+            os.link(temporary, out)
+        except FileExistsError:
+            raise
+        except OSError:  # a volume without hard links
+            _create_new(out, text)
+    finally:
+        temporary.unlink(missing_ok=True)  # gone already once it replaced `out`
+
+
+def _create_new(out: Path, text: str) -> None:
+    """Create `out`, which must not exist, and write the text; a failed write removes it."""
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+
+
+def _ai_paths(args: argparse.Namespace) -> int:
+    from engine import ai_paths
+
+    source, out = Path(args.model), Path(args.output)
+    if out.exists() and not args.force:
+        print(f"error: {out} exists; pass --force to replace it", file=sys.stderr)
+        return 2
+    try:
+        text = source.read_text(encoding="utf-8")
+        result = ai_paths.draft(text, max_paths=args.max_paths)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"error: cannot read {source}: {exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:  # a TMODEL_OLLAMA_URL that is not this machine's
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ai_paths.AiError as exc:
+        print(f"error: {exc.code}: {exc.message}", file=sys.stderr)
+        for problem in exc.problems:
+            print(f"  {problem}", file=sys.stderr)
+        return 2 if exc.code in ("validation_error", "nothing_to_draft") else 1
+    try:
+        _write_model(out, result.model_text, force=args.force)
+    except FileExistsError:  # made while the draft ran
+        print(f"error: {out} exists; pass --force to replace it", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: cannot write {out}: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "paths": result.paths,
+                    "warnings": result.warnings,
+                    "generated_by": result.generated_by,
+                },
+                indent=2,
+            )
+        )
+        return 0
+    g = result.generated_by
+    print(
+        f"wrote {out}: {len(result.paths)} proposed attack paths "
+        f"from {g['model']} in {g['seconds']} s"
+    )
+    for path in result.paths:
+        print(f"  {path['name']}: " + " -> ".join(step["name"] for step in path["steps"]))
+    for warning in result.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
