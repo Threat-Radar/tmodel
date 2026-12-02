@@ -4,9 +4,9 @@ id: DL-0058
 title: "CWE import reconciliation: the file read twice, every loss named, and a CI check on MITRE's release (#146, #61)"
 type: process
 status: draft
-version: "0.2.1"
+version: "0.3.0"
 date: "2026-11-15"
-updated: "2026-11-29"
+updated: "2026-12-01"
 record: DL-0058
 bears_on: [DEC-008]
 defers_to: ARCH-0001
@@ -26,7 +26,7 @@ AI-assisted design record (per `CLAUDE.md`). Student: @Clovier, the Data lane ow
 | File | Change |
 |---|---|
 | `engine/engine/load/cwe_reconcile.py` | new: `reconcile()`, `to_markdown()`, and the command `python -m engine.load.cwe_reconcile` |
-| `engine/tests/test_cwe_reconcile.py` | 47 tests (59 with their cases), two of which run only when MITRE's file is at hand; since #280, 59 tests (74 with their cases), four of which need MITRE's files |
+| `engine/tests/test_cwe_reconcile.py` | 47 tests (59 with their cases), two of which run only when MITRE's file is at hand; since #280, 59 tests (74 with their cases), and since its review 66 (82), four of which need MITRE's files |
 | `design-log/0058-cwe-reconciliation/report-cwe-4.20.md` | the report for MITRE's CWE 4.20, the library's first CWE release (`cwe`); since #262 the app serves 4.21, whose report #280 adds (below) |
 | `.github/workflows/cwe.yml` | new: the CI job |
 | `CONTRIBUTING.md` §10 | how to run it, and how to refresh the report |
@@ -56,7 +56,7 @@ The report is Markdown, and the same file always gives the same text: it names n
 
 ### The CI job
 
-`.github/workflows/cwe.yml` runs when the importer, the reconciliation, the engine's dependencies, this folder or the workflow itself change. Since #280 a first job lists the releases from the library itself (`--releases`): `cwe` and the records linked to it whose `content.url` is a MITRE CWE List zip (`cwec_vX.Y.xml.zip`), each with its digest; the release the engine serves (`served_record`) must be one of them. Then one job per release installs the engine, checks that the release has a committed report, and downloads MITRE's zip from the record's URL. It refuses any other bytes, checking them with `sha256sum` against the record's digest. Then it runs the reconciliation with `--check`. It fails on any loss, on a stale report and on a release with no report, and it adds the report to the run's summary page. Last, it runs the release's whole-release tests on the downloaded file.
+`.github/workflows/cwe.yml` runs when the importer, the reconciliation, the engine's dependencies, this folder or the workflow itself change. Since #280 a first job lists the releases from the library itself (`--releases`): `cwe` and the records linked to it whose `content.url` names a CWE List file, by the file's name as the engine knows one (`cwec_v4.21`, or a patch release such as `cwec_v4.19.1`, its whole version kept), each with its digest; each must be MITRE's zip, which CI downloads, and the release the engine serves (`served_record`) must be one of them. Then one job per release installs the engine, checks that the release has a committed report, and downloads MITRE's zip from the record's URL. It refuses any other bytes, checking them with `sha256sum` against the record's digest. Then it runs the reconciliation with `--check`. It fails on any loss, on a stale report and on a release with no report, and it adds the report to the run's summary page. Last, it runs the release's whole-release tests on the downloaded file, and fails unless each of the three whole-release test files passed its tests of that release (`TMODEL_CWE_REQUIRE` and `WHOLE_RELEASE_TESTS`, since #308's review).
 
 ## How it was checked
 
@@ -138,12 +138,24 @@ The branch is merged with main (`ec3a9ca`), as @paria03 asked. Main's importer (
 - **How it was checked.** With both files in `TMODEL_CWE_FULL`, the four CWE and local weakness test files pass whole (230 tests); with 4.21's alone, 4.20's tests skip; with another file, the whole-release tests fail with its digest. Each CI job's whole-release step, run locally with its one file, runs that release's four tests and skips the other's. `--releases`, run on this checkout's library, lists 4.20 (`cwe`) and 4.21 (`cwe-4-21`, the one the engine serves) with their digests. `--check` passes for both committed reports.
 - **Review changes.** One reviewer agent read the change before it went up and found these, all fixed: the deprecated-entries sentence; this section's "every difference is accounted for", which listed only the new rows; a release list chosen by URL alone, which would have taken in a CWE 5.0 record outside the line, now `pinned_releases`, which follows the line, tested (a record outside it is refused since #307's review); the whole-release tests, which no CI job ran; `engine/engine/load/library.py` and the tests missing from the workflow's paths; #262's three reviewers, not two; and stale counts in this entry.
 
+## kriishnaa-18's review of `95d8c17` (#308, 2026-11-30)
+
+@kriishnaa-18 reproduced both reports exactly, found CWE 4.21's import lossless and Overlaps kept as the file writes it (1,537 engine tests, eight packaging tests, and 297 tests with #307 merged in either order; 14 hosted jobs), and asked for two fixes:
+
+1. **A release's job could pass with no test run.** Each job's whole-release step skips every test of another release, so a release whose digest was in `CWE_RELEASES` but that had no tests of its own passed with all of them skipped. The step now sets `TMODEL_CWE_REQUIRE` to the job's release, and `engine/tests/conftest.py` fails the run unless each of the three whole-release files (`test_load_cwe`, `test_cwe_relationships`, `test_cwe_reconcile`) ran at least one test on that release: skipped, deselected and missing tests all count as none. Without the variable, as in the engine job and on a laptop, the tests still skip.
+2. **`--releases` left patch releases out.** `RELEASE_URL` took a version of exactly two numbers, so a record pinning MITRE's `cwec_v4.19.1.xml.zip` was neither in the line nor refused as a stray: CI never checked it, and said nothing. The engine knows a release by its file's name (`cwe.release_version`, once #307 is in), so the line now does too (`CWE_FILE`), and keeps the whole version, `4.19.1`, for the job's name, its report's name and the order, oldest first. A record the engine takes as a release but whose URL is not MITRE's zip is now refused rather than left out, since CI downloads only MITRE's zip.
+
+A reviewer pass found more, all fixed here: a record anywhere in the library whose URL cannot be parsed (an unclosed `[` in the host) ended `--releases` in a traceback, since the file-name rule parses every record's URL, so the releases job would have gone red without a reason; such a record pins no release now, as in the engine with #307. A file was counted once a test was handed its release's zip, so a test that skipped after that, or one deselected beside another that ran, still counted: each file must now pass as many tests of the release as `WHOLE_RELEASE_TESTS` in `conftest.py` names (one each, two in `test_cwe_reconcile`, the lossless check and the wrong-name check). The step reads `TMODEL_CWE_REQUIRE="${VERSION:?}"`, so an empty version stops it rather than turning the check off, and the tests read the step's files and selection from `cwe.yml` rather than a copy of them. The error starts on its own line, and a run that had already failed keeps its own exit status. The workflow's header now says how releases are found. Also tried, and dropped: refusing a release behind `cwe` newer than the one served. On main, whose engine follows only `supersedes`, it failed this branch's own test of a link written on the older record, and once #307 is in, the engine refuses that library itself, in the same words. Follow-up once both are in: `pinned_releases` can use the engine's `cwe.release_version` rather than its own copy of the file-name rule.
+
+Thirteen test cases cover this round. The step's command, run with the variable and no file, fails and names the three files with their counts, and passes without the variable; the step sets the variable from `VERSION` with `:?`; in a stand-in suite, a file whose second test skips after it was given the zip fails the run, and passes once that test passes; a patch release keeps its whole version and its place in the line; one that no link joins is refused; `--releases` prints it whole; a release at another host is refused, whether it is the newest or one behind `cwe`; and a record whose URL cannot be parsed is not a release. Nine fail on `95d8c17`; the other four (the variable unset, a stand-in suite whose tests all pass, a served record that pins no CWE List file, and the unparseable URL, which `95d8c17` never parsed) pass on both, as they should. Run locally with MITRE's 4.21 zip, the step passes with `TMODEL_CWE_REQUIRE=4.21` (its four tests pass, 4.20's four skip) and fails with `4.20`, naming each file's count. The four CWE test files: 234 passed, 8 skipped (the whole-release tests, without MITRE's files).
+
 ## What a human accepted
 
 - @Clovier, 2026-11-15: take #146 once #145 was up for review (#248), as local work, nothing committed until reviewed.
 - @Clovier, 2026-11-25: "also fix 249", after @kriishnaa-18's re-review of `f9912fe`. The fixes above are Claude Code's draft; the pull request review is where they are accepted or rejected.
 - @Clovier, 2026-11-28: "start the fix", after @paria03's re-review of `a385dfa`. Also Claude Code's draft until the review accepts it.
 - @Clovier, 2026-11-29, for #280: "yes download the 4.21 file"; offered to leave Overlaps undeclared or to teach the engine, "teach the engine now, go ahead with the download" (schema 8.0); then "go ahead and start 280". Claude Code's draft until the pull request review accepts it.
+- @Clovier, 2026-12-01: "check where i stand, review what needs to be reviewed, then apply the fixes, commit, push and open pr", after @kriishnaa-18's review of `95d8c17`. Also Claude Code's draft until the review accepts it.
 
 The code, the report and the choices above are the agent's draft until a human reviews them on the pull request.
 

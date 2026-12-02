@@ -3,10 +3,11 @@ name: cwe
 # import each CWE release the library pins, read the same file a second time with
 # ElementTree alone, and fail on any loss, or when the committed report is not the one
 # the release gives. The releases come from the library itself (#280): `cwe` and the
-# records linked to it by supersedes or superseded_by whose content.url is a MITRE CWE
-# List zip, each with its SHA-256 (`cwe_reconcile --releases`), each checked against
+# records linked to it by supersedes or superseded_by whose content.url names a CWE
+# List file (the engine's rule, whole version kept: 4.19.1 too), each MITRE's zip with
+# its SHA-256 (`cwe_reconcile --releases`), each checked against
 # design-log/0058-cwe-reconciliation/report-cwe-<version>.md and by its whole-release
-# tests; the release the engine serves must be one of them. MITRE's files are never
+# tests; the release the engine serves must be the newest of them. MITRE's files are never
 # committed (CLAUDE.md), so each job downloads its file and refuses any other bytes. How the app gets a catalog
 # is DEC-008 (ADR-0014, proposed); this fetch is for the check only. GitHub runners
 # only (APP-0001 A-043); actions pinned to full commit SHAs.
@@ -109,9 +110,13 @@ jobs:
           python -m engine.load.cwe_reconcile "$RUNNER_TEMP/cwe.xml.zip" \
             --sha256 "$CWE_SHA256" --check "$REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The release's whole-release tests
-        # a release with no tests fails them: its digest is not in engine/tests/conftest.py
+        # a release with no tests fails them: its digest is not in engine/tests/conftest.py,
+        # and TMODEL_CWE_REQUIRE fails the run unless each of the three files passed its
+        # tests of this release (WHOLE_RELEASE_TESTS), so skipped ones are never green
+        # (#308 review); an empty VERSION stops the step rather than turn the check off
         working-directory: engine
         run: |
-          TMODEL_CWE_FULL="$RUNNER_TEMP/cwe.xml.zip" python -m pytest -q \
+          TMODEL_CWE_FULL="$RUNNER_TEMP/cwe.xml.zip" TMODEL_CWE_REQUIRE="${VERSION:?}" \
+            python -m pytest -q \
             tests/test_load_cwe.py tests/test_cwe_relationships.py tests/test_cwe_reconcile.py \
             -k "test_the_whole or on_the_whole_release"

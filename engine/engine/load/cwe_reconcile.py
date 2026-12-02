@@ -80,8 +80,12 @@ MEMBERSHIP = {"Has_Member": "HasMember", "Member_Of": "MemberOf"}
 # The views PLAN-0002 §5 named, which the report shows first.
 NAMED_VIEWS = (1000, 699, 1194)
 WHOLE_NUMBER = re.compile(r"[0-9]+")  # ASCII digits only
-# MITRE's CWE List release file, as a library record pins one (#280); ASCII digits only.
-RELEASE_URL = re.compile(r"https://cwe\.mitre\.org/data/xml/cwec_v([0-9]+\.[0-9]+)\.xml\.zip")
+# A CWE List file, known by its name as the engine knows one (`cwe.release_version` once
+# #307 is in): `cwec_v` and a version of two or more numbers, kept whole, so a patch
+# release such as 4.19.1 is one (kriishnaa-18's review of #308). ASCII digits only.
+CWE_FILE = re.compile(r"cwec_v([0-9]+(?:\.[0-9]+)+)(?![0-9])")
+# The file CI can reconcile: MITRE's own zip of a release, which each job downloads (#280).
+RELEASE_URL = re.compile(r"https://cwe\.mitre\.org/data/xml/cwec_v([0-9]+(?:\.[0-9]+)+)\.xml\.zip")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 # The field each kind's description is: what the app shows as the entry's text.
 DESCRIPTION_FIELD = {"Weakness": "Description", "Category": "Summary", "View": "Objective"}
@@ -1343,16 +1347,25 @@ def pinned_releases(library: Library) -> list[dict[str, str]]:
 
     They are the library's `cwe` record and every record linked to it by `supersedes` or
     `superseded_by`, written on either record and through any number of such records,
-    whose content.url is a MITRE CWE List zip: the line of releases the engine follows.
+    whose content.url names a CWE List file (`CWE_FILE`, as the engine knows one): the line
+    of releases the engine follows. Each keeps its whole version, 4.19.1 as well as 4.21.
     Refuses a CWE List record that no such link reaches, as the engine does once #307 is
-    in: it could be a newer release whose link was lost. Refuses too a release that pins no
-    SHA-256, and a library whose served release (`cwe.served_record`) is not in the line.
+    in: it could be a newer release whose link was lost. Refuses too a release CI cannot
+    reconcile, since its URL is not MITRE's zip (`RELEASE_URL`), or that pins no SHA-256;
+    and a library whose served release (`cwe.served_record`) is not in the line. None of
+    these is left out without a word (kriishnaa-18's review of #308).
     """
     records = {record.id: record for record in library}
 
     def version(record_id: str) -> str | None:
+        """The release a record's file is, by the file's name; None for any other file,
+        and for a URL that cannot be read at all, as the engine reads it."""
         record = records.get(record_id)
-        match = RELEASE_URL.fullmatch(record.content.url or "") if record is not None else None
+        try:
+            name = cwe.bundled_name(record.content.url or "") if record is not None else ""
+        except ValueError:  # urlparse refuses a malformed URL, such as an unclosed "["
+            return None
+        match = CWE_FILE.match(name)
         return match[1] if match else None
 
     if version(cwe.LIBRARY_RECORD) is None:
@@ -1380,16 +1393,25 @@ def pinned_releases(library: Library) -> list[dict[str, str]]:
         name = served.id if served is not None else "none"
         raise cwe.CweError(f"the CWE release the engine serves ({name}) is not in the line")
     releases = []
-    for record_id in line:
+    for record_id in sorted(line):
         content = records[record_id].content
+        found = version(record_id) or ""
+        at_mitre = RELEASE_URL.fullmatch(content.url or "")
+        if at_mitre is None or at_mitre[1] != found:
+            raise cwe.CweError(
+                f"the library's {record_id} record pins CWE {found} at {content.url}, which CI "
+                f"cannot reconcile: it downloads MITRE's zip, "
+                f"https://cwe.mitre.org/data/xml/cwec_v{found}.xml.zip"
+            )
         sha256 = (content.sha256 or "").strip().lower()
         if not SHA256.fullmatch(sha256):
             raise cwe.CweError(f"the library's {record_id} record pins no SHA-256")
-        found = version(record_id) or ""
         releases.append(
             {"record": record_id, "version": found, "url": content.url or "", "sha256": sha256}
         )
-    return sorted(releases, key=lambda r: tuple(int(n) for n in r["version"].split(".")))
+
+    releases.sort(key=lambda r: tuple(int(n) for n in r["version"].split(".")))
+    return releases
 
 
 def main(argv: list[str] | None = None) -> int:

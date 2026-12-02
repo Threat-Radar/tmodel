@@ -10,11 +10,16 @@ committed report is the one the release gives (`conftest.py`).
 import dataclasses
 import hashlib
 import json
+import os
+import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+import yaml
 
 from engine.load import cwe, cwe_reconcile
 from engine.load.cwe_reconcile import main, reconcile, to_markdown
@@ -1120,18 +1125,198 @@ def test_a_release_that_pins_no_digest_is_refused(tmp_path):
         cwe_reconcile.pinned_releases(load_library(root))
 
 
-def test_a_served_release_outside_the_line_is_refused(tmp_path):
+def test_a_served_record_that_pins_no_cwe_list_file_is_refused(tmp_path):
+    # Not a CWE List file, so not in the line: main's engine serves it anyway, and with
+    # #307 in, the engine refuses it first and gives its own reason.
     root = _library(tmp_path, ("cwe-next", "4.21", "cwe"))
-    record = root / "records" / "other" / "cwe-next" / "record.yaml"
-    # a CWE List file's name, so the engine serves it before and after #307, but not
-    # MITRE's URL, so it is not in the line of releases CI reconciles
     _rewritten(
-        record,
+        root / "records" / "other" / "cwe-next" / "record.yaml",
         "https://cwe.mitre.org/data/xml/cwec_v4.21.xml.zip",
-        "https://example.org/cwec_v4.21.xml.zip",
+        "https://capec.mitre.org/data/xml/capec_v3.9.xml",
     )
-    with pytest.raises(cwe.CweError, match=r"serves \(cwe-next\) is not in the line"):
+    with pytest.raises(
+        cwe.CweError,
+        match=r"serves \(cwe-next\) is not in the line|passes through cwe-next, which pins no",
+    ):
         cwe_reconcile.pinned_releases(load_library(root))
+
+
+# kriishnaa-18's review of 95d8c17: what the engine knows as a release, with its whole version
+
+
+@pytest.mark.parametrize("newer", [True, False])
+def test_a_release_ci_cannot_download_from_mitre_is_refused_not_left_out(tmp_path, newer):
+    # A CWE List file's name, so the engine knows it as a release, but not MITRE's URL:
+    # refused whether it is the newest release or one behind cwe, not left out of CI.
+    version = "4.21" if newer else "4.19"
+    root = _library(tmp_path, ("cwe-next", version, "cwe" if newer else None))
+    if not newer:  # behind cwe: cwe supersedes it
+        _rewritten(
+            root / "records" / "other" / "cwe" / "record.yaml",
+            "  supersedes: []\n",
+            "  supersedes:\n    - cwe-next\n",
+        )
+    _rewritten(
+        root / "records" / "other" / "cwe-next" / "record.yaml",
+        f"https://cwe.mitre.org/data/xml/cwec_v{version}.xml.zip",
+        f"https://example.org/cwec_v{version}.xml.zip",
+    )
+    with pytest.raises(
+        cwe.CweError,
+        match=rf"cwe-next record pins CWE {version} at https://example.org/cwec_v{version}"
+        r"\.xml\.zip, which CI cannot reconcile",
+    ):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_patch_release_keeps_its_whole_version_in_the_line(tmp_path):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe-4-20-1"), ("cwe-4-20-1", "4.20.1", "cwe"))
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-20-1", "4.20.1"), ("cwe-4-21", "4.21")]
+
+
+def test_a_patch_release_behind_cwe_sorts_before_it(tmp_path):
+    root = _library(tmp_path, ("cwe-4-19-1", "4.19.1", None), ("cwe-4-21", "4.21", "cwe"))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "  supersedes: []\n",
+        "  supersedes:\n    - cwe-4-19-1\n",
+    )
+    assert _releases(root) == [("cwe-4-19-1", "4.19.1"), ("cwe", "4.20"), ("cwe-4-21", "4.21")]
+
+
+def test_a_patch_release_no_link_joins_is_refused_not_left_out(tmp_path):
+    # 95d8c17 left 4.19.1 out without a word: two numbers only.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-4-19-1", "4.19.1", None))
+    with pytest.raises(cwe.CweError, match="no link joins to its cwe line: cwe-4-19-1"):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+WORKFLOW = TESTS.parents[1] / ".github" / "workflows" / "cwe.yml"
+
+
+def _ci_step():
+    """CI's whole-release step for a release, read from cwe.yml: its run text, the test
+    files it runs, and its -k selection, so these tests follow the workflow."""
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    (step,) = [
+        s
+        for s in jobs["reconcile"]["steps"]
+        if s.get("name") == "The release's whole-release tests"
+    ]
+    run = step["run"]
+    (selection,) = re.findall(r'-k "([^"]+)"', run)
+    return run, re.findall(r"tests/test_\w+\.py", run), selection
+
+
+def _ci_job_tests(**env):
+    """CI's whole-release step for a release, with TMODEL_CWE_FULL naming no file, so
+    every whole-release test skips, and `env` added."""
+    _run, files, selection = _ci_step()
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("TMODEL_CWE_")}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *files, "-k", selection],
+        cwd=TESTS.parent,
+        env={**clean, **env},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+
+
+def test_ci_sets_the_required_release_from_the_jobs_version():
+    # Without the variable, or with an empty VERSION, the check would be off without a word.
+    run, files, _selection = _ci_step()
+    assert 'TMODEL_CWE_REQUIRE="${VERSION:?}"' in run
+    assert [Path(f).stem for f in files] == [
+        "test_load_cwe",
+        "test_cwe_relationships",
+        "test_cwe_reconcile",
+    ]
+
+
+def test_ci_fails_a_release_whose_whole_release_tests_all_skip():
+    # 95d8c17's job for a release passed with every whole-release test skipped. The error
+    # names each file the workflow runs, with how many of its tests passed on the release.
+    run = _ci_job_tests(TMODEL_CWE_REQUIRE="4.21")
+    assert run.returncode == 1, run.stdout
+    assert "error: TMODEL_CWE_REQUIRE=4.21, but too few tests of CWE 4.21 passed in " in run.stdout
+    for f in _ci_step()[1]:
+        assert f"{Path(f).stem} (0 of " in run.stdout
+
+
+def test_without_a_required_release_those_tests_may_skip():
+    run = _ci_job_tests()
+    assert run.returncode == 0, run.stdout
+    assert "skipped" in run.stdout and "passed" not in run.stdout
+
+
+@pytest.mark.parametrize("second", ["skips", "passes"])
+def test_ci_counts_only_the_tests_that_passed_on_the_release(tmp_path, second):
+    # A file was counted once a test was handed the zip, so one that skipped after that,
+    # or a test deselected next to one that ran, still counted (the review of these fixes).
+    fake = tmp_path / "cwec_v9.9.xml.zip"
+    fake.write_bytes(b"a stand-in for MITRE's zip")
+    digest = hashlib.sha256(fake.read_bytes()).hexdigest()
+    conftest = (TESTS / "conftest.py").read_text(encoding="utf-8")
+    (tmp_path / "conftest.py").write_text(
+        conftest + f'\nCWE_RELEASES["9.9"] = "{digest}"\n', encoding="utf-8"
+    )
+    one = "def test_one(cwe_full):\n    cwe_full('9.9')\n"
+    then = "    pytest.skip('after the file')\n" if second == "skips" else ""
+    two = f"def test_two(cwe_full):\n    cwe_full('9.9')\n{then}"
+    for name, body in [
+        ("test_load_cwe", one),
+        ("test_cwe_relationships", one),
+        ("test_cwe_reconcile", f"import pytest\n\n\n{one}\n\n{two}"),
+    ]:
+        (tmp_path / f"{name}.py").write_text(body, encoding="utf-8")
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("TMODEL_CWE_")}
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            str(tmp_path),
+        ],
+        cwd=tmp_path,
+        env={**clean, "TMODEL_CWE_FULL": str(fake), "TMODEL_CWE_REQUIRE": "9.9"},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    if second == "skips":
+        assert run.returncode == 1, run.stdout
+        assert "passed in test_cwe_reconcile (1 of 2)" in run.stdout
+    else:
+        assert run.returncode == 0, run.stdout
+
+
+def test_a_record_whose_url_cannot_be_read_is_not_a_release(tmp_path, capsys):
+    # urlparse raises ValueError for it, which made --releases end in a traceback.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("odd", "4.20", None))
+    _rewritten(
+        root / "records" / "other" / "odd" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+        "https://[bad/report.pdf",
+    )
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21")]
+    assert main(["--releases", str(root)]) == 0
+
+
+def test_the_command_prints_a_patch_releases_whole_version(tmp_path, capsys):
+    root = _library(tmp_path, ("cwe-4-20-1", "4.20.1", "cwe"))
+    assert main(["--releases", str(root)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert [(r["version"], r["url"].rsplit("/", 1)[1]) for r in printed] == [
+        ("4.20", "cwec_v4.20.xml.zip"),
+        ("4.20.1", "cwec_v4.20.1.xml.zip"),
+    ]
 
 
 def test_a_library_whose_cwe_record_pins_no_release_is_refused():
