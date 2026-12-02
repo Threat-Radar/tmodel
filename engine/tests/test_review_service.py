@@ -502,3 +502,89 @@ def test_version_metadata_is_saved_in_the_same_commit_as_review_changes():
         )
     assert ws.metadata["description"] == "Reviewed this route"
     assert ws.current == "r2"
+
+
+def test_repeated_review_decisions_preserve_each_transition_not_just_unique_content():
+    ws = MemoryWorkspace()
+    service = ReviewService(ws)
+    service.submit_review({**request(ws, True), "reviews": [review()]}, PRINCIPAL)
+    record_id = ws.versions[ws.current]["reviews"][0]["id"]
+    for verdict in ("rejected", "accepted"):
+        service.submit_review(
+            {**request(ws, True), "reviews": [review(verdict, review_id=record_id)]}, PRINCIPAL
+        )
+    service.save_ratings(
+        {**request(ws, True), "feasibility": [{"attack_path_id": "path:a", "rating": "high"}]},
+        PRINCIPAL,
+    )
+    context = service.get_review_context(request(ws), PRINCIPAL)
+    assert [(item["revision"], item["review"]["review_status"]) for item in context["history"]] == [
+        ("r2", "accepted"),
+        ("r3", "rejected"),
+        ("r4", "accepted"),
+    ]
+    assert ws.versions["r2"]["reviews"][0]["review_status"] == "accepted"
+    assert ws.versions["r3"]["reviews"][0]["review_status"] == "rejected"
+
+
+def test_rejected_assertion_only_shared_route_remains_correctable_without_affecting_risk():
+    document = review_model()
+    del document["attack_paths"][0]["realizes_threat"]
+    document["assertions"][0]["assertion_status"] = "accepted"
+    document["threat_instances"].append({"id": "threat:other", "realizes_damage": "damage:d"})
+    document["assertions"].append(
+        {**document["assertions"][0], "id": "assertion:other", "object": "threat:other"}
+    )
+    document["risk_scores"].append(
+        {**deepcopy(document["risk_scores"][0]), "id": "risk:other", "threat": "threat:other"}
+    )
+    document["reviews"] = [
+        {
+            "id": "review:initial",
+            "reviews": "assertion:path",
+            "reviewer": PRINCIPAL.party_id,
+            "review_status": "accepted",
+            "justification": "Synthetic review.",
+        },
+        {
+            "id": "review:other",
+            "reviews": "assertion:other",
+            "reviewer": PRINCIPAL.party_id,
+            "review_status": "accepted",
+            "justification": "Synthetic review.",
+        },
+    ]
+    ws = MemoryWorkspace(document)
+    service = ReviewService(ws)
+    selected = request(ws)
+    rejected = service.submit_review(
+        {**request(ws, True), "reviews": [review("rejected", review_id="review:initial")]},
+        PRINCIPAL,
+    )
+    assessments = {item["threat"]: item for item in rejected["risk"]["assessments"]}
+    assert not assessments["threat:t"]["routes"]
+    assert all(value is None for value in assessments["threat:t"]["derived_risk"].values())
+    assert assessments["threat:other"]["derived_risk"]["safety"] == 3
+    assert not AttackGraph.from_dict(ws.versions[ws.current]).paths_for_threat("threat:t")
+    inventory = rejected["review_targets"]
+    assert inventory["revision"] == ws.current
+    target = next(item for item in inventory["routes"] if item["threat_id"] == "threat:t")
+    assert target["route"]["id"] == selected["route_id"] and not target["effective"]
+    assert target["assertion_ids"] == ["assertion:path"]
+    context = service.get_review_context({**selected, "revision": ws.current}, PRINCIPAL)
+    assert context["permitted_actions"]["correct_own_review"]
+    assert "review_target_not_effective" in context["problems"]
+    restored = service.submit_review(
+        {
+            **{k: v for k, v in selected.items() if k != "revision"},
+            "expected_revision": ws.current,
+            "reviews": [review("accepted", review_id="review:initial")],
+        },
+        PRINCIPAL,
+    )
+    assert (
+        next(item for item in restored["risk"]["assessments"] if item["threat"] == "threat:t")[
+            "derived_risk"
+        ]["safety"]
+        == 3
+    )

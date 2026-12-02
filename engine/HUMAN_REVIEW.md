@@ -36,8 +36,11 @@ separately; backend or packaged-engine tests alone do not declare all of C7 comp
 names. Only the application's own main window can invoke them. Native dialogs
 choose file/folder paths; webview requests cannot supply paths or reviewer IDs.
 The host sends those path grants directly to #288's host-only routes, with no
-Origin header. Cancelling a dialog returns null. Imported YAML is saved only to a
-new, user-selected file, preserving existing sources.
+Origin header. Cancelling a dialog returns null. Imported YAML is staged in a
+private temporary directory outside the chosen project folder. The workspace
+copies those exact source bytes into its project; the native host then removes
+only its temporary source. There is no second Save dialog that can accidentally
+make the selected project folder nonempty. Existing sources are preserved.
 
 The host creates a fresh cryptographically random session token per engine launch
 and a persistent random installation identifier in a private `reviewer-id` file
@@ -57,12 +60,16 @@ replayed proof does not establish the session. An external engine is read-only
 from this desktop session. Tokens stay out of URLs, YAML, logs and command-line
 arguments; responses use `Cache-Control: no-store`.
 
-For #296's native import uploader, an enabled engine also accepts
-`X-Tmodel-Import: 1` on this proof request. Only that opt-in probe keeps its socket
-open (with a 30-second idle limit), so the native host can upload on the exact
-connection whose engine it verified. Ordinary probes retain their close-after-reply
-behavior, and the header does not enable import, disclose a token or grant review
-permissions.
+Native project operations opt into a persistent proof connection with
+`X-Tmodel-Project: 1`. Rust validates the bounded, unambiguous response framing,
+fresh proof and keep-alive before sending a bearer or selected path on that exact
+socket. Connection loss fails the operation; it never reconnects or retries with
+the privileged payload. This works with import disabled. For #296's native import
+uploader, an import-enabled engine also accepts `X-Tmodel-Import: 1` for its
+same-socket upload. Both opt-ins use a 30-second idle limit. Ordinary probes
+retain their close-after-reply behavior. These headers do not enable import,
+disclose a token or grant review permissions. The webview's separate session and
+review transport contract is unchanged by the native project-call correction.
 
 A read-only imported model can refresh without an existing reviewer Party. On the
 first permitted save, the host's verified local reviewer Party is added atomically
@@ -105,7 +112,10 @@ assessments must not be presented as a complete overall assessment.
 Context and save requests identify `model_id`, the appropriate revision field,
 `matrix`, `threat_id` and `route_id`. The matrix must explicitly be
 `annex-h-table-h8` (the existing illustrative table profile). Route IDs come from
-#63's calculated risk response; do not construct them from display labels.
+the revision-tagged `review_targets.routes` inventory (the same content IDs as
+#63's calculated routes); do not construct them from display labels. The frontend
+must retain this inventory independently of effective risk routes so a rejected
+Assertion-only relationship remains available for correction.
 `refreshModel` needs only model_id, revision and matrix; it accepts the selection
 fields as well. No operation accepts a filename, path, claimed reviewer identity,
 role, Assertion status change or arbitrary document patch. Unknown fields fail
@@ -168,8 +178,10 @@ its ID. Omitting annotation preserves an existing note; an empty string clears i
 Duplicate updates to the same target in one request fail validation.
 
 A correction changes that Review in the new document revision. The previous
-revision retains its original content. Context history shows each distinct review
-version and the revision where it first appears, through the requested revision.
+revision retains its original content. Context history shows each transition of
+a Review ID and its revision, through the requested revision. An accepted →
+rejected → accepted sequence retains all three entries even if the final content
+matches the first. Unchanged reviews across rating-only saves are not duplicated.
 No new schema fields, timestamps, supersedes links or deletion operations are
 invented. Assertion status, evidence, asserted_by/at and generated_by are preserved.
 A local accepted verdict never calls `tmodel accept` or promotes a proposed
@@ -227,6 +239,12 @@ A success response includes:
 - `graph`: existing graph projection plus model_id/revision and an opaque file label.
 - `attack_paths`: model_id/revision and per-threat `responses`.
 - `risk`: existing calculated-risk response plus model_id/revision.
+- `review_targets`: model_id/revision and `routes`, each with `threat_id`, `route`
+  (the existing rated-route shape), `effective`, and exact `assertion_ids`.
+  Canonical authored Assertion-only path links remain in this review inventory
+  after human rejection, with `effective: false`; they are not inserted into
+  effective graph, path or risk outputs. Context adds `review_target_not_effective`
+  for such a selection. Proposed links to an unrelated threat do not grant access.
 - `report_data`: a complete existing frontend `ModelReportInput`, with model_id and
   revision added. Its model summary/counts, graph and attackPaths all derive from
   the candidate. The frontend can call its existing report builder on this object.
@@ -237,8 +255,12 @@ Use the supplied data or refreshModel. After a successful save, replace all view
 caches together. On a conflict or failure, retain unsaved user edits.
 
 The risk service reuses #63's per-route ratings and worst-risk-per-category
-calculation. Rejecting a route does not remove it from the risk calculation.
-Unreviewed/rejected evidence and missing/conflicting ratings remain visible.
+calculation and existing relationship-review rules. A direct authored
+`realizes_threat` slot remains modeled after a negative evidence review. An
+Assertion-only canonical link requires a positive human review to contribute to
+effective paths and risk; rejecting it can therefore remove its effective route.
+The separate review inventory keeps that target correctable without restoring it
+to the calculation. Missing or conflicting ratings remain unresolved.
 Neither mitigation status nor recorded historical aggregate risk substitutes for
 the existing calculation.
 

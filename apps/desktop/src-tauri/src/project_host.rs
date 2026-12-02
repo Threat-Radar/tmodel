@@ -3,7 +3,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -158,25 +158,179 @@ fn raw_request(
     Ok((status, answer))
 }
 
-fn request(
+// Read exactly one bounded HTTP response, without waiting for EOF or consuming
+// bytes belonging to a later message. The proof deadline is absolute.
+fn framed_response(
+    socket: &mut TcpStream,
+    max_body: u64,
+    deadline: Instant,
+) -> Result<(u16, Value, bool), String> {
+    fn read(socket: &mut TcpStream, bytes: &mut [u8], deadline: Instant) -> Result<(), String> {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("The engine response timed out.".into());
+            }
+            socket
+                .set_read_timeout(Some(remaining))
+                .map_err(|_| "Cannot read from the engine.")?;
+            let end = bytes.len().min(offset + 65536);
+            let size = socket
+                .read(&mut bytes[offset..end])
+                .map_err(|_| "The engine response failed.")?;
+            if size == 0 {
+                return Err("The verified engine connection closed.".into());
+            }
+            offset += size;
+        }
+        Ok(())
+    }
+    let invalid = "The engine returned invalid HTTP framing.";
+    let mut header = Vec::new();
+    loop {
+        if header.len() >= 8192 {
+            return Err(invalid.into());
+        }
+        let mut byte = [0];
+        read(socket, &mut byte, deadline)?;
+        header.push(byte[0]);
+        if header.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let header = std::str::from_utf8(&header).map_err(|_| invalid)?;
+    let mut lines = header.split("\r\n");
+    let mut status_line = lines.next().ok_or(invalid)?.split_ascii_whitespace();
+    if !matches!(status_line.next(), Some("HTTP/1.0" | "HTTP/1.1")) {
+        return Err(invalid.into());
+    }
+    let status = status_line
+        .next()
+        .ok_or(invalid)?
+        .parse::<u16>()
+        .map_err(|_| invalid)?;
+    let mut length = None;
+    let mut connection = None;
+    for line in lines.take_while(|line| !line.is_empty()) {
+        let (key, value) = line.split_once(':').ok_or(invalid)?;
+        if key.eq_ignore_ascii_case("content-length") {
+            if length.is_some()
+                || value.trim().is_empty()
+                || !value.trim().bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Err(invalid.into());
+            }
+            length = Some(value.trim().parse::<u64>().map_err(|_| invalid)?);
+        } else if key.eq_ignore_ascii_case("transfer-encoding") {
+            return Err(invalid.into());
+        } else if key.eq_ignore_ascii_case("connection") {
+            if connection.is_some() {
+                return Err(invalid.into());
+            }
+            connection = Some(value.trim());
+        }
+    }
+    let length = length.filter(|length| *length <= max_body).ok_or(invalid)?;
+    let mut body = vec![0; length as usize];
+    read(socket, &mut body, deadline)?;
+    let answer = serde_json::from_slice(&body).map_err(|_| "The engine returned invalid JSON.")?;
+    Ok((
+        status,
+        answer,
+        connection.is_some_and(|value| value.eq_ignore_ascii_case("keep-alive")),
+    ))
+}
+
+fn verified_project_request(
     port: u16,
-    method: &str,
+    credentials: &HostCredentials,
     route: &str,
-    token: Option<&str>,
     body: &Value,
 ) -> Result<Value, String> {
-    let (status, answer) = raw_request(port, method, route, token, body)?;
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut socket = TcpStream::connect_timeout(&address, Duration::from_millis(500))
+        .map_err(|_| "The desktop engine is not available.")?;
+    socket
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|_| "Cannot write to the engine.")?;
+    let challenge = random_hex(32)?;
+    let probe = format!("GET /host/health?challenge={challenge} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Tmodel-Project: 1\r\n\r\n");
+    socket
+        .write_all(probe.as_bytes())
+        .map_err(|_| "The engine verification failed.")?;
+    let (status, answer, keep_alive) =
+        framed_response(&mut socket, 8192, Instant::now() + Duration::from_secs(2))?;
+    if status != 200 || !keep_alive || !verify_proof(&credentials.token, &challenge, &answer) {
+        return Err(
+            "The service on the engine port is not this desktop session's project engine.".into(),
+        );
+    }
+    // No reconnect or retry: bearer and native path grants use this proven socket.
+    let payload = serde_json::to_vec(body).map_err(|_| "Invalid project request.")?;
+    let header = format!("POST {route} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", credentials.token, payload.len());
+    socket
+        .write_all(header.as_bytes())
+        .and_then(|()| socket.write_all(&payload))
+        .map_err(|_| "The verified engine connection closed. Retry the project operation.")?;
+    let (status, answer, _) = framed_response(
+        &mut socket,
+        MAX_RESPONSE,
+        Instant::now() + Duration::from_secs(30),
+    )?;
     if !(200..300).contains(&status) {
         let message = answer
             .pointer("/error/message")
             .and_then(Value::as_str)
             .unwrap_or("The project operation failed.");
-        if token.is_some_and(|secret| message.contains(secret)) {
+        if message.contains(&credentials.token) {
             return Err("The project operation failed.".into());
         }
         return Err(message.chars().take(4096).collect());
     }
     Ok(answer)
+}
+
+// Imported text is an intermediate source, never a file inside the new project.
+// Only this owned private directory is removed, including on early returns.
+struct StagedModel {
+    directory: PathBuf,
+    path: PathBuf,
+}
+
+impl StagedModel {
+    fn new(text: &str) -> Result<Self, String> {
+        if text.trim().is_empty() || text.len() > MAX_MODEL_TEXT {
+            return Err("The imported model is empty or too large.".into());
+        }
+        let directory = std::env::temp_dir().join(format!("tmodel-import-{}", random_hex(16)?));
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .map_err(|_| "Cannot stage the imported model.")?;
+        let staged = Self {
+            path: directory.join("imported-model.yaml"),
+            directory,
+        };
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staged.path)
+            .map_err(|_| "Cannot stage the imported model.")?;
+        output
+            .write_all(text.as_bytes())
+            .and_then(|()| output.sync_all())
+            .map_err(|_| "Cannot stage the imported model.")?;
+        Ok(staged)
+    }
+}
+
+impl Drop for StagedModel {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_dir(&self.directory);
+    }
 }
 
 fn verify_proof(key: &str, challenge: &str, answer: &Value) -> bool {
@@ -311,10 +465,7 @@ fn valid_model_id(value: &str) -> bool {
 }
 
 fn project_call(credentials: &HostCredentials, route: &str, body: Value) -> Result<String, String> {
-    if !verify_engine(ENGINE_PORT, credentials)? {
-        return Err("Project folders are not enabled in this engine.".into());
-    }
-    let response = request(ENGINE_PORT, "POST", route, Some(&credentials.token), &body)?;
+    let response = verified_project_request(ENGINE_PORT, credentials, route, &body)?;
     response
         .get("model_id")
         .and_then(Value::as_str)
@@ -335,11 +486,12 @@ pub async fn project_host_step(
     }
     let credentials = app.state::<ProjectHostState>().credentials()?;
     tauri::async_runtime::spawn_blocking(move || {
-        // Verify before showing any path grants, and again immediately before
-        // each privileged request. An external health string grants nothing.
+        // Verify before showing path grants. Each privileged call then proves
+        // its own connection before sending credentials or a native path.
         if !verify_engine(ENGINE_PORT, &credentials)? {
             return Err("Project folders are not enabled in this engine.".into());
         }
+        let mut staged_model = None;
         let (route, body) = match step {
             HostProjectStep::OpenProject {} => {
                 let Some(path) = native_path(
@@ -400,36 +552,13 @@ pub async fn project_host_step(
                     }
                     body["model_id"] = json!(model_id);
                 } else if let Some(text) = from.model_text {
-                    if text.trim().is_empty() || text.len() > MAX_MODEL_TEXT {
-                        return Err("The imported model is empty or too large.".into());
-                    }
-                    let Some(file) = native_path(
-                        app.dialog()
-                            .file()
-                            .set_title("Save imported model YAML")
-                            .set_file_name("imported-model.yaml")
-                            .add_filter("YAML model", &["yaml", "yml"])
-                            .blocking_save_file(),
-                    )?
-                    else {
-                        return Ok(None);
-                    };
-                    // Never overwrite an existing source or follow a symlink.
-                    let mut output = OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .mode(0o600)
-                        .open(&file)
-                        .map_err(|_| "Choose a new YAML filename; existing files are preserved.")?;
-                    output
-                        .write_all(text.as_bytes())
-                        .and_then(|()| output.sync_all())
-                        .map_err(|_| "The imported model could not be saved.")?;
+                    let staged = StagedModel::new(&text)?;
                     body["model_id"] = json!(project_call(
                         &credentials,
                         "/workspace/host/open-file",
-                        json!({"path":file})
+                        json!({"path":staged.path})
                     )?);
+                    staged_model = Some(staged);
                 }
                 if let Some(name) = from.name {
                     body["name"] = json!(name);
@@ -437,7 +566,9 @@ pub async fn project_host_step(
                 ("/workspace/host/create-project", body)
             }
         };
-        project_call(&credentials, route, body).map(Some)
+        let result = project_call(&credentials, route, body).map(Some);
+        drop(staged_model);
+        result
     })
     .await
     .map_err(|_| "The project operation did not finish.".to_string())?
@@ -556,5 +687,196 @@ mod tests {
         assert!(serde_json::from_value::<HostProjectStep>(json!({"kind":"create-project","from":{"source_file":"example.yaml","reviewer_id":"sponsor"}})).is_err());
         assert!(valid_model_id(&format!("project:{}", "a".repeat(32))));
         assert!(!valid_model_id("../../unopened.yaml"));
+    }
+    fn test_credentials() -> HostCredentials {
+        HostCredentials {
+            token: "test-only-token".into(),
+            identity: "test-only-identity".into(),
+        }
+    }
+
+    fn read_test_request(socket: &mut TcpStream) -> String {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            bytes.push(byte[0]);
+            assert!(bytes.len() < 8192);
+        }
+        let headers = String::from_utf8(bytes.clone()).unwrap();
+        if let Some(length) = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+        {
+            let mut body = vec![0; length.trim().parse::<usize>().unwrap()];
+            socket.read_exact(&mut body).unwrap();
+            bytes.extend(body);
+        }
+        String::from_utf8(bytes).unwrap()
+    }
+
+    fn proof_response(request: &str) -> String {
+        let challenge = request
+            .split("challenge=")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap();
+        assert!(!request.contains("Authorization"));
+        assert!(!request.contains("test-only-token"));
+        assert!(!request.contains("/private/source.yaml"));
+        assert!(request.contains("X-Tmodel-Project: 1"));
+        let mut mac = Hmac::<Sha256>::new_from_slice(test_credentials().token.as_bytes()).unwrap();
+        mac.update(PROOF_DOMAIN);
+        mac.update(challenge.as_bytes());
+        let proof: String = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let body = json!({"challenge":challenge,"proof":proof}).to_string();
+        format!(
+            "HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn native_project_grant_uses_the_socket_that_proved_its_session() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let probe = read_test_request(&mut socket);
+            socket.write_all(proof_response(&probe).as_bytes()).unwrap();
+            let request = read_test_request(&mut socket);
+            assert!(request.starts_with("POST /workspace/host/open-file "));
+            assert!(request.contains("Authorization: Bearer test-only-token\r\n"));
+            assert!(request.ends_with(r#"{"path":"/private/source.yaml"}"#));
+            socket
+                .write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+        });
+        assert_eq!(
+            verified_project_request(
+                port,
+                &test_credentials(),
+                "/workspace/host/open-file",
+                &json!({"path":"/private/source.yaml"})
+            )
+            .unwrap(),
+            json!({})
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn native_project_grant_refuses_invalid_proof_or_ambiguous_framing_without_secrets() {
+        use std::net::TcpListener;
+        for case in [
+            "bad-proof",
+            "closed",
+            "duplicate-length",
+            "transfer-encoding",
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let probe = read_test_request(&mut socket);
+                let valid = proof_response(&probe);
+                let response = match case {
+                    "bad-proof" => {
+                        let (headers, body) = valid.split_once("\r\n\r\n").unwrap();
+                        let mut answer: Value = serde_json::from_str(body).unwrap();
+                        answer["proof"] = json!("0".repeat(64));
+                        format!("{headers}\r\n\r\n{answer}")
+                    }
+                    "closed" => valid.replace("keep-alive", "close"),
+                    "duplicate-length" => {
+                        valid.replace("Connection:", "Content-Length: 0\r\nConnection:")
+                    }
+                    _ => valid.replace("Connection:", "Transfer-Encoding: chunked\r\nConnection:"),
+                };
+                socket.write_all(response.as_bytes()).unwrap();
+                let mut rest = Vec::new();
+                // A framing rejection may close the socket with unread response bytes.
+                let _ = socket.read_to_end(&mut rest);
+                assert!(rest.is_empty(), "secrets sent before verification: {case}");
+            });
+            assert!(verified_project_request(
+                port,
+                &test_credentials(),
+                "/workspace/host/open-file",
+                &json!({"path":"/private/source.yaml"})
+            )
+            .is_err());
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn lost_verified_project_connection_is_never_replaced() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let probe = read_test_request(&mut socket);
+            socket.write_all(proof_response(&probe).as_bytes()).unwrap();
+            // The proven peer disappears before answering the privileged operation.
+            drop(socket);
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_millis(300);
+            while Instant::now() < deadline {
+                assert!(listener.accept().is_err(), "must not reconnect after proof");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        assert!(verified_project_request(
+            port,
+            &test_credentials(),
+            "/workspace/host/open-file",
+            &json!({"path":"/private/source.yaml"})
+        )
+        .is_err());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn imported_yaml_staging_is_private_separate_and_cleaned_on_return() {
+        use std::os::unix::fs::PermissionsExt;
+        let project =
+            std::env::temp_dir().join(format!("tmodel-project-{}", random_hex(16).unwrap()));
+        fs::create_dir(&project).unwrap();
+        let text = "# original bytes\ncomponents: []\n";
+        let (source, directory);
+        {
+            let staged = StagedModel::new(text).unwrap();
+            source = staged.path.clone();
+            directory = staged.directory.clone();
+            assert!(!source.starts_with(&project));
+            assert_eq!(fs::read_dir(&project).unwrap().count(), 0);
+            assert_eq!(fs::read_to_string(&source).unwrap(), text);
+            assert_eq!(
+                fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::metadata(&source).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            // A project-creation failure takes the same Drop path as success.
+        }
+        assert!(!source.exists() && !directory.exists());
+        assert!(project.is_dir());
+        assert!(StagedModel::new(" ").is_err());
+        fs::remove_dir(project).unwrap();
     }
 }

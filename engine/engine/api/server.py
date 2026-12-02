@@ -355,9 +355,13 @@ class EngineHandler(BaseHTTPRequestHandler):
                 if set(query) != {"challenge"} or len(query["challenge"]) != 1:
                     raise ReviewError("validation_error", "Provide exactly one host challenge.")
                 answer = proof(query["challenge"][0])
-                keep_alive = self.headers.get("X-Tmodel-Import") == "1" and self.import_enabled
+                keep_alive = (
+                    self.headers.get("X-Tmodel-Project") == "1"
+                    or self.headers.get("X-Tmodel-Import") == "1"
+                    and self.import_enabled
+                )
                 if keep_alive:
-                    # #296's native uploader sends on the socket whose engine it verified.
+                    # Native project grants and imports stay on the verified socket.
                     # Ordinary health probes keep their existing close-after-reply behavior.
                     self.connection.settimeout(30)
                     self.close_connection = False

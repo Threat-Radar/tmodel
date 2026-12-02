@@ -52,6 +52,36 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path):
     folder = tmp_path / "Packaged review project"
 
     def post(url, path, body):
+        if path.startswith("/workspace/host/"):
+            # Mirror native path grants: prove and send on this exact socket.
+            address = urllib.parse.urlsplit(url)
+            connection = HTTPConnection(address.hostname, address.port, timeout=20)
+            try:
+                challenge = os.urandom(32).hex()
+                connection.request(
+                    "GET",
+                    f"/host/health?challenge={challenge}",
+                    headers={"X-Tmodel-Project": "1"},
+                )
+                verified = connection.getresponse()
+                assert verified.status == 200
+                assert verified.getheader("Connection") == "keep-alive"
+                expected = hmac.new(
+                    token.encode(), b"tmodel-host-session-v1:" + challenge.encode(), hashlib.sha256
+                ).hexdigest()
+                assert json.load(verified) == {"challenge": challenge, "proof": expected}
+                verified_socket = connection.sock
+                connection.request(
+                    "POST",
+                    path,
+                    json.dumps(body),
+                    {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                )
+                assert connection.sock is verified_socket
+                response = connection.getresponse()
+                return response.status, json.load(response)
+            finally:
+                connection.close()
         request = urllib.request.Request(
             url + path,
             data=json.dumps(body).encode(),

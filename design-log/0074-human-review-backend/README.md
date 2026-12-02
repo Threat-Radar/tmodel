@@ -330,3 +330,55 @@ stress check of the three malformed-framing cases also passes with 422 and no
 saved revision. The review HTTP suite passes on Python 3.13; Ruff lint/format and
 whitespace checks pass. Fresh hosted CI must validate the correction; the failed
 run is not described as green.
+
+
+## Review corrections (2026-12-01)
+
+The user authorized addressing the four findings in the review of `fee5bfe`.
+
+- Keep a revision-tagged `review_targets` inventory independent of effective
+  graph/path/risk outputs. Canonical Assertion-only relationships remain exact
+  selectable review targets after a negative human verdict, without restoring
+  their contribution to effective risk. Correction uses the original route and
+  Assertion IDs; unrelated shared-path threats remain isolated. The #295 interface
+  needs to consume this additive inventory instead of only effective risk routes.
+  This backend update does not alter the separate frontend branch.
+- Native project path grants now prove the engine and submit the privileged
+  request on one TCP connection. Require a fresh valid MAC, bounded unambiguous
+  framing and explicit keep-alive before disclosing credentials or a path. Never
+  reconnect after proof or retry a privileged payload. Project proof keep-alive
+  works independently of the import flag; browser Origin/host checks remain.
+- Review history compares each Review ID with the preceding revision. Repeated
+  accepted/rejected/accepted transitions are preserved even when content repeats;
+  unchanged review records on rating-only saves are not duplicated.
+- Imported YAML uses a private temporary source outside the selected project
+  folder. Its exact bytes are handed to the workspace, and only the owned staging
+  file/directory are cleaned on return. Remove the second Save dialog that could
+  populate the otherwise empty new project folder.
+
+Regression tests reproduce the two review-service failures before the fixes.
+Additional checks cover correction through a production YAML save/restart/reopen,
+shared-route isolation, verified native transport, invalid proof/framing without
+credential disclosure, refusal to reconnect after proof, private staging and
+cleanup. The native reviewer independently reported a successful combined-app
+rehearsal; these changes do not claim a new automated native picker click-through.
+No AI proposal persistence, sponsor-only canonical acceptance or risk formula
+change is included. New changes remain local until a separately authorized push.
+
+Validation of the review corrections:
+
+- Full Python 3.13 engine suite: **1,709 passed, 19 skipped**.
+- Focused Python 3.11 service/HTTP/workspace checks: **85 passed**.
+- Production workspace integration with pinned LinkML: **19 passed**. The first
+  concurrent run timed out on two source-file opens while the full suite and
+  standalone build ran; the complete subsequent run passes without changing
+  timeouts or validation rules.
+- Rebuilt standalone engine, all smoke checks and **9 packaged tests passed**.
+  Host path-grant calls in the packaged regression now prove the engine and send
+  their credentials/payload on that exact verified socket.
+- **13 native tests**, formatting and Clippy with warnings denied passed.
+- The debug macOS app builds; strict signature and bundled-notice checks pass.
+  This is a backend-branch build, not a new combined frontend/native UI rehearsal.
+- Ruff lint/format, architecture validation (**30 documents, 0 errors**) and
+  authored whitespace checks pass. No frontend source or published preview input
+  changed. Hosted CI must run on the new head after authorization to push.

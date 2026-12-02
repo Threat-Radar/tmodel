@@ -368,3 +368,65 @@ def test_native_import_uses_the_socket_verified_by_the_host_proof(enabled, probe
             assert imported["counts"]["components"] == 17
         finally:
             connection.close()
+
+
+def test_assertion_only_review_correction_survives_save_and_reopen(tmp_path, source):
+    document = yaml.safe_load(source.read_text())
+    del document["attack_paths"][0]["realizes_threat"]
+    document["assertions"][0]["assertion_status"] = "accepted"
+    document["parties"].append({"id": IDENTITY, "party_kind": "person", "name": "Test reviewer"})
+    document["reviews"] = [
+        {
+            "id": "review:fixture",
+            "reviews": "assertion:example-path",
+            "reviewer": IDENTITY,
+            "review_status": "accepted",
+            "justification": "Synthetic reversible decision.",
+        }
+    ]
+    source.write_text(yaml.safe_dump(document, sort_keys=False))
+    original = source.read_bytes()
+    folder = tmp_path / "Correctable route"
+    with running() as url:
+        model_id = project(url, folder, source)
+        selected = selection(url, model_id)
+        payload = changes(selected, "rejected")
+        payload.pop("feasibility")
+        payload.pop("impacts")
+        payload["reviews"][0] = {
+            "assertion_id": "assertion:example-path",
+            "review_id": "review:fixture",
+            "verdict": "rejected",
+            "rationale": "Synthetic reversible decision.",
+        }
+        status, _, rejected = call(url, "/reviews/changes", "POST", payload)
+        assert status == 200, rejected
+        assert rejected["risk"]["assessments"][0]["routes"] == []
+        assert not rejected["review_targets"]["routes"][0]["effective"]
+    with running() as url:
+        status, _, opened = call(url, "/workspace/host/open-project", "POST", {"path": str(folder)})
+        assert status == 200 and opened["model_id"] == model_id
+        selected["revision"] = "v002"
+        status, _, context = call(url, "/reviews/context", "POST", selected)
+        assert status == 200 and context["permitted_actions"]["correct_own_review"], context
+        assert "review_target_not_effective" in context["problems"]
+        payload["expected_revision"] = "v002"
+        payload["reviews"][0]["verdict"] = "accepted"
+        status, _, restored = call(url, "/reviews/changes", "POST", payload)
+        assert status == 200, restored
+        assert restored["risk"]["assessments"][0]["routes"]
+        selected["revision"] = "v003"
+        status, _, context = call(url, "/reviews/context", "POST", selected)
+        assert status == 200, context
+        assert [
+            (item["revision"], item["review"]["review_status"]) for item in context["history"]
+        ] == [
+            ("v001", "accepted"),
+            ("v002", "rejected"),
+            ("v003", "accepted"),
+        ]
+        status, _, previous = call(
+            url, "/reviews/refresh", "POST", {**selected, "revision": "v002"}
+        )
+        assert status == 200 and previous == rejected
+        assert (folder / "original.yaml").read_bytes() == source.read_bytes() == original

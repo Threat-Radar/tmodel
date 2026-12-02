@@ -451,6 +451,32 @@
         ],
         "file": "local:one"
       },
+      "review_targets": {
+        "model_id": "local:one",
+        "revision": "r2",
+        "routes": [
+          {
+            "threat_id": "threat:t",
+            "route": {
+              "id": "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf",
+              "steps": [
+                "step:a"
+              ],
+              "goal_step": "step:a",
+              "authored_path": "path:a",
+              "rating_paths": [
+                "path:a"
+              ],
+              "feasibility": "high",
+              "problems": []
+            },
+            "effective": true,
+            "assertion_ids": [
+              "assertion:path"
+            ]
+          }
+        ]
+      },
       "risk": {
         "model_id": "local:one",
         "revision": "r2",
