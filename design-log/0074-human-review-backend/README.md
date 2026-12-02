@@ -382,3 +382,26 @@ Validation of the review corrections:
 - Ruff lint/format, architecture validation (**30 documents, 0 errors**) and
   authored whitespace checks pass. No frontend source or published preview input
   changed. Hosted CI must run on the new head after authorization to push.
+
+
+## Feasibility owner isolation after re-review (2026-12-02)
+
+The user requested fixing and pushing the new feasibility-scope finding. The
+broader review graph could bind a rejected Assertion-only path to a route with
+identical steps and incorrectly treat it as a writable feasibility owner, even
+though it was effective only for another threat. Added regressions that fail on
+the previous head, then separated those responsibilities:
+
+- Exact Assertion correction targets still come from the authored inventory.
+- Displayed feasibility, `rating_paths`, context AttackPaths and write permissions
+  come only from the selected threat's effective route.
+- A fully inactive review target retains its exact correction context but has
+  no feasibility owners/value and cannot accept feasibility updates.
+- An out-of-scope rating in a combined review/rating save fails before any write.
+  Legitimate updates to threat A preserve threat B's persisted rating and risk.
+
+The service regression covers two threats with identical steps, a rejected link,
+standalone/combined rating requests, unchanged revisions on rejection, valid own
+ratings and subsequent correction. A real YAML/HTTP test checks atomic rejection,
+legitimate saving and exact reopening with the other threat's rating unchanged.
+No new schema, risk formula or proposal acceptance policy is introduced.

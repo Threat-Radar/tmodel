@@ -574,6 +574,21 @@ def test_rejected_assertion_only_shared_route_remains_correctable_without_affect
     context = service.get_review_context({**selected, "revision": ws.current}, PRINCIPAL)
     assert context["permitted_actions"]["correct_own_review"]
     assert "review_target_not_effective" in context["problems"]
+    assert not context["permitted_actions"]["save_feasibility"]
+    assert context["attack_paths"] == []
+    assert context["route"]["rating_paths"] == []
+    assert context["route"]["feasibility"] is None
+    unchanged = deepcopy(ws.versions)
+    with pytest.raises(ReviewError, match="unambiguous authored path"):
+        service.save_ratings(
+            {
+                **{k: v for k, v in selected.items() if k != "revision"},
+                "expected_revision": ws.current,
+                "feasibility": [{"attack_path_id": "path:a", "rating": "high"}],
+            },
+            PRINCIPAL,
+        )
+    assert ws.versions == unchanged
     restored = service.submit_review(
         {
             **{k: v for k, v in selected.items() if k != "revision"},
@@ -588,3 +603,91 @@ def test_rejected_assertion_only_shared_route_remains_correctable_without_affect
         ]["safety"]
         == 3
     )
+
+
+def overlapping_review_model():
+    """A rejected link shares A's steps, but its path is effective only for B."""
+    document = review_model()
+    document["attack_paths"].append(
+        {
+            **document["attack_paths"][0],
+            "id": "path:b",
+            "realizes_threat": "threat:other",
+        }
+    )
+    document["threat_instances"].append({"id": "threat:other", "realizes_damage": "damage:d"})
+    document["risk_scores"].append(
+        {
+            **deepcopy(document["risk_scores"][0]),
+            "id": "risk:other",
+            "threat": "threat:other",
+            "attack_paths": ["path:b"],
+            "impact": {"safety": "major"},
+        }
+    )
+    document["assertions"].append(
+        {
+            **document["assertions"][0],
+            "id": "assertion:rejected-link",
+            "subject": "path:b",
+            "assertion_status": "accepted",
+        }
+    )
+    document["reviews"] = [
+        {
+            "id": "review:rejected-link",
+            "reviews": "assertion:rejected-link",
+            "reviewer": PRINCIPAL.party_id,
+            "review_status": "rejected",
+            "justification": "Synthetic rejected relationship.",
+        }
+    ]
+    return document
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_review_inventory_cannot_grant_another_threats_feasibility_owner(combined):
+    ws = MemoryWorkspace(overlapping_review_model())
+    service = ReviewService(ws)
+    selected = request(ws)
+    context = service.get_review_context(selected, PRINCIPAL)
+    assert context["route"]["rating_paths"] == ["path:a"]
+    assert [path["id"] for path in context["attack_paths"]] == ["path:a"]
+    assert {a["id"] for a in context["assertions"]} == {"assertion:path", "assertion:rejected-link"}
+    before = deepcopy(ws.versions)
+    payload = {
+        **request(ws, True),
+        "feasibility": [{"attack_path_id": "path:b", "rating": "medium"}],
+    }
+    if combined:
+        payload["reviews"] = [review()]
+    with pytest.raises(ReviewError, match="unambiguous authored path"):
+        service.save_model_changes(payload, PRINCIPAL)
+    assert ws.current == "r1" and ws.versions == before
+    views = service.refresh_model(selected, PRINCIPAL)
+    target = next(t for t in views["review_targets"]["routes"] if t["threat_id"] == "threat:t")
+    assert target["route"]["rating_paths"] == ["path:a"]
+    valid = service.save_ratings(
+        {**request(ws, True), "feasibility": [{"attack_path_id": "path:a", "rating": "high"}]},
+        PRINCIPAL,
+    )
+    assert ws.versions[ws.current]["attack_paths"][1]["attack_feasibility"] == "low"
+    other = next(item for item in valid["risk"]["assessments"] if item["threat"] == "threat:other")
+    assert other["derived_risk"]["safety"] == 2
+    corrected = service.submit_review(
+        {
+            **request(ws, True),
+            "reviews": [
+                {
+                    "assertion_id": "assertion:rejected-link",
+                    "review_id": "review:rejected-link",
+                    "verdict": "accepted",
+                    "rationale": "Synthetic correction.",
+                }
+            ],
+        },
+        PRINCIPAL,
+    )
+    target = next(t for t in corrected["review_targets"]["routes"] if t["threat_id"] == "threat:t")
+    assert target["route"]["rating_paths"] == ["path:a", "path:b"]
+    assert ws.versions[ws.current]["attack_paths"][1]["attack_feasibility"] == "low"

@@ -145,8 +145,8 @@ class ReviewService:
         }
         inventory = []
         for threat in review_graph.threats():
-            effective_ids = {
-                route["id"]
+            effective_routes = {
+                route["id"]: route
                 for route in (
                     rated_routes(effective, threat, feasibility)
                     if threat in effective.threats()
@@ -168,8 +168,16 @@ class ReviewService:
                 inventory.append(
                     {
                         "threat_id": threat,
-                        "route": route,
-                        "effective": route["id"] in effective_ids,
+                        # Review-only owners identify exact Assertions, never
+                        # grant feasibility writes or supply displayed ratings.
+                        "route": effective_routes.get(route["id"])
+                        or {
+                            **route,
+                            "rating_paths": [],
+                            "feasibility": None,
+                            "problems": ["review_target_not_effective"],
+                        },
+                        "effective": route["id"] in effective_routes,
                         "assertion_ids": [assertion["id"] for assertion in assertions],
                     }
                 )
@@ -333,7 +341,9 @@ class ReviewService:
                     and any(review.get("reviewer") == principal.party_id for review in reviews),
                     "accept_proposal": False,
                 },
-                "problems": ([] if owners else ["route_specific_path_required"])
+                "problems": (
+                    ["route_specific_path_required"] if selected["effective"] and not owners else []
+                )
                 + ([] if selected["effective"] else ["review_target_not_effective"]),
             }
         )

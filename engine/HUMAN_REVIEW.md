@@ -156,8 +156,13 @@ included. The initial YAML is in the same directory.
 ### Exact review targets and permitted corrections
 
 Context resolves a computed route to all unambiguous authored `rating_paths`.
-It offers exact Assertions for those paths' `realizes_threat` relationship to the
-selected threat, plus Assertions whose subject is that threat. It returns the
+Feasibility owners, their displayed values and write permissions come strictly
+from that threat's effective route. The broader review inventory supplies exact
+Assertions for correction, including rejected canonical links, but never adds
+feasibility owners. A review-only inactive route has no `rating_paths`, no
+feasibility value and no feasibility-save permission. It still offers exact
+Assertions for the authored paths' `realizes_threat` relationship to the selected
+threat, plus Assertions whose subject is that threat. It returns the
 whole Assertion so the UI can show subject, predicate and object before a verdict.
 The client must select an Assertion ID, never just a displayed route label.
 

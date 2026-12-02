@@ -430,3 +430,96 @@ def test_assertion_only_review_correction_survives_save_and_reopen(tmp_path, sou
         )
         assert status == 200 and previous == rejected
         assert (folder / "original.yaml").read_bytes() == source.read_bytes() == original
+
+
+def test_overlapping_review_targets_cannot_change_another_threats_saved_rating(tmp_path, source):
+    document = yaml.safe_load(source.read_text())
+    original_path = document["attack_paths"][0]
+    original_threat = original_path["realizes_threat"]
+    document["attack_paths"].append(
+        {
+            **deepcopy(original_path),
+            "id": "attack-path:other",
+            "realizes_threat": "threat-instance:other",
+        }
+    )
+    document["threat_instances"].append(
+        {
+            **deepcopy(document["threat_instances"][0]),
+            "id": "threat-instance:other",
+        }
+    )
+    document["risk_scores"].append(
+        {
+            **deepcopy(document["risk_scores"][0]),
+            "id": "risk-score:other",
+            "threat": "threat-instance:other",
+            "attack_paths": ["attack-path:other"],
+            "impact": {"safety": "major"},
+        }
+    )
+    document["assertions"].append(
+        {
+            **deepcopy(document["assertions"][0]),
+            "id": "assertion:rejected-link",
+            "subject": "attack-path:other",
+            "object": original_threat,
+            "assertion_status": "accepted",
+        }
+    )
+    document["parties"].append({"id": IDENTITY, "party_kind": "person", "name": "Test reviewer"})
+    document["reviews"] = [
+        {
+            "id": "review:rejected-link",
+            "reviews": "assertion:rejected-link",
+            "reviewer": IDENTITY,
+            "review_status": "rejected",
+            "justification": "Synthetic rejected relationship.",
+        }
+    ]
+    source.write_text(yaml.safe_dump(document, sort_keys=False))
+    original = source.read_bytes()
+    folder = tmp_path / "Isolated ratings"
+    with running() as url:
+        model_id = project(url, folder, source)
+        selected = selection(url, model_id)
+        status, _, before = call(url, "/reviews/refresh", "POST", selected)
+        assert status == 200, before
+        target = next(
+            t for t in before["review_targets"]["routes"] if t["threat_id"] == original_threat
+        )
+        assert target["route"]["rating_paths"] == [original_path["id"]]
+        untouched = snapshot(folder)
+        payload = changes(selected)
+        payload["feasibility"] = [{"attack_path_id": "attack-path:other", "rating": "medium"}]
+        status, _, error = call(url, "/reviews/changes", "POST", payload)
+        assert status == 422 and error["error"]["code"] == "validation_error", error
+        assert snapshot(folder) == untouched
+        payload["feasibility"] = [{"attack_path_id": original_path["id"], "rating": "high"}]
+        status, _, saved = call(url, "/reviews/changes", "POST", payload)
+        assert status == 200 and saved["revision"] == "v002", saved
+    with running() as url:
+        status, _, opened = call(url, "/workspace/host/open-project", "POST", {"path": str(folder)})
+        assert status == 200 and opened["model_id"] == model_id
+        selected["revision"] = "v002"
+        status, _, reopened = call(url, "/reviews/refresh", "POST", selected)
+        assert status == 200 and reopened == saved
+        other = next(
+            a for a in reopened["risk"]["assessments"] if a["threat"] == "threat-instance:other"
+        )
+        assert other["derived_risk"]["safety"] == 2
+        status, _, context = call(
+            url,
+            "/reviews/context",
+            "POST",
+            {
+                **selected,
+                "threat_id": "threat-instance:other",
+                "route_id": other["routes"][0]["id"],
+            },
+        )
+        assert status == 200, context
+        assert (
+            context["attack_paths"][0]["attack_feasibility"] == original_path["attack_feasibility"]
+        )
+        assert (folder / "original.yaml").read_bytes() == source.read_bytes() == original
