@@ -4,7 +4,7 @@ id: DL-0085
 title: "CWE pin follow-ups: a newer release linked from either record, and the decision list and ADR-0014 brought up to date (#279)"
 type: process
 status: draft
-version: "0.3.0"
+version: "0.3.1"
 date: "2026-11-29"
 updated: "2026-12-01"
 record: DL-0085
@@ -218,6 +218,18 @@ which needs `TMODEL_CWE_FULL`). The engine suite with Python 3.13 and no pyoxigr
 passed, 16 skipped, with the two store test files failing for want of pyoxigraph as before.
 `ruff check` and `ruff format --check` with ruff 0.17.6.
 
+## kriishnaa-18's re-review of `b6c079a` (2026-12-02)
+
+kriishnaa-18 found the predecessor, relationship and documentation findings resolved, and
+one more: a release record whose URL `urlparse` cannot read but which names a CWE List file
+(`https://[bad/data/xml/cwec_v4.22.xml.zip`) was passed over as no release, so 4.21 was
+served without a word, whether the record was linked to the line or not. `release_version`
+now refuses such a record, naming it, so the engine and the build stop with that reason. A
+record whose URL cannot be read and names no CWE List file is still no release, as before.
+Two test cases (the record linked to the line, and not) fail on `b6c079a`; the unreadable
+URL that names no release still passes on both. `tests/test_load_cwe.py`: 109 passed, 1
+skipped.
+
 ## What a human accepted
 
 - Clovier, 2026-11-29: "yes start on those" (#279, with ADR-0014's CAPEC line). The code
@@ -227,6 +239,8 @@ passed, 16 skipped, with the two store test files failing for want of pyoxigraph
 - Clovier, 2026-12-01: "check where i stand, review what needs to be reviewed, then apply
   the fixes, commit, push and open pr", after kriishnaa-18's re-review of `905948d`. Also
   Claude Code's draft until the review accepts it.
+- Clovier, 2026-12-01: "commit and push 307", after kriishnaa-18's re-review of `b6c079a`.
+  Also Claude Code's draft until the review accepts it.
 
 ## What was rejected, and why
 

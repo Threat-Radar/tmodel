@@ -556,11 +556,19 @@ CWE_FILE = re.compile(r"cwec_v([0-9]+(?:\.[0-9]+)+)(?![0-9])")
 def release_version(record: LibraryRecord) -> tuple[int, ...] | None:
     """The CWE List release `record` pins, read from the name of the file its content.url
     names: (4, 21) for cwec_v4.21.xml.zip, (4, 19, 1) for cwec_v4.19.1.xml.zip, so a patch
-    release is newer than the release it patches. None when it pins no CWE List file, or
-    its URL cannot be read at all."""
+    release is newer than the release it patches. None when it pins no CWE List file, as
+    for a URL that cannot be read and names none. Raises CweError for a URL that cannot be
+    read but names a CWE List file: it could be a newer release, and passing it over would
+    serve an older one without a word (kriishnaa-18's re-review of b6c079a)."""
+    url = record.content.url or ""
     try:
-        name = bundled_name(record.content.url or "")
-    except ValueError:  # urlparse refuses a malformed URL, such as an unclosed "[" host
+        name = bundled_name(url)
+    except ValueError as exc:  # urlparse refuses a malformed URL, such as an unclosed "["
+        if CWE_FILE.search(url):
+            raise CweError(
+                f"the library's {record.id} record names a CWE List file in a URL that "
+                f"cannot be read ({url}), so the CWE release it serves cannot be known"
+            ) from exc
         return None
     match = CWE_FILE.match(name)
     return tuple(int(n) for n in match[1].split(".")) if match else None

@@ -837,7 +837,7 @@ def test_a_line_behind_cwe_that_is_one_chain_is_not_refused(tmp_path):
         ("engine/tests/fixtures/cwe/cwec_v4.20-sample.xml", (4, 20)),
         ("https://cwe.mitre.org/data/xml/cwec_v4.xml.zip", None),
         ("https://capec.mitre.org/data/xml/capec_v3.9.xml", None),
-        ("https://[bad/cwec_v4.21.xml.zip", None),  # urlparse refuses it: no release, no error
+        ("https://[bad/report.pdf", None),  # urlparse refuses it, and it names no release
     ],
 )
 def test_a_release_keeps_every_number_of_its_version(tmp_path, url, version):
@@ -874,6 +874,21 @@ def test_a_record_whose_url_cannot_be_read_is_not_a_release(tmp_path):
     _add_release(tmp_path / "lib", "odd", None)
     _pinning(tmp_path / "lib", "odd", "https://[bad/report.pdf")
     assert cwe.served_record(load_library(tmp_path / "lib", strict=False)).id == "cwe"
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_release_whose_url_cannot_be_read_is_refused(tmp_path, linked):
+    # kriishnaa-18's re-review of b6c079a: a 4.22 record whose URL urlparse refuses was
+    # passed over as no release, so 4.21 was served without a word, linked or not.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _pinning(tmp_path / "lib", "cwe-4-21", _release("4.21"))
+    _add_release(tmp_path / "lib", "cwe-4-22", "cwe-4-21" if linked else None)
+    _pinning(tmp_path / "lib", "cwe-4-22", "https://[bad/data/xml/cwec_v4.22.xml.zip")
+    with pytest.raises(
+        cwe.CweError, match="cwe-4-22 record names a CWE List file in a URL that cannot be read"
+    ):
+        cwe.served_record(load_library(tmp_path / "lib", strict=False))
 
 
 # --- fields newer releases add ---------------------------------------------------------
