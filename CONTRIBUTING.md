@@ -250,9 +250,12 @@ inputs; they are separate from the reference library and a user's working store.
 The sidecar also bundles the reference library's records from the `library/`
 submodule (each `record.yaml`, `summary.md` and old version, not distilled source
 text), so the Library tab works in the installed app; `bin/build-engine` stops if
-the submodule is not checked out (#259). It also downloads the CWE release the
-library pins and bundles it (ADR-0014), so building needs the network unless
-`TMODEL_CWE_CATALOG` names a copy whose SHA-256 matches the pin.
+the submodule is not checked out (#259). It also downloads the CWE and CAPEC
+releases the library pins and bundles them (ADR-0014). `TMODEL_CWE_CATALOG` and
+`TMODEL_CAPEC_CATALOG`, naming copies whose SHA-256 matches their pins, replace
+those two downloads only: the build still installs the engine's Python packages
+into a new environment, so it needs the network (or a package index pip is set to
+use).
 
 **Run it:**
 

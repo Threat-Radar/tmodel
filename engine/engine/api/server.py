@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from engine import core
 from engine.api import import_route
+from engine.api.reviews import ERROR_STATUS, MAX_BODY, OPERATIONS, ReviewAPI
+from engine.review_workspace import ReviewError
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47811
@@ -119,6 +121,7 @@ class _ClientGone(Exception):
 
 class EngineHandler(BaseHTTPRequestHandler):
     server_version = "tmodel-engine"
+    review_api: ReviewAPI | None = None
     # The Import New Product route (#287) runs only when the host enables it.
     import_enabled: bool = False
 
@@ -140,6 +143,8 @@ class EngineHandler(BaseHTTPRequestHandler):
         app's origins whether or not the route is enabled, so that the app reads the
         POST's `not_enabled` rather than a failed request."""
         headers = PREFLIGHT_HEADERS.get(self.path)
+        if self.path in OPERATIONS and self.review_api is not None:
+            headers = "Authorization, Content-Type"
         origin = allowed_origin(self.headers.get("Origin"))
         if headers is None or origin is None or not self._local_host():
             self._send_json(
@@ -155,6 +160,9 @@ class EngineHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:  # noqa: N802 (http.server naming)
+        if self.path in OPERATIONS:
+            self._post_review()
+            return
         try:
             if not self._local_host() or self.headers.get("Origin") not in (None, *ALLOWED_ORIGINS):
                 raise import_route.ImportRouteError(
@@ -170,6 +178,59 @@ class EngineHandler(BaseHTTPRequestHandler):
         except Exception:  # never drop the connection, and never send a path or a traceback
             self._send_json(
                 500, {"error": {"code": "internal_error", "message": "The import failed."}}
+            )
+
+    def _post_review(self) -> None:
+        try:
+            if not self._local_host() or self.headers.get("Origin") not in (None, *ALLOWED_ORIGINS):
+                raise ReviewError("permission_denied", "Forbidden host or origin.")
+            if self.path not in OPERATIONS:
+                self._send_json(
+                    404, {"error": {"code": "not_found", "message": "Unknown operation."}}
+                )
+                return
+            if self.review_api is None:
+                raise ReviewError(
+                    "workspace_failure", "Editable review sessions are not configured."
+                )
+            principal = self.review_api.authenticate(self.headers.get("Authorization", ""))
+            if self.headers.get_content_type() != "application/json":
+                raise ReviewError("validation_error", "Content-Type must be application/json.")
+            lengths = self.headers.get_all("Content-Length", [])
+            if (
+                self.headers.get("Transfer-Encoding") is not None
+                or len(lengths) != 1
+                or len(lengths[0]) > 6
+                or not lengths[0].isascii()
+                or not lengths[0].isdigit()
+                or not 0 < int(lengths[0])
+            ):
+                raise ReviewError(
+                    "validation_error", "Provide a JSON body of at most 262144 bytes."
+                )
+            self.connection.settimeout(5)
+            length = int(lengths[0])
+            if length > MAX_BODY:
+                # Drain only a bounded, modest oversize after authentication.
+                # Closing with unread bytes can reset the TCP connection before
+                # the frontend receives the structured validation error.
+                if length <= 2 * MAX_BODY:
+                    try:
+                        self.rfile.read(length)
+                    except OSError:
+                        pass
+                raise ReviewError(
+                    "validation_error", "Provide a JSON body of at most 262144 bytes."
+                )
+            body = self.rfile.read(int(lengths[0]))
+            if len(body) != int(lengths[0]):
+                raise ReviewError("validation_error", "Incomplete request body.")
+            self._send_json(200, self.review_api.dispatch(self.path, principal, body))
+        except ReviewError as exc:
+            self._send_json(ERROR_STATUS.get(exc.code, 503), exc.to_dict())
+        except Exception:
+            self._send_json(
+                500, {"error": {"code": "internal_error", "message": "Review operation failed."}}
             )
 
     def _post_import(self) -> dict[str, Any]:
@@ -255,14 +316,17 @@ class EngineHandler(BaseHTTPRequestHandler):
             self.connection.settimeout(seconds)  # for sending the answer
         return b"".join(chunks)
 
-    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def _send_json(self, status: int, payload: dict[str, Any], *, keep_alive: bool = False) -> None:
         try:
             body = json.dumps(payload).encode("utf-8")
         except (TypeError, ValueError):
             status, body = 500, b'{"error": "internal error: response not serialisable"}'
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        if keep_alive:
+            self.send_header("Connection", "keep-alive")
         origin = allowed_origin(self.headers.get("Origin"))
         if origin is not None:
             self.send_header("Access-Control-Allow-Origin", origin)
@@ -277,12 +341,40 @@ class EngineHandler(BaseHTTPRequestHandler):
             return
         try:
             url = urlsplit(self.path)
+            if url.path == "/host/health":
+                proof = getattr(self.review_api, "host_proof", None)
+                if self.headers.get("Origin") is not None:
+                    raise ReviewError(
+                        "permission_denied", "Only the desktop host can verify its session."
+                    )
+                if proof is None:
+                    raise ReviewError(
+                        "workspace_failure", "Desktop project sessions are not configured."
+                    )
+                query = parse_qs(url.query, keep_blank_values=True)
+                if set(query) != {"challenge"} or len(query["challenge"]) != 1:
+                    raise ReviewError("validation_error", "Provide exactly one host challenge.")
+                answer = proof(query["challenge"][0])
+                keep_alive = (
+                    self.headers.get("X-Tmodel-Project") == "1"
+                    or self.headers.get("X-Tmodel-Import") == "1"
+                    and self.import_enabled
+                )
+                if keep_alive:
+                    # Native project grants and imports stay on the verified socket.
+                    # Ordinary health probes keep their existing close-after-reply behavior.
+                    self.connection.settimeout(30)
+                    self.close_connection = False
+                self._send_json(200, answer, keep_alive=keep_alive)
+                return
             route = ROUTES.get(url.path)
             if route is None:
                 self._send_json(404, {"error": "not found", "path": self.path})
                 return
             query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
             status, payload = 200, route(query)
+        except ReviewError as exc:
+            status, payload = ERROR_STATUS.get(exc.code, 503), exc.to_dict()
         except ValueError as exc:
             status, payload = 400, {"error": str(exc)}
         except core.Unavailable as exc:
@@ -296,7 +388,11 @@ class EngineHandler(BaseHTTPRequestHandler):
 
 
 def make_server(
-    host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, *, import_enabled: bool = False
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    *,
+    import_enabled: bool = False,
+    review_api: ReviewAPI | None = None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) the server. Raises ValueError for non-loopback hosts.
     `import_enabled` turns on the Import New Product route (#287)."""
@@ -305,7 +401,11 @@ def make_server(
             f"refusing to bind non-loopback host {host!r}: the engine API is local-only"
         )
     # Per-server handler class: enabling the route on one server must not enable another.
-    handler = type("ConfiguredEngineHandler", (EngineHandler,), {"import_enabled": import_enabled})
+    handler = type(
+        "ConfiguredEngineHandler",
+        (EngineHandler,),
+        {"import_enabled": import_enabled, "review_api": review_api},
+    )
     return ThreadingHTTPServer((host, port), handler)
 
 
@@ -327,37 +427,81 @@ def _shutdown_when_stdin_closes(httpd: ThreadingHTTPServer) -> None:
     threading.Thread(target=watch, name="stdin-watch", daemon=True).start()
 
 
+def make_desktop_server(
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    *,
+    host_token: str | None = None,
+    import_enabled: bool = False,
+    reviewer_identity: str | None = None,
+    review_api: ReviewAPI | None = None,
+) -> ThreadingHTTPServer:
+    """Configure the actual workspace and native reviewer on one loopback server.
+
+    No token means read-only startup. A token alone enables workspace operations;
+    only the trusted host's OS-bound identity enables the review session as well.
+    Validate the configuration before binding, never leaving a partial server.
+    """
+    from engine.api.host_reviews import HostReviewAPI
+    from engine.api.workspace import check_host_token, install_workspace_routes
+    from engine.model_workspace import ProjectWorkspace
+
+    projects = None
+    if host_token is not None:
+        check_host_token(host_token)
+        projects = ProjectWorkspace()
+    if reviewer_identity is not None:
+        if projects is None or review_api is not None:
+            raise ValueError("A native reviewer requires one configured project workspace.")
+        try:
+            review_api = HostReviewAPI(
+                projects, host_token, reviewer_identity, list_models=projects.list_models
+            )
+        except ReviewError as exc:
+            raise ValueError(exc.message) from exc
+    httpd = make_server(host, port, review_api=review_api, import_enabled=import_enabled)
+    install_workspace_routes(httpd, projects, host_token)
+    return httpd
+
+
 def serve(
     host: str = DEFAULT_HOST,
     port: int | None = None,
     exit_with_parent: bool = False,
     *,
-    import_enabled: bool = False,
     host_token: str | None = None,
+    import_enabled: bool = False,
+    reviewer_identity: str | None = None,
+    review_api: ReviewAPI | None = None,
+    ai_enabled: bool = False,
 ) -> None:
-    """Serve until stopped. With `import_enabled`, the app's Import New Product route
-    answers (#287). With `host_token`, the host's secret, the host can open and create
-    threat model project folders (#288); without it the /workspace/* routes answer "not
-    enabled" and write nothing. The workspace routes wrap the import route's handler and
-    pass every other path on to it, so the two work together."""
-    from engine.api.workspace import check_host_token, install_workspace_routes
-    from engine.model_workspace import ProjectWorkspace
+    """Run one desktop API; workspace, review, import and AI remain opt-in."""
+    from engine.api.ai_routes import AiService, install_ai_routes
 
     if port is None:
         port = int(os.environ.get("TMODEL_ENGINE_PORT", DEFAULT_PORT))
-    projects = None
-    if host_token is not None:
-        check_host_token(host_token)  # before binding, so a bad secret fails fast
-        projects = ProjectWorkspace()
-    httpd = make_server(host, port, import_enabled=import_enabled)
-    install_workspace_routes(httpd, projects, host_token)
+    ai = AiService() if ai_enabled else None  # validate AI settings before binding
+    httpd = make_desktop_server(
+        host,
+        port,
+        host_token=host_token,
+        import_enabled=import_enabled,
+        reviewer_identity=reviewer_identity,
+        review_api=review_api,
+    )
+    install_ai_routes(httpd, ai)
     bound_host, bound_port = httpd.server_address[:2]
     print(
         f"tmodel-engine {core.version()['version']} listening on http://{bound_host}:{bound_port}",
         flush=True,
     )
-    if projects is not None:
+    if host_token is not None:
         print("project folders: on, for callers with the host token (#288)", flush=True)
+    if ai is not None:
+        print(
+            f"AI proposals: on, with {ai.llm.model} through Ollama at {ai.llm.url} (#302)",
+            flush=True,
+        )
     if exit_with_parent:
         _shutdown_when_stdin_closes(httpd)
     try:
