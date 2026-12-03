@@ -37,7 +37,8 @@ PINNED_CWE = {
 }
 
 
-def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path):
+@pytest.mark.parametrize("create_first", [False, True])
+def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path, create_first):
     # The packaging runner has only pytest. Keep this black-box client independent
     # of the engine, YAML, LinkML and source-suite helpers, just like its other tests.
     token = "test-only-packaged-review-token-" + "x" * 32
@@ -49,6 +50,10 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path):
     source.write_bytes(
         (Path(__file__).parents[1] / "examples/model-workspace/workspace-example.yaml").read_bytes()
     )
+    if create_first:
+        text = source.read_text()
+        assert text.count("\nrisk_scores:\n") == 1
+        source.write_text(text.split("\nrisk_scores:\n", 1)[0] + "\n")
     folder = tmp_path / "Packaged review project"
 
     def post(url, path, body):
@@ -216,15 +221,42 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path):
                 }
             ],
         }
+        if create_first:
+            del payload["impacts"]
+            payload["create_risk_score"] = {
+                "damage_scenario_id": "damage-scenario:example",
+                "stakeholder_id": "party:example-reviewer",
+                "values": {"safety": "severe"},
+            }
+            status, context = post(
+                url,
+                "/reviews/context",
+                {
+                    **selected,
+                    "threat_id": payload["threat_id"],
+                    "route_id": payload["route_id"],
+                },
+            )
+            assert status == 200 and context["permitted_actions"]["create_risk_score"], context
         status, saved = post(url, "/reviews/changes", payload)
         assert status == 200 and saved["revision"] == "v002", saved
+        if create_first:
+            assert saved["created_risk_score_id"].startswith("risk-score:")
+            assert saved["risk"]["assessments"][0]["derived_risk"] == {
+                "safety": 5,
+                "financial": None,
+                "operational": None,
+                "privacy": None,
+            }
         assert post(url, "/reviews/changes", payload)[0] == 409
 
     with launched() as url:
         status, opened = post(url, "/workspace/host/open-project", {"path": str(folder)})
         assert status == 200 and opened["model_id"] == model_id
         status, refreshed = post(url, "/reviews/refresh", {**selected, "revision": "v002"})
-        assert status == 200 and refreshed == saved
+        assert status == 200 and refreshed == {
+            key: value for key, value in saved.items() if key != "created_risk_score_id"
+        }
         assert (folder / "original.yaml").read_bytes() == source.read_bytes()
 
 

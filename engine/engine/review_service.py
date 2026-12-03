@@ -17,6 +17,7 @@ from engine.core import model_summary
 from engine.graph import AttackGraph, GraphError
 from engine.model_graph import project_model_graph
 from engine.paths import enumerate_paths
+from engine.relationships import effective_edges
 from engine.review import assertion_review_state
 from engine.review_workspace import ModelRevision, ReviewError, ReviewPrincipal, ReviewWorkspace
 from engine.risk import CATEGORIES, FEASIBILITIES, assess_document
@@ -29,6 +30,7 @@ SAVE_FIELDS = BASE_FIELDS - {"revision"} | {
     "feasibility",
     "impacts",
     "description",
+    "create_risk_score",
 }
 SEVERITIES = {"negligible", "moderate", "major", "severe"}
 
@@ -276,6 +278,32 @@ class ReviewService:
             **self._tag(views, snapshot.model_id, snapshot.revision),
         }
 
+    @staticmethod
+    def _score_creation_context(doc: Mapping[str, Any], threat: str) -> dict[str, Any]:
+        damages = _records(doc, "damage_scenarios")
+        linked = {
+            edge.target
+            for edge in effective_edges(doc, project_model_graph(doc))
+            if edge.source == threat
+            and edge.relationship_type == "realizes_damage"
+            and edge.target in damages
+        }
+        problems = []
+        if any(score.get("threat") == threat for score in doc.get("risk_scores") or []):
+            problems.append("risk_score_already_exists")
+        if not linked:
+            problems.append("damage_scenario_required")
+        return {
+            "damage_scenarios": [deepcopy(damages[key]) for key in sorted(linked)],
+            # Parties are explicit reporting-context choices, not inferred owners.
+            "stakeholders": [
+                {key: party[key] for key in ("id", "name", "party_kind") if key in party}
+                for party in doc.get("parties") or []
+            ],
+            "stakeholder_optional": True,
+            "problems": problems,
+        }
+
     def get_review_context(
         self,
         request: Mapping[str, Any],
@@ -309,6 +337,7 @@ class ReviewService:
             previous = current
         owners = selected["owners"]
         actions = principal.actions if snapshot.editable else frozenset({"read"})
+        creation = self._score_creation_context(doc, selected["threat"])
         return _json_safe(
             {
                 "model_id": snapshot.model_id,
@@ -329,7 +358,9 @@ class ReviewService:
                     if score.get("threat") == selected["threat"]
                 ],
                 "calculated_risk": risk,
+                "risk_score_creation": creation,
                 "permitted_actions": {
+                    "create_risk_score": "rate" in actions and not creation["problems"],
                     "submit_review": "review" in actions and bool(assertions),
                     "save_feasibility": "rate" in actions and bool(owners),
                     "save_impacts": "rate" in actions
@@ -364,7 +395,13 @@ class ReviewService:
                 if not isinstance(value, list) or len(value) > 100:
                     _invalid(name, "Expected a list of at most 100 updates.")
                 updates[name] = value
-            if not any(updates.values()):
+            creating = "create_risk_score" in request
+            if creating and updates["impacts"]:
+                _invalid(
+                    "impacts",
+                    "Use creation values for the first score, not an existing-score update.",
+                )
+            if not any(updates.values()) and not creating:
                 _invalid("request", "Provide at least one review or rating update.")
             description = request.get("description")
             if description is not None:
@@ -373,6 +410,11 @@ class ReviewService:
             if description is not None and commit_version is None:
                 raise ReviewError(
                     "workspace_failure", "This workspace cannot save version descriptions."
+                )
+            created_score_id = None
+            if creating:
+                created_score_id = self._create_risk_score(
+                    doc, selected, request["create_risk_score"], principal
                 )
             if principal.party_id not in _records(doc, "parties"):
                 parties = doc.setdefault("parties", [])
@@ -416,13 +458,14 @@ class ReviewService:
         return {
             "model_id": snapshot.model_id,
             "revision": revision,
+            **({"created_risk_score_id": created_score_id} if created_score_id else {}),
             **self._tag(views, snapshot.model_id, revision),
         }
 
     def submit_review(
         self, request: Mapping[str, Any], principal: ReviewPrincipal
     ) -> dict[str, Any]:
-        if set(request) & {"feasibility", "impacts"}:
+        if set(request) & {"feasibility", "impacts", "create_risk_score"}:
             _invalid("request", "Use saveModelChanges for a combined save.")
         return self.save_model_changes(request, principal)
 
@@ -487,6 +530,57 @@ class ReviewService:
                 record["description"] = annotation
 
     @staticmethod
+    def _impact_values(value: Any) -> Mapping[str, Any]:
+        values = _object(value, set(CATEGORIES), "values")
+        if not values:
+            _invalid("values", "Provide at least one impact category.")
+        for category, rating in values.items():
+            if rating is not None and (not isinstance(rating, str) or rating not in SEVERITIES):
+                _invalid(
+                    f"values.{category}", "Expected negligible, moderate, major, severe or null."
+                )
+        return values
+
+    @classmethod
+    def _create_risk_score(cls, doc, selected, update, principal):
+        if "rate" not in principal.actions:
+            raise ReviewError("permission_denied", "This session cannot create risk assessments.")
+        _object(update, {"damage_scenario_id", "stakeholder_id", "values"}, "create_risk_score")
+        context = cls._score_creation_context(doc, selected["threat"])
+        if "risk_score_already_exists" in context["problems"]:
+            _invalid(
+                "create_risk_score", "This threat already has a RiskScore; update its exact ID."
+            )
+        damage = _text(update.get("damage_scenario_id"), "damage_scenario_id", 256)
+        if damage not in {record["id"] for record in context["damage_scenarios"]}:
+            _invalid("damage_scenario_id", "Select a damage scenario linked to this threat.")
+        if "stakeholder_id" not in update:
+            _invalid(
+                "stakeholder_id", "Choose a model Party explicitly, or null for no stakeholder."
+            )
+        stakeholder = update["stakeholder_id"]
+        if stakeholder is not None and (
+            not isinstance(stakeholder, str)
+            or stakeholder not in {record["id"] for record in context["stakeholders"]}
+        ):
+            _invalid("stakeholder_id", "Select a Party in this model, or null for no stakeholder.")
+        values = cls._impact_values(update.get("values"))
+        if not any(value is not None for value in values.values()):
+            _invalid("values", "Provide at least one human impact rating to create a RiskScore.")
+        score = {
+            "id": f"risk-score:{uuid4()}",
+            "threat": selected["threat"],
+            "damage_scenario": damage,
+            "impact": dict(values),
+        }
+        if stakeholder is not None:
+            score["for_stakeholder"] = stakeholder
+        if doc.get("risk_scores") is None:
+            doc["risk_scores"] = []
+        doc["risk_scores"].append(score)
+        return score["id"]
+
+    @staticmethod
     def _rating_updates(doc, selected, updates, principal):
         if "rate" not in principal.actions:
             raise ReviewError("permission_denied", "This session cannot change ratings.")
@@ -527,13 +621,5 @@ class ReviewService:
                     "risk_score_id", "RiskScore, threat, damage and stakeholder must match exactly."
                 )
             seen.add(score_id)
-            values = _object(update.get("values"), set(CATEGORIES), "values")
-            if not values:
-                _invalid("values", "Provide at least one impact category.")
-            for category, value in values.items():
-                if value is not None and (not isinstance(value, str) or value not in SEVERITIES):
-                    _invalid(
-                        f"values.{category}",
-                        "Expected negligible, moderate, major, severe or null.",
-                    )
+            values = ReviewService._impact_values(update.get("values"))
             score["impact"] = {**(score.get("impact") or {}), **values}

@@ -306,3 +306,98 @@ Importing parts and vulnerabilities does not create threats, authored routes or
 risk ratings. This integration does not add AI proposal persistence: the AI
 backend must coordinate authenticated, revision-checked saving through the same
 workspace without dropping existing records or automatically accepting proposals.
+
+## First human RiskScore — #310 contract
+
+The existing impact update requires an exact existing RiskScore ID. A threat
+with no score can instead use the additive `create_risk_score` operation below
+through `/reviews/ratings` or the atomic `/reviews/changes` save. This is a
+proposed frontend handoff for #305; it does not implement its creation form.
+
+### Context and permissions
+
+`getReviewContext` additionally returns:
+
+- `permitted_actions.create_risk_score`: true only for an editable model, a
+  verified human with `rate` permission, no existing RiskScore for the selected
+  threat, and at least one effective `realizes_damage` link.
+- `risk_score_creation.damage_scenarios`: the existing DamageScenario records
+  effectively linked to this threat. Direct authored links follow the existing
+  engine rules; an Assertion-only link must satisfy the same review rules used
+  by the risk engine. An unrelated model damage record is not a valid choice.
+- `risk_score_creation.stakeholders`: existing model Parties, with their `id`,
+  optional `name` and `party_kind`. These are reporting-context choices for the
+  human, not a claim that every Party owns the damaged assets.
+- `risk_score_creation.stakeholder_optional`: true. The request must explicitly
+  name one of those Parties or send null. The reviewer is never selected by
+  default; a native Party provisioned by this same save is not yet an option.
+- `risk_score_creation.problems`: `risk_score_already_exists` or
+  `damage_scenario_required` when those preconditions are unsatisfied. Read-only
+  models and principals without rating permission cannot create even when this
+  list is empty.
+
+Existing `save_impacts` remains false until a score exists. Existing clients
+continue parsing their known fields; the frontend must explicitly read the new
+permission and context before offering creation. A rejected review-only route
+can still receive threat-scoped human impact input; it gains no feasibility
+owners or effective attack paths, and absent routes keep calculated risk unknown.
+
+### Request and result
+
+Use the ordinary selection, explicit matrix and expected revision:
+
+```json
+{
+  "model_id": "project:<opened model id>",
+  "expected_revision": "v001",
+  "matrix": "annex-h-table-h8",
+  "threat_id": "threat:example",
+  "route_id": "route:<from review_targets>",
+  "create_risk_score": {
+    "damage_scenario_id": "damage:example",
+    "stakeholder_id": null,
+    "values": {"safety": "severe", "privacy": "major"}
+  }
+}
+```
+
+The creation object accepts only those three fields. At least one supported
+category must have a non-null human rating. Other categories may be omitted or
+explicitly null and remain unresolved. Values use the existing severity enum.
+No client-chosen score ID, threat, route list, aggregate feasibility, mitigation
+status or derived risk is accepted in this object.
+
+A successful save adds `created_risk_score_id` to the normal saved-revision
+response. Every graph/report/path/risk view describes that saved revision.
+Fetch its review context to retrieve the persisted score and ordinary update
+permissions. Refresh and reopen return revision views as before; the creation
+ID is an operation result, not additional revision metadata.
+
+Creation can be combined with reviews and permitted route feasibility changes
+in one `/reviews/changes` request. Do not combine it with `impacts` updates;
+put the initial values in the creation object. `/reviews/submit` does not accept
+creation. For later edits, use the existing `impacts` array with the returned
+score ID and exact saved damage/stakeholder scope.
+
+This endpoint creates only the first assessment for a threat. If any RiskScore
+already exists for that threat, creation fails with `validation_error`; it does
+not add another scenario/stakeholder scope or silently update a matching record.
+Those broader authoring operations remain outside this narrowly scoped API.
+Concurrent/stale saves use the existing compare-and-save: at most one commits,
+and an old-revision retry returns `revision_conflict` without adding a duplicate.
+
+The new RiskScore stores only the chosen threat, damage, optional stakeholder
+and human impact inputs. It does not freeze the selected route into
+`attack_paths`: the existing calculator still considers every effective route
+of the threat. Feasibility remains on authored AttackPaths. No mitigation status,
+historical aggregate risk or review/approval is invented. Missing mitigation
+status remains an explicit incomplete peer input even when some risk categories
+can be calculated. Previous reviews, scores and machine provenance are preserved.
+
+Executable synthetic handoff:
+[`examples/human-review/first-risk-score-contract.json`](examples/human-review/first-risk-score-contract.json),
+from [`first-risk-score.yaml`](examples/human-review/first-risk-score.yaml).
+The examples show initial permission/context, a combined save, the new ID,
+partial S/F/O/P results, subsequent update permissions and a stale retry.
+Coordinate this additive contract with the frontend owner before integrating
+production controls; no external agreement is inferred by generating these mocks.

@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import contract from "../../../engine/examples/human-review/contract.json";
 import revisions from "./fixtures/human-review-revisions.json";
+import firstScore from "../../../engine/examples/human-review/first-risk-score-contract.json";
 import { buildModelReport } from "./model-report";
 import {
   parseReviewContext,
@@ -26,10 +27,31 @@ describe("review contract (#289 examples)", () => {
     expect(context.route.rating_paths).toEqual(["path:a"]);
     expect(context.assertions.map((assertion) => [assertion.subject, assertion.predicate, assertion.object]))
       .toEqual([["path:a", "realizes_threat", "threat:t"]]);
-    expect(context.permitted_actions).toEqual(contract.context.response.permitted_actions);
+    const actions = contract.context.response.permitted_actions;
+    // The backend may add capabilities before their forms ship. Verify all
+    // existing permissions without requiring this client to adopt a new one.
+    expect(context.permitted_actions).toEqual({
+      submit_review: actions.submit_review,
+      save_feasibility: actions.save_feasibility,
+      save_impacts: actions.save_impacts,
+      correct_own_review: actions.correct_own_review,
+      accept_proposal: actions.accept_proposal,
+    });
     expect(context.risk_scores[0].impact.privacy).toBe("negligible");
     expect(context.calculated_risk.assessments[0].derived_risk).toEqual({ safety: 3, financial: 2, operational: 2, privacy: 1 });
     expect(REVIEW_MATRIX).toBe(contextRequest.matrix);
+  });
+
+  it("keeps the existing client compatible with first-score context and saved views", () => {
+    const before = parseReviewContext(firstScore.context_before.response, firstScore.context_before.request);
+    expect(before.risk_scores).toEqual([]);
+    expect(before.permitted_actions.save_impacts).toBe(false);
+    expect(firstScore.context_before.response.permitted_actions.create_risk_score).toBe(true);
+    const views = parseRevisionViews(firstScore.save.response, { model_id: "local:one", notRevision: "r1" });
+    expect(views.risk.assessments[0].derived_risk).toEqual({ safety: 4, privacy: 3, financial: null, operational: null });
+    const after = parseReviewContext(firstScore.context_after.response, firstScore.context_after.request);
+    expect(after.permitted_actions.save_impacts).toBe(true);
+    expect(after.risk_scores[0].id).toBe(firstScore.save.response.created_risk_score_id);
   });
 
   it("refuses a context for another revision, route or threat, or without permitted actions", () => {
