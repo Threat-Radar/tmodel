@@ -17,14 +17,19 @@ read-only. It refuses to run on `main`, so the decision lands as a pull request.
 Either way, a rewritten model must read back as the model the decision makes, and hold
 together, before anything is written. Then the proposal leaves the proposals file and
 goes to the model's decision log, spec/vectors/proposals/<model stem>.decided.yaml, with
-who decided, when and why.
+who decided, when and why. If any of those files cannot be written, all of them are left
+as they were; in the rare case one cannot even be put back, the error names it and the
+copy that holds its earlier text. No decision starts while a file that one which did not
+finish left is beside them, and the refusal says what to do with it.
 """
 
 from __future__ import annotations
 
 import copy
+import errno
 import os
 import re
+import secrets
 import subprocess
 from collections.abc import Mapping
 from datetime import date
@@ -42,11 +47,11 @@ PROTECTED_BRANCHES = ("main", "master")
 
 
 class AcceptError(ValueError):
-    """The decision was refused; nothing was written."""
+    """The decision was refused, and nothing was written; or, rarely, a file could not
+    even be put back, which the message names with the copy of its earlier text."""
 
 
-def decided_path(model: Path) -> Path:
-    return model.parent / "proposals" / f"{model.stem}.decided.yaml"
+decided_path = P.decided_path  # the model's decision log
 
 
 def current_branch(where: Path) -> str | None:
@@ -296,6 +301,16 @@ def decide(
             raise AcceptError(
                 f"on branch {branch}: decide in a branch and open a pull request (PROC-0002)"
             )
+    try:  # whichever files this decision writes (the review of #293's fixes)
+        left = P.unfinished_decision(model)
+        advice = P.what_to_do(model, *left) if left else None
+    except OSError as exc:
+        raise AcceptError(
+            f"could not look beside {model.name}'s files for a decision that did not finish "
+            f"({exc.strerror or exc}); nothing was changed"
+        ) from exc
+    if advice:
+        raise AcceptError(f"{advice}, then decide again; nothing was changed")
     text = model.read_text(encoding="utf-8")
     try:
         doc = yaml.safe_load(text) or {}
@@ -414,35 +429,129 @@ def decide(
 
 def _write_all(files: list[tuple[Path, str | None]]) -> None:
     """Write each (path, text), or remove the file where the text is None, so that a file
-    that cannot be written leaves all of them as they were (the review of #293's fixes: the
-    model was updated, then the decision log failed). Every text goes to a temporary file
-    beside its target first; only then do they take the targets' places."""
-    staged: list[tuple[Path, Path | None]] = []
+    that cannot be written leaves all of them as they were (kriishnaa-18's reviews of
+    #293's fixes: the model was updated and the proposal dropped, and then the decision
+    log failed, first while being written, then while taking its place).
+
+    A target that is a link or a folder is refused first. Then, before any target
+    changes, each text goes to a new file beside its target and each target there is kept
+    under a second name beside it (`P.new_file_beside`, `_keep`). Then the texts take
+    their targets' places, and if one cannot, or the command is interrupted, the targets
+    already changed are put back as they were."""
+    for path, _text in files:
+        if path.is_symlink() or path.is_dir():
+            kind = "a link" if path.is_symlink() else "a folder"
+            raise AcceptError(f"{path.name} is {kind}, where a file goes; nothing was changed")
+    staged: list[tuple[Path, Path | None, Path | None]] = []  # target, new text, old text
+    made: list[Path] = []  # the working files made here
+    doing = "write the files"
     try:
         for path, text in files:
-            if text is None:
-                staged.append((path, None))
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_name(f".{path.name}.accept-tmp")
-            temporary.write_text(text, encoding="utf-8")
-            staged.append((path, temporary))
-    except OSError as exc:
-        for _path, temporary in staged:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-        raise AcceptError(
-            f"could not write {exc.filename or 'a file'} ({exc.strerror or exc}); nothing "
-            "was changed"
-        ) from exc
+            old = new = None
+            if path.exists():
+                doing = f"copy {path.name} aside"
+                old = _keep(path, made)
+            if text is not None:
+                doing = f"write {path.name}"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                new = P.new_file_beside(path, text, "accept-new")
+                made.append(new)
+            staged.append((path, new, old))
+    except BaseException as exc:  # an interruption too, such as Ctrl-C
+        _discard(made)
+        if isinstance(exc, OSError):
+            raise AcceptError(
+                f"could not {doing} ({exc.strerror or exc}); nothing was changed"
+            ) from exc
+        raise
     try:
-        for path, temporary in staged:
-            if temporary is None:
-                path.unlink(missing_ok=True)
+        for path, new, old in staged:
+            if new is not None:
+                doing = f"write {path.name}"
+                os.replace(new, path)
+            elif old is not None:
+                doing = f"remove {path.name}"
+                path.unlink()
+    except BaseException as exc:
+        # What changed is read from the folder, so an interruption just after a change
+        # cannot hide it: a new file is gone once it has taken its place.
+        changed = [
+            (path, old)
+            for path, new, old in staged
+            if (new is not None and not os.path.lexists(new))
+            or (new is None and old is not None and not os.path.lexists(path))
+        ]
+        stuck = _put_back(changed)
+        _discard(made, keep={o for _p, o in stuck})
+        what = (
+            f"could not {doing} ({exc.strerror or exc})"
+            if isinstance(exc, OSError)
+            else f"interrupted while trying to {doing}"
+        )
+        if stuck:
+            left = "; ".join(
+                f"{p.name}, whose earlier text is in {o.name}"
+                if o is not None
+                else f"{p.name}, which was not there before"
+                for p, o in stuck
+            )
+            raise AcceptError(f"{what}, and could not put back {left}") from exc
+        if isinstance(exc, OSError):
+            raise AcceptError(f"{what}; nothing was changed") from exc
+        raise
+    _discard(made)
+
+
+def _keep(path: Path, made: list[Path]) -> Path:
+    """A second name beside `path` for the file there now, `.<name>.accept-old-<random>`, so
+    a failed decision can put it back as it was: a hard link, or on a volume without them
+    a copy with its mode. The copy is written whole to the disk as
+    `.<name>.accept-copy-<random>` and only then renamed, so a decision killed part way
+    never leaves a cut-short copy under the name that says to put it back (the review of
+    #293's fixes). Each is recorded in `made` before it exists."""
+    copy = None
+    for _ in range(16):
+        old = path.with_name(f".{path.name}.accept-old-{secrets.token_hex(6)}")
+        if copy is None:
+            try:
+                os.link(path, old)
+            except FileExistsError:
+                continue
+            except OSError:  # a volume without hard links
+                copy = P.new_file_beside(path, path.read_bytes(), "accept-copy")
+                made.append(copy)
             else:
-                os.replace(temporary, path)
-    except OSError as exc:
-        raise AcceptError(
-            f"could not finish writing ({exc.strerror or exc}): check the model, its "
-            "proposals and its decision log"
-        ) from exc
+                made.append(old)
+                return old
+        if os.path.lexists(old):
+            continue
+        made.append(old)
+        os.rename(copy, old)
+        return old
+    raise FileExistsError(errno.EEXIST, "no free name for a copy", str(path.parent))
+
+
+def _put_back(changed: list[tuple[Path, Path | None]]) -> list[tuple[Path, Path | None]]:
+    """Return each changed target to its earlier text, or remove it where there was none,
+    the last changed first. Returns the targets that could not be returned."""
+    stuck = []
+    for path, old in reversed(changed):
+        try:
+            if old is not None:
+                os.replace(old, path)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            stuck.append((path, old))
+    return stuck
+
+
+def _discard(made: list[Path], keep: set[Path | None] | None = None) -> None:
+    """Remove the working files made here, but those in `keep`. One that cannot be removed
+    stays: by then the decision is done, or undone."""
+    for working in made:
+        if working not in (keep or set()):
+            try:
+                working.unlink(missing_ok=True)
+            except OSError:
+                pass

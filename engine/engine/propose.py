@@ -36,8 +36,12 @@ and GET /sdl list its entries, so the app shows them with the review-status UI.
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import json
+import os
+import secrets
+import stat
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -123,6 +127,56 @@ def proposals_path(model: Path) -> Path:
     return model.parent / "proposals" / f"{model.stem}.proposals.yaml"
 
 
+def decided_path(model: Path) -> Path:
+    """The model's decision log, which `tmodel accept` writes."""
+    return model.parent / "proposals" / f"{model.stem}.decided.yaml"
+
+
+def unfinished_decision(model: Path) -> tuple[Path, Path] | None:
+    """The first working file that a `tmodel accept` which did not finish left beside the
+    model, its proposals file or its decision log (`.<name>.accept-*`), with the file it
+    is beside; or None. The next decision and the next proposal stop while one is there,
+    whichever files they write: a copy may hold the only earlier text of the file beside
+    it, and a link there must not be written through (the reviews of #293's fixes).
+    Raises OSError when a folder cannot be read."""
+    for path in (model, proposals_path(model), decided_path(model)):
+        prefix = f".{path.name}.accept-"
+        try:
+            left = sorted(name for name in os.listdir(path.parent) if name.startswith(prefix))
+        except FileNotFoundError:
+            continue
+        if left:
+            return path, path.with_name(left[0])
+    return None
+
+
+def what_to_do(model: Path, path: Path, left: Path) -> str:
+    """What the working file `left`, beside `path`, holds, and what the sponsor does with
+    it. Done as it says, one at a time, these return the three files to where that
+    decision left them: all as before it, or, if the decision log records it, all as
+    decided. A copy of the earlier text is named `.accept-old-` only once it is whole,
+    so one with that name can always be put back."""
+    where = f"{left.name} is beside {path.name}"
+    if left.is_symlink() or not left.is_file():
+        return f"{where}, where a decision keeps its working files, but is not one: move it away"
+    by = "left by a decision that did not finish"
+    if left.name.startswith(f".{path.name}.accept-new-"):
+        return f"{where}, {by}: text that never took {path.name}'s place. Delete it"
+    if left.name.startswith(f".{path.name}.accept-copy-"):
+        made = "made before any file changed"
+        return f"{where}, {by}: an unfinished copy of {path.name}, {made}. Delete it"
+    if not left.name.startswith(f".{path.name}.accept-old"):
+        return f"{where}, {by}. Move it away or delete it"
+    if path.is_file() and not path.is_symlink() and left.read_bytes() == path.read_bytes():
+        return f"{where}, {by}: a copy of {path.name} with the same text. Delete it"
+    log = decided_path(model).name
+    return (
+        f"{where}, {by}: {path.name}'s text from before that decision. If {log} records "
+        f"the decision, delete the copy; if not, rename the copy to {path.name}, replacing "
+        "that file"
+    )
+
+
 def read_yaml(path: Path) -> Any:
     """A YAML file's document. Raises ProposalError, not a traceback, for text that is not
     YAML, such as merge-conflict markers left in it (the review of #293's fixes), or for a
@@ -163,13 +217,72 @@ def proposals_text(model: Path, proposals: list[Mapping[str, Any]]) -> str | Non
 
 
 def write_proposals(model: Path, proposals: list[Mapping[str, Any]]) -> None:
+    """Write the model's proposals file, or remove it when there are none. The text goes to
+    a new file beside it, which then takes its place, so a write that stops part way, as on
+    a full disk, leaves the pending proposals as they were (the review of #293's fixes:
+    the file was emptied, then written in place)."""
     path = proposals_path(model)
     text = proposals_text(model, proposals)
-    if text is None:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    if path.is_symlink():
+        raise ProposalError(f"{path.name} is a link, where a file goes; nothing was written")
+    try:
+        if text is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = new_file_beside(path, text, "propose-new")
+        try:
+            os.replace(new, path)
+        except OSError:
+            new.unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        doing = "remove" if text is None else "write"
+        raise ProposalError(
+            f"could not {doing} {path.name} ({exc.strerror or exc}); the pending proposals "
+            "are as they were"
+        ) from exc
+
+
+def new_file_beside(path: Path, text: str | bytes, kind: str) -> Path:
+    """A new file beside `path` holding `text`, to take its place: `.<name>.<kind>-<random>`,
+    made only where no file or link has that name (O_EXCL), so nothing left there is
+    written through. It has the mode of the regular file at `path`, given while it is
+    still empty, so a private model's new text is never open to others, or for a new file
+    0o666 less the umask, as `tmodel import-sbom` makes its files. If writing it fails,
+    it is removed and the error comes out."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        info = None
+    mode = info.st_mode & 0o777 if info is not None and stat.S_ISREG(info.st_mode) else None
+    for _ in range(16):
+        new = path.with_name(f".{path.name}.{kind}-{secrets.token_hex(6)}")
+        try:
+            descriptor = os.open(
+                new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else 0o600
+            )
+        except FileExistsError:
+            continue
+        try:
+            with (
+                os.fdopen(descriptor, "wb")
+                if isinstance(text, bytes)
+                else os.fdopen(descriptor, "w", encoding="utf-8")
+            ) as handle:
+                if mode is not None:
+                    os.chmod(new, mode)
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            try:
+                new.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return new
+    raise FileExistsError(errno.EEXIST, "no free name for a new file", str(path.parent))
 
 
 def _find(doc: Mapping[str, Any], collection: str, object_id: str) -> int | None:
@@ -453,6 +566,19 @@ def propose(
     """
     kind = model_kind(model)
     check_patch(patch, kind)
+    try:  # first: the model may be left part way through a decision
+        left = unfinished_decision(model)
+    except OSError as exc:
+        raise ProposalError(
+            f"could not look beside {model.name}'s files for a decision that did not finish "
+            f"({exc.strerror or exc}); nothing was written"
+        ) from exc
+    if left:  # the sponsor's to resolve: whoever proposes does not touch a model's files
+        raise ProposalError(
+            f"a `tmodel accept` on {model.name} did not finish and left {left[1].name} beside "
+            f"{left[0].name}: the sponsor deals with it first, as `tmodel accept` explains, "
+            "then propose again; nothing was written"
+        )
     doc = read_yaml(model) or {}
     if not isinstance(doc, dict):
         raise ProposalError(f"{model.name}: not a model (its top level is not a mapping)")

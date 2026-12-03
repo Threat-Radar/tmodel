@@ -2,10 +2,15 @@
 the read-only GET /proposals route, and `tmodel accept`, the sponsor's decision."""
 
 import copy
+import errno
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
+import sys
+import textwrap
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -549,6 +554,579 @@ def test_a_file_that_cannot_be_written_leaves_everything_as_it_was(vectors):
     assert P.proposals_path(vectors / THREAT).read_bytes() == proposals
     assert not A.decided_path(vectors / THREAT).exists()
     assert not list(folder.glob(".*accept-tmp"))
+
+
+OTHER = patch(
+    add={
+        "mitigations": [
+            {
+                "id": "mitigation:log-parser-errors",
+                "name": "Log XML parser errors",
+                "description": "Keep the parser's errors for review.",
+                "mitigation_status": "planned",
+            }
+        ]
+    },
+    edit=[],
+    assertions=[],
+    proposed_by="party:sec-reviewer",  # a Party the model has, so either can go first
+    rationale="A separate change: log the parser's errors.",
+)
+
+
+def _extra(n):
+    """A small patch of its own: one more planned mitigation."""
+    item = {
+        "id": f"mitigation:extra-{n}",
+        "name": f"Extra mitigation {n}",
+        "description": "A separate change.",
+        "mitigation_status": "planned",
+    }
+    return patch(
+        add={"mitigations": [item]},
+        edit=[],
+        assertions=[],
+        proposed_by="party:sec-reviewer",
+        rationale=f"Extra change {n}.",
+    )
+
+
+class _Interrupted(BaseException):
+    """Stands in for Ctrl-C (KeyboardInterrupt), which would stop pytest itself if a
+    regression let it out; the code under test treats both alike."""
+
+
+def _working_files(vectors):
+    """The temporary files and copies `tmodel accept` makes beside the files it writes."""
+    return sorted(p.name for d in (vectors, vectors / "proposals") for p in d.glob(".*.accept-*"))
+
+
+def _files(model):
+    """The three files a decision writes, as bytes, or None for one that is not there."""
+    paths = (model, P.proposals_path(model), A.decided_path(model))
+    return {p.name: p.read_bytes() if p.is_file() else None for p in paths}
+
+
+def _refusing(*refused):
+    """os.replace, but refusing to move a file onto a target: (part of the moved file's
+    name, target) pairs; an empty part refuses any file."""
+    real = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        for part, target in refused:
+            if Path(dst) == target and part in Path(src).name:
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(dst))
+        return real(src, dst, *args, **kwargs)
+
+    return replace
+
+
+@pytest.mark.parametrize("verdict", ["accepted", "rejected"])
+@pytest.mark.parametrize("before", ["one proposal", "two proposals", "a decision logged"])
+def test_a_decision_log_that_cannot_take_its_place_puts_everything_back(
+    vectors, monkeypatch, verdict, before
+):
+    # kriishnaa-18's review of 4d2a3b7: the model and the proposals were in place when the
+    # decision log could not take its place, so the model stayed changed and the proposal
+    # gone, though the command said it had failed.
+    model = vectors / THREAT
+    if before == "a decision logged":  # the log is rewritten, the model only when accepted
+        decide(vectors, THREAT, core.propose(OTHER)["proposal"]["id"], declare_sponsor="nymble")
+    pid = core.propose(PATCH)["proposal"]["id"]
+    if before == "two proposals":  # the proposals file is rewritten, not removed
+        core.propose(OTHER)
+    was = _files(model)
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", _refusing(("", A.decided_path(model))))
+        with pytest.raises(A.AcceptError, match=r"\.decided\.yaml \(Permission denied\); nothing"):
+            decide(vectors, THREAT, pid, verdict=verdict, declare_sponsor="nymble")
+    assert _files(model) == was
+    assert _working_files(vectors) == []
+    # Nothing is left in the way: the same decision then goes through.
+    out = decide(vectors, THREAT, pid, verdict=verdict, declare_sponsor="nymble")
+    assert out["verdict"] == verdict
+    assert pid not in [p["id"] for p in P.load_proposals(model)]
+    assert _working_files(vectors) == []
+
+
+@pytest.mark.parametrize("pending", [1, 2])
+def test_a_proposals_file_that_cannot_change_puts_everything_back(vectors, monkeypatch, pending):
+    # The file between the two: with one proposal pending it is removed, with two rewritten.
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    if pending == 2:
+        core.propose(OTHER)
+    target = P.proposals_path(model)
+    was = _files(model)
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self == target:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return real_unlink(self, *args, **kwargs)
+
+    doing = "remove" if pending == 1 else "write"
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", _refusing(("", target)))
+        m.setattr(Path, "unlink", unlink)
+        with pytest.raises(A.AcceptError, match=re.escape(f"could not {doing} {target.name} (")):
+            decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert _files(model) == was
+    assert _working_files(vectors) == []
+
+
+@pytest.mark.parametrize("verdict", ["accepted", "rejected"])
+def test_a_folder_where_the_decision_log_goes_is_refused_before_anything_changes(
+    vectors, monkeypatch, verdict
+):
+    # The same failure without a stand-in: on 4d2a3b7 the model and the proposals were
+    # written, and then the log could not replace the folder.
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    log = A.decided_path(model)
+    log.mkdir()
+    was = _files(model)
+    moved = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda *a, **k: moved.append(a) or real(*a, **k))
+    message = f"{log.name} is a folder, where a file goes; nothing was changed"
+    with pytest.raises(A.AcceptError, match=re.escape(message)):
+        decide(vectors, THREAT, pid, verdict=verdict, declare_sponsor="nymble")
+    assert moved == []  # refused before any file took a target's place
+    assert _files(model) == was
+    assert log.is_dir() and not any(log.iterdir())
+    assert _working_files(vectors) == []
+
+
+@pytest.mark.parametrize("which", ["proposals file", "decision log"])
+def test_a_link_where_a_file_goes_is_refused_and_left_alone(vectors, tmp_path, which):
+    # A link there was replaced by a file (the review of #293's fixes); 4d2a3b7 removed
+    # a linked proposals file's link and wrote a new one.
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    if which == "decision log":
+        decide(vectors, THREAT, core.propose(OTHER)["proposal"]["id"], declare_sponsor="nymble")
+    target = P.proposals_path(model) if which == "proposals file" else A.decided_path(model)
+    elsewhere = tmp_path / "elsewhere.yaml"
+    elsewhere.write_bytes(target.read_bytes())
+    target.unlink()
+    target.symlink_to(elsewhere)
+    was, held = _files(model), elsewhere.read_bytes()
+    message = f"{target.name} is a link, where a file goes; nothing was changed"
+    with pytest.raises(A.AcceptError, match=re.escape(message)):
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert target.is_symlink() and elsewhere.read_bytes() == held
+    assert _files(model) == was
+    assert _working_files(vectors) == []
+
+
+def test_a_link_left_at_a_working_files_name_is_not_written_through(vectors, tmp_path):
+    # 4d2a3b7 wrote to `.<model>.accept-tmp` through whatever was there, as a link a branch
+    # can carry, and then moved that link into the model's place.
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    victim = tmp_path / "victim.txt"
+    victim.write_text("not the model\n")
+    planted = vectors / f".{THREAT}.accept-tmp"
+    planted.symlink_to(victim)
+    was = _files(model)
+    message = (
+        f"{planted.name} is beside {THREAT}, where a decision keeps its working files, but is "
+        "not one: move it away, then decide again; nothing was changed"
+    )
+    with pytest.raises(A.AcceptError, match=re.escape(message)):
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert victim.read_text() == "not the model\n" and planted.is_symlink()
+    assert not model.is_symlink() and _files(model) == was
+
+
+@pytest.mark.parametrize("stopped_by", ["an error", "an interruption"])
+def test_a_file_that_cannot_be_put_back_is_named_and_its_copy_kept(
+    vectors, monkeypatch, stopped_by
+):
+    model = vectors / THREAT
+    log = A.decided_path(model)
+    pid = core.propose(PATCH)["proposal"]["id"]
+    other = core.propose(OTHER)["proposal"]["id"]
+    was = _files(model)
+    real = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        if Path(dst) == log and stopped_by == "an interruption":
+            raise _Interrupted
+        if Path(dst) == log or (Path(dst) == model and ".accept-old-" in Path(src).name):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(dst))
+        return real(src, dst, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", replace)
+        with pytest.raises(A.AcceptError) as exc:
+            decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    (kept,) = _working_files(vectors)
+    assert re.fullmatch(rf"\.{re.escape(THREAT)}\.accept-old-[0-9a-f]{{12}}", kept)
+    message = str(exc.value)
+    start = {
+        "an error": f"could not write {log.name} (Permission denied)",
+        "an interruption": f"interrupted while trying to write {log.name}",
+    }[stopped_by]
+    assert message == f"{start}, and could not put back {THREAT}, whose earlier text is in {kept}"
+    assert (vectors / kept).read_bytes() == was[THREAT]
+    now = _files(model)
+    assert now[THREAT] != was[THREAT]  # left as the decision wrote it, and said so
+    assert {k: v for k, v in now.items() if k != THREAT} == {
+        k: v for k, v in was.items() if k != THREAT
+    }
+    # The copy holds the only earlier text, so nothing goes ahead while it is there: not
+    # a decision on another proposal, not one that leaves the model alone (the review of
+    # #293's fixes: rejecting the same proposal went through), and not a new proposal.
+    advice = (
+        f"{kept} is beside {THREAT}, left by a decision that did not finish: {THREAT}'s text "
+        f"from before that decision. If {log.name} records the decision, delete the copy; if "
+        f"not, rename the copy to {THREAT}, replacing that file"
+    )
+    for proposal, verdict in ((other, "accepted"), (pid, "rejected")):
+        with pytest.raises(A.AcceptError) as exc:
+            decide(vectors, THREAT, proposal, verdict=verdict, declare_sponsor="nymble")
+        assert str(exc.value) == f"{advice}, then decide again; nothing was changed"
+    with pytest.raises(P.ProposalError) as exc:
+        core.propose(_extra(1))
+    assert str(exc.value) == (  # whoever proposes leaves the model's files to the sponsor
+        f"a `tmodel accept` on {THREAT} did not finish and left {kept} beside {THREAT}: the "
+        "sponsor deals with it first, as `tmodel accept` explains, then propose again; "
+        "nothing was written"
+    )
+    assert _files(model) == now and _working_files(vectors) == [kept]
+    # Done as it says (the log does not record the decision), everything is as it was,
+    # and the same decision then goes through.
+    os.replace(vectors / kept, model)
+    assert _files(model) == was and _working_files(vectors) == []
+    assert decide(vectors, THREAT, pid, declare_sponsor="nymble")["verdict"] == "accepted"
+    assert _working_files(vectors) == []
+
+
+@pytest.mark.parametrize(
+    "held",
+    ["text that never took its place", "an unfinished copy", "the same text", "earlier text"],
+)
+def test_each_file_a_decision_left_is_named_with_what_to_do(vectors, held):
+    model = vectors / THREAT
+    log = A.decided_path(model)
+    decide(vectors, THREAT, core.propose(OTHER)["proposal"]["id"], declare_sponsor="nymble")
+    pid = core.propose(PATCH)["proposal"]["id"]
+    props = P.proposals_path(model)
+    if held == "text that never took its place":
+        left = props.with_name(f".{props.name}.accept-new-0123456789ab")
+        left.write_text("proposals: []\n")
+        what = f"text that never took {props.name}'s place. Delete it"
+        beside = props
+    elif held == "an unfinished copy":
+        left = vectors / f".{THREAT}.accept-copy-0123456789ab"
+        left.write_bytes(model.read_bytes()[:100])
+        what = f"an unfinished copy of {THREAT}, made before any file changed. Delete it"
+        beside = model
+    elif held == "the same text":
+        left = vectors / f".{THREAT}.accept-old-0123456789ab"
+        os.link(model, left)
+        what = f"a copy of {THREAT} with the same text. Delete it"
+        beside = model
+    else:
+        left = log.with_name(f".{log.name}.accept-old-0123456789ab")
+        left.write_bytes(log.read_bytes().split(b"\n- proposal:")[0] + b"\n")
+        what = (
+            f"{log.name}'s text from before that decision. If {log.name} records the "
+            f"decision, delete the copy; if not, rename the copy to {log.name}, replacing "
+            "that file"
+        )
+        beside = log
+    advice = f"{left.name} is beside {beside.name}, left by a decision that did not finish: {what}"
+    was = _files(model)
+    with pytest.raises(A.AcceptError) as exc:
+        decide(vectors, THREAT, pid, verdict="rejected", declare_sponsor="nymble")
+    assert str(exc.value) == f"{advice}, then decide again; nothing was changed"
+    with pytest.raises(P.ProposalError) as exc:
+        core.propose(_extra(1))
+    assert str(exc.value) == (
+        f"a `tmodel accept` on {THREAT} did not finish and left {left.name} beside "
+        f"{beside.name}: the sponsor deals with it first, as `tmodel accept` explains, then "
+        "propose again; nothing was written"
+    )
+    assert _files(model) == was and left.exists()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="a file its owner cannot read"
+)
+def test_a_left_copy_that_cannot_be_read_is_a_plain_refusal(vectors):
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    left = vectors / f".{THREAT}.accept-old-0123456789ab"
+    left.write_bytes(model.read_bytes())
+    left.chmod(0)
+    try:
+        message = (
+            f"could not look beside {THREAT}'s files for a decision that did not finish "
+            "(Permission denied); nothing was changed"
+        )
+        with pytest.raises(A.AcceptError, match=re.escape(message)):
+            decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    finally:
+        left.chmod(0o600)
+
+
+@pytest.mark.parametrize(
+    "when", ["while the new files are written", "before the log moves", "just after a move"]
+)
+def test_an_interrupted_decision_puts_everything_back(vectors, monkeypatch, when):
+    # The review of #293's fixes: only an OSError put the files back, so Ctrl-C left the
+    # working files, or the files out of step.
+    model = vectors / THREAT
+    log = A.decided_path(model)
+    pid = core.propose(PATCH)["proposal"]["id"]
+    core.propose(OTHER)
+    was = _files(model)
+    real_new, real_replace = P.new_file_beside, os.replace
+
+    def new_file_beside(path, text, kind):
+        if path == log:
+            raise _Interrupted
+        return real_new(path, text, kind)
+
+    def replace(src, dst, *args, **kwargs):
+        moving = "accept-new" in Path(src).name  # the decision's move, not a put-back
+        if moving and when == "before the log moves" and Path(dst) == log:
+            raise _Interrupted
+        real_replace(src, dst, *args, **kwargs)
+        if moving and when == "just after a move" and Path(dst) == P.proposals_path(model):
+            raise _Interrupted  # after the file took its place, before it is noted
+
+    with monkeypatch.context() as m:
+        if when == "while the new files are written":
+            m.setattr(P, "new_file_beside", new_file_beside)
+        else:
+            m.setattr(os, "replace", replace)
+        with pytest.raises(_Interrupted):
+            decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert _files(model) == was
+    assert _working_files(vectors) == []
+    assert decide(vectors, THREAT, pid, declare_sponsor="nymble")["verdict"] == "accepted"
+
+
+def test_a_new_files_text_is_never_more_open_than_the_file_it_replaces(vectors, monkeypatch):
+    # The review of #293's fixes: the new file took its mode only after its text was
+    # written, so a private model's new text was readable by all for a moment.
+    model = vectors / THREAT
+    decide(vectors, THREAT, core.propose(OTHER)["proposal"]["id"], declare_sponsor="nymble")
+    pid = core.propose(PATCH)["proposal"]["id"]
+    core.propose(_extra(1))  # so the proposals file is rewritten, not removed
+    for path in (model, P.proposals_path(model), A.decided_path(model)):
+        path.chmod(0o600)
+    modes = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: modes.append(os.fstat(fd).st_mode) or real(fd))
+    umask = os.umask(0o022)
+    try:
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+        core.propose(_extra(2))
+    finally:
+        os.umask(umask)
+    assert len(modes) == 4  # the model, the proposals file and the log, then the proposals
+    assert {stat.S_IMODE(mode) for mode in modes} == {0o600}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os._exit stands in for a POSIX kill")
+@pytest.mark.parametrize("links", ["hard links", "no hard links"])
+def test_a_decision_killed_as_its_copies_are_made_is_undone_as_the_refusals_say(
+    vectors, tmp_path, links
+):
+    # The third check of #293's fixes: without hard links, a decision killed just after it
+    # made the model's copy left that copy empty, under the name whose advice is to put it
+    # back, so following the advice emptied the model.
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    was = _files(model)
+    script = tmp_path / "killed.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import errno, os, sys
+            from datetime import date
+            from pathlib import Path
+            sys.path.insert(0, {str(ROOT / "engine")!r})
+            import yaml
+            from engine import accept as A, core
+            core.APPROVED_VECTOR_DIRECTORY = Path({str(vectors)!r})
+            core.CROSSWALK_FILE = Path({str(vectors.parent / "MAP-0001.yaml")!r})
+            xwalk = yaml.safe_load(core.CROSSWALK_FILE.read_text())
+            if {links == "no hard links"!r}:
+                def no_links(*args, **kwargs):
+                    raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+                os.link = no_links
+            real_open = os.open
+            def killing_open(path, *args, **kwargs):
+                descriptor = real_open(path, *args, **kwargs)
+                if ".accept-" in os.fspath(path):
+                    os._exit(77)  # killed just after the first working file is made
+                return descriptor
+            os.open = killing_open
+            A.decide(
+                Path({str(model)!r}), {pid!r}, verdict="accepted", reviewer="party:nymble",
+                justification="Checked.", xwalk=xwalk, today=date(2026, 11, 7),
+                check_branch=False, declare_sponsor="nymble",
+            )
+            """
+        ),
+        encoding="utf-8",
+    )
+    run = subprocess.run([sys.executable, "-B", str(script)], capture_output=True, timeout=120)
+    assert run.returncode == 77, run.stderr
+    assert _working_files(vectors)  # it was killed part way
+    for _ in range(10):  # each refusal's advice, one at a time
+        left = P.unfinished_decision(model)
+        if left is None:
+            break
+        advice = P.what_to_do(model, *left)
+        assert advice.endswith("Delete it"), advice  # nothing changed yet: never put back
+        left[1].unlink()
+    assert _files(model) == was and _working_files(vectors) == []
+    assert decide(vectors, THREAT, pid, declare_sponsor="nymble")["verdict"] == "accepted"
+
+
+def _no_hard_links(*args, **kwargs):
+    raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+
+def test_without_hard_links_a_copy_puts_a_file_back_with_its_mode(vectors, monkeypatch):
+    # On a volume without hard links, each file is kept as a copy instead.
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    model.chmod(0o640)  # not the copy's own 0o600 while it is written
+    was = _files(model)
+    monkeypatch.setattr(os, "link", _no_hard_links)
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", _refusing(("", A.decided_path(model))))
+        with pytest.raises(A.AcceptError, match="; nothing was changed$"):
+            decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert _files(model) == was
+    assert stat.S_IMODE(model.stat().st_mode) == 0o640
+    assert _working_files(vectors) == []
+    decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert stat.S_IMODE(model.stat().st_mode) == 0o640
+    assert _working_files(vectors) == []
+
+
+def test_without_hard_links_a_copy_that_fails_part_way_is_removed(vectors, monkeypatch):
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    was = _files(model)
+    real = os.fsync
+    calls = []
+
+    def fsync(fd):  # the disk fills while the model's copy is written
+        calls.append(fd)
+        if len(calls) == 1:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real(fd)
+
+    monkeypatch.setattr(os, "link", _no_hard_links)
+    monkeypatch.setattr(os, "fsync", fsync)
+    message = f"could not copy {THREAT} aside (No space left on device); nothing was changed"
+    with pytest.raises(A.AcceptError, match=re.escape(message)):
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert _files(model) == was
+    assert _working_files(vectors) == []
+
+
+def test_propose_refuses_a_linked_proposals_file_and_leaves_it_alone(vectors, tmp_path):
+    core.propose(PATCH)
+    path = P.proposals_path(vectors / THREAT)
+    elsewhere = tmp_path / "elsewhere.yaml"
+    elsewhere.write_bytes(path.read_bytes())
+    path.unlink()
+    path.symlink_to(elsewhere)
+    held = elsewhere.read_bytes()
+    message = f"{path.name} is a link, where a file goes; nothing was written"
+    with pytest.raises(P.ProposalError, match=re.escape(message)):
+        core.propose(OTHER)
+    assert path.is_symlink() and elsewhere.read_bytes() == held
+
+
+def test_propose_removes_its_new_file_when_it_cannot_take_its_place(vectors, monkeypatch):
+    core.propose(PATCH)
+    path = P.proposals_path(vectors / THREAT)
+    before = path.read_bytes()
+    monkeypatch.setattr(os, "replace", _refusing(("", path)))
+    message = (
+        f"could not write {path.name} (Permission denied); the pending proposals are as they were"
+    )
+    with pytest.raises(P.ProposalError, match=re.escape(message)):
+        core.propose(OTHER)
+    assert path.read_bytes() == before
+    assert not list(path.parent.glob(".*propose-new-*"))
+
+
+def test_a_decision_keeps_each_files_mode(vectors):
+    # 4d2a3b7's new files took the umask's mode: a private model became readable to all.
+    model = vectors / THREAT
+    pid = core.propose(PATCH)["proposal"]["id"]
+    core.propose(OTHER)  # so the proposals file is rewritten, not removed
+    model.chmod(0o600)
+    P.proposals_path(model).chmod(0o640)
+    decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert stat.S_IMODE(model.stat().st_mode) == 0o600
+    assert stat.S_IMODE(P.proposals_path(model).stat().st_mode) == 0o640
+    umask = os.umask(0)
+    os.umask(umask)
+    assert stat.S_IMODE(A.decided_path(model).stat().st_mode) == 0o666 & ~umask  # a new file
+
+
+def test_propose_keeps_the_proposals_files_mode(vectors):
+    core.propose(PATCH)
+    path = P.proposals_path(vectors / THREAT)
+    path.chmod(0o640)
+    core.propose(OTHER)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert len(P.load_proposals(vectors / THREAT)) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a file size limit is POSIX")
+def test_a_proposals_file_that_cannot_be_written_whole_stays_as_it_was(vectors, tmp_path):
+    # The review of #293's fixes: `tmodel propose` emptied the proposals file and then
+    # wrote it in place, so a write that stopped part way (a file size limit here, as a
+    # full disk stops one) left the pending proposals cut short and unreadable.
+    pid = core.propose(PATCH)["proposal"]["id"]
+    path = P.proposals_path(vectors / THREAT)
+    before = path.read_bytes()
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(OTHER), encoding="utf-8")
+    script = tmp_path / "capped.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import json, resource, signal, sys
+            from pathlib import Path
+            sys.path.insert(0, {str(ROOT / "engine")!r})
+            from engine import core
+            core.APPROVED_VECTOR_DIRECTORY = Path({str(vectors)!r})
+            core.CROSSWALK_FILE = Path({str(vectors.parent / "MAP-0001.yaml")!r})
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, ({len(before)}, resource.RLIM_INFINITY))
+            try:
+                core.propose(json.loads(Path({str(other)!r}).read_text()))
+            except ValueError as exc:
+                print("refused:", exc)
+            else:
+                print("proposed")
+            """
+        ),
+        encoding="utf-8",
+    )
+    run = subprocess.run(
+        [sys.executable, "-B", str(script)], capture_output=True, text=True, timeout=120
+    )
+    assert run.stdout.startswith(f"refused: could not write {path.name} ("), run.stdout + run.stderr
+    assert path.read_bytes() == before
+    assert [p["id"] for p in P.load_proposals(vectors / THREAT)] == [pid]
+    assert not list(path.parent.glob(".*propose-new-*"))
 
 
 def test_accept_applies_keeps_comments_and_writes_reviews(vectors):

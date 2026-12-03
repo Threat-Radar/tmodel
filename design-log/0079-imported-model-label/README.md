@@ -4,9 +4,9 @@ id: DL-0079
 title: "Imported models: their own kind and label, by the im- prefix (#281)"
 type: process
 status: draft
-version: "0.4.0"
+version: "0.5.0"
 date: "2026-11-27"
-updated: "2026-12-01"
+updated: "2026-12-03"
 record: DL-0079
 human_owner: Clovier
 bears_on: [R-018]
@@ -223,6 +223,101 @@ Left as limits: a file with CRLF line endings is written back with LF ones, and 
 indented deeper than an item's keys, just before the next item, goes with the item above
 when that item is edited.
 
+## kriishnaa-18's fourth review, of `4d2a3b7` (2026-12-03)
+
+kriishnaa-18 found the lists without indentation resolved under both verdicts, and the
+labels and the schema guard intact with current main, and one problem left:
+
+1. **A decision log that could not take its place left the rest changed.** The third
+   review's fix wrote all three files beside their targets first, so a file that could
+   not be written changed nothing. But they then took their targets' places one at a
+   time: the model, the proposals, then the decision log. When the log could not (a
+   folder in its place, say), the model stayed changed and the proposal gone, while the
+   command reported a failure. Now each target that exists is also kept under a second
+   name beside it before anything changes (a hard link, or a copy where the volume has
+   none), and if one file cannot take its place, those already changed are put back as
+   they were: a failure leaves the model, the proposals and the log as they were. If
+   even putting one back fails, the command names it and the copy that holds its earlier
+   text, and keeps that copy.
+
+A review agent checked this fix three times before it went up. What it found is fixed here:
+
+- **A copy kept after a failed put-back was lost to the next decision.** It had a fixed
+  name, which the next decision on that model wrote over and then removed. Now no
+  decision and no proposal starts while a working file that a decision left is beside
+  the model, its proposals file or its decision log, whichever files it writes (on the
+  first try, rejecting the same proposal still went through, since a rejection leaves
+  the model alone). `tmodel accept` names the file and says what to do: delete a file
+  that never took its place, an unfinished copy, or a copy with the same text as the file
+  beside it; a copy whose text differs holds that file's text from before the decision,
+  so delete it if the decision log records the decision, and else rename it back. Done
+  as they say, these leave the three files as they were before the decision, or all as
+  decided. `tmodel propose` only says that a decision did not finish and that the sponsor
+  deals with it first, since whoever proposes, often an agent, leaves a model's files
+  alone.
+- **The working files had fixed names and were opened through links.** A link left at
+  `.<model>.accept-tmp` (a branch can carry one) had the new text written through it, to
+  wherever it pointed, and was then moved into the model's place. Now each working file
+  gets a random name and is made only where nothing has that name, so nothing left there
+  is written through; a link at the old names is refused.
+- **Modes and links were not kept.** The new files took the umask's mode, so a private
+  model became readable to all, and a linked proposals file or decision log became a
+  plain file. Now a new file is made private and given the mode of the file it replaces
+  while it is still empty, so its text is never more open than that file's (a file that
+  is new takes the umask's mode), and a link or a folder where one of the three files goes
+  is refused before anything changes. Where the volume has hard links, a file put back is
+  the very file that was there, its mode, time and identity kept; where it has none, the
+  copy is written whole to the disk, with its file's mode, before any file changes, under
+  another name, and only then named as the copy. On the second try it was written under
+  that name from the start, so a decision killed just after making it left it empty, and
+  the advice to rename it back emptied the model.
+- **Only an error put the files back.** Ctrl-C while the new files were written left
+  them beside their targets, and Ctrl-C while they took their places left the three out
+  of step. Now an interruption cleans up or puts back as an error does. What changed is
+  read from the folder, not noted as it happens, so a file that took its place just
+  before the interruption is put back too.
+- **`tmodel propose` emptied the proposals file and then wrote it in place,** as it does
+  on main: a write that stopped part way, as on a full disk, left every pending proposal
+  unreadable, with a traceback. Now it writes a new file beside it, which takes its place
+  with its mode; a failure is an error saying the pending proposals are as they were. It
+  refuses a linked proposals file, and removes its new file if that cannot take its place.
+- **Messages** say what could not be done (write, remove, copy aside), and the docstrings
+  no longer say nothing was written when a file could not be put back.
+
+Thirty-three new test cases cover these. The 29 on `tmodel accept` all fail with
+`4d2a3b7`'s `accept.py`: the decision log refused its place under either verdict, with
+one proposal pending (the proposals file is removed), two (it is rewritten) or a decision
+already logged (the log is rewritten, and a rejection does not write the model), each
+leaving all three files byte for byte as they were, with no working files, and the same
+decision then going through; the proposals file refused, removed or rewritten; a folder
+where the log goes, refused before any file moves (on `4d2a3b7` the model changed and the
+proposal was dropped); a linked proposals file or log, left alone; a link at
+`.<model>.accept-tmp`, not written through; a file that cannot be put back after an error
+or an interruption, named with its copy, which stops the next decision, a rejection of the
+same proposal and a new proposal, until it is renamed back as the refusal says; each kind
+of file a decision leaves, named with what to do, and one that cannot be read, a plain
+refusal rather than a traceback; a decision killed just after its first
+working file is made, with hard links and without, then dealt with as each refusal says
+(without hard links this also fails with the second try's copy); Ctrl-C while the files
+are written, before the log moves and just after a move; the modes, also at the moment
+the text is written; and, without hard links, the copy putting a file back with its mode,
+and a copy that fails part way removed. Of the four on `tmodel propose`, three fail with main's
+`write_proposals` (a write that stops part way, at a file size limit in a separate
+process; a linked proposals file; a new file that cannot take its place), and the fourth
+pins the mode that main's write kept. Taking out any one part of the fix fails its tests
+(20 parts, each tried alone). By hand on this Mac, with real failures (a decision log or
+proposals file made immutable, a file size limit while writing), all three files stayed
+byte for byte as they were, and no working file was left. And a decision killed at each of
+764 points, just before and just after each call that changes a file (with and without a
+decision log, under either verdict, with one or two proposals pending, with hard links and
+without, and while files were being put back), then dealt with as each refusal says,
+always ended with the three files all as before it (622) or all as decided (142).
+
+Left as a limit: the files still take their places one after another, so a crash, a
+power cut, or a second Ctrl-C while files are put back leaves them out of step. The
+copies stay beside them, and the next decision or proposal refuses to start until each
+is dealt with as its refusal says.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-27: chose the `im-` prefix ("im- prefix (Recommended)", over `sbom-` and over
@@ -234,4 +329,6 @@ when that item is edited.
   Claude Code's draft until the pull request review accepts it.
 - @Clovier, 2026-12-01: "check where i stand, review what needs to be reviewed, then apply the
   fixes, commit, push and open pr", after kriishnaa-18's third review. Claude Code's draft
+  until the pull request review accepts it.
+- @Clovier, 2026-12-03: "fix 293", after kriishnaa-18's fourth review. Claude Code's draft
   until the pull request review accepts it.
