@@ -417,14 +417,27 @@ def test_the_variable_still_wins_in_a_packaged_engine(monkeypatch, tmp_path):
 LINE_LIBRARY = FIXTURES / "library"  # one record: cwe, pinning the sample
 
 
-def _add_release(root: Path, record_id: str, supersedes: str) -> None:
-    """A copy of the test library's cwe record as a newer release that supersedes another."""
+def _add_release(root: Path, record_id: str, supersedes: str | None) -> None:
+    """A copy of the test library's cwe record as a newer release that supersedes another,
+    or, with `supersedes` None, one that names no older record itself."""
     text = (LINE_LIBRARY / "records" / "other" / "cwe" / "record.yaml").read_text(encoding="utf-8")
     text = text.replace("id: cwe\n", f"id: {record_id}\n", 1)
-    text = text.replace("  supersedes: []\n", f"  supersedes:\n    - {supersedes}\n", 1)
+    if supersedes is not None:
+        text = text.replace("  supersedes: []\n", f"  supersedes:\n    - {supersedes}\n", 1)
     folder = root / "records" / "other" / record_id
     folder.mkdir(parents=True)
     (folder / "record.yaml").write_text(text, encoding="utf-8")
+
+
+def _superseded_by(root: Path, record_id: str, *newer: str) -> None:
+    """Name `newer` in `record_id`'s superseded_by: the link written on the older record."""
+    path = root / "records" / "other" / record_id / "record.yaml"
+    text = path.read_text(encoding="utf-8")
+    listed = "".join(f"    - {n}\n" for n in newer)
+    assert "  superseded_by: []\n" in text
+    path.write_text(
+        text.replace("  superseded_by: []\n", f"  superseded_by:\n{listed}", 1), encoding="utf-8"
+    )
 
 
 def test_a_library_with_one_cwe_record_serves_it():
@@ -446,11 +459,436 @@ def test_a_line_that_forks_is_refused(tmp_path):
         cwe.served_record(load_library(tmp_path / "lib"))
 
 
+def test_a_release_linked_only_from_the_older_record_is_served(tmp_path):
+    # #279: the newer record names no older one; the older says it is superseded_by it.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", None)
+    _superseded_by(tmp_path / "lib", "cwe", "cwe-4-21")
+    assert cwe.served_record(load_library(tmp_path / "lib")).id == "cwe-4-21"
+
+
+def test_a_link_written_on_both_records_is_one_release(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _superseded_by(tmp_path / "lib", "cwe", "cwe-4-21")
+    assert cwe.served_record(load_library(tmp_path / "lib")).id == "cwe-4-21"
+
+
+def test_a_line_linked_each_way_by_turns_is_followed_to_its_end(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", None)
+    _superseded_by(tmp_path / "lib", "cwe", "cwe-4-21")
+    _add_release(tmp_path / "lib", "cwe-4-22", "cwe-4-21")
+    assert cwe.served_record(load_library(tmp_path / "lib")).id == "cwe-4-22"
+
+
+def test_two_releases_named_from_either_side_are_a_fork(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _add_release(tmp_path / "lib", "cwe-x", None)
+    _superseded_by(tmp_path / "lib", "cwe", "cwe-x")
+    with pytest.raises(cwe.CweError, match="forks: cwe-4-21, cwe-x each supersede cwe"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_line_that_loops_back_through_either_link_is_refused(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _superseded_by(tmp_path / "lib", "cwe-4-21", "cwe")  # and back again, from the newer record
+    with pytest.raises(cwe.CweError, match="loops back to cwe"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_loop_further_along_the_line_is_refused(tmp_path):
+    # the loop leaves cwe behind: cwe-4-22 names cwe-4-21, which it supersedes, as newer
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _add_release(tmp_path / "lib", "cwe-4-22", "cwe-4-21")
+    _superseded_by(tmp_path / "lib", "cwe-4-22", "cwe-4-21")
+    with pytest.raises(cwe.CweError, match="loops back to cwe-4-21"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_newer_release_the_library_does_not_hold_is_refused(tmp_path):
+    # Serving cwe here would fall behind the release the library says replaces it. The
+    # engine's loader checks neither a relation's name nor its target, so this is the check.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _superseded_by(tmp_path / "lib", "cwe", "cwe-9-99", "cwe-9-99")  # named once below
+    with pytest.raises(
+        cwe.CweError,
+        match="cwe is superseded by cwe-9-99, which the library does not hold or could not read$",
+    ):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_missing_release_further_along_the_line_is_refused(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _superseded_by(tmp_path / "lib", "cwe-4-21", "cwe-9-99")
+    with pytest.raises(cwe.CweError, match="cwe-4-21 is superseded by cwe-9-99, which"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def _pinning(root: Path, record_id: str, url: str) -> None:
+    """`record_id`'s content.url set to `url`."""
+    path = root / "records" / "other" / record_id / "record.yaml"
+    text = path.read_text(encoding="utf-8")
+    old = "  url: engine/tests/fixtures/cwe/cwec_v4.20-sample.xml\n"
+    assert old in text
+    path.write_text(text.replace(old, f"  url: {url}\n", 1), encoding="utf-8")
+
+
+def test_a_newer_record_that_pins_no_cwe_list_file_is_refused(tmp_path):
+    # kriishnaa-18's review of #307: a line through another catalog's record, CAPEC's say
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "capec", "cwe")
+    _pinning(tmp_path / "lib", "capec", "https://capec.mitre.org/data/xml/capec_v3.9.xml")
+    with pytest.raises(cwe.CweError, match="passes through capec, which pins no CWE List file"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_newer_record_that_supersedes_another_is_refused(tmp_path):
+    # Both ends of a link must agree: cwe says cwe-4-21 follows it, and cwe-4-21 says it
+    # follows cwe-4-19.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe-4-19")
+    _superseded_by(tmp_path / "lib", "cwe", "cwe-4-21")
+    with pytest.raises(
+        cwe.CweError, match="cwe is superseded by cwe-4-21, but cwe-4-21 supersedes cwe-4-19"
+    ):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+@pytest.mark.parametrize("supersedes", [None, "cwe-4-20b"])
+def test_a_cwe_list_record_no_link_joins_to_the_line_is_refused(tmp_path, supersedes):
+    # A newer release whose link was lost, or names a record the library does not hold:
+    # serving 4.20 would fall behind it without a word.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", supersedes)
+    with pytest.raises(cwe.CweError, match="no link joins to its cwe line: cwe-4-21"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_records_of_other_files_and_older_releases_are_not_strays(tmp_path):
+    # A record about one weakness (as the library's cwe-1426-genai-output-validation is),
+    # and an older release linked behind cwe, leave cwe served.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-1426-genai-output-validation", None)
+    _pinning(
+        tmp_path / "lib",
+        "cwe-1426-genai-output-validation",
+        "https://cwe.mitre.org/data/definitions/1426.html",
+    )
+    _add_release(tmp_path / "lib", "cwe-4-19", None)
+    _superseded_by(tmp_path / "lib", "cwe-4-19", "cwe")
+    assert cwe.served_record(load_library(tmp_path / "lib")).id == "cwe"
+
+
+def _supersedes(root: Path, record_id: str, *older: str) -> None:
+    """Name `older` in `record_id`'s supersedes: the link written on the newer record."""
+    path = root / "records" / "other" / record_id / "record.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "  supersedes: []\n" in text
+    listed = "".join(f"    - {o}\n" for o in older)
+    path.write_text(
+        text.replace("  supersedes: []\n", f"  supersedes:\n{listed}", 1), encoding="utf-8"
+    )
+
+
+def _release(version: str) -> str:
+    return f"https://cwe.mitre.org/data/xml/cwec_v{version}.xml.zip"
+
+
+def test_a_record_of_a_release_that_failed_to_load_is_refused(tmp_path):
+    # The engine reads the library without strict checks: a newer release that fails to
+    # load would drop out and leave 4.20 served without a word.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    path = tmp_path / "lib" / "records" / "other" / "cwe-4-21" / "record.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "relations: [\n", encoding="utf-8")
+    library = load_library(tmp_path / "lib", strict=False)
+    assert library.problems
+    with pytest.raises(cwe.CweError, match="failed to load and could be CWE releases .*cwe-4-21"):
+        cwe.served_record(library)
+
+
+def test_another_record_that_failed_to_load_leaves_the_line_alone(tmp_path):
+    # The library's own main has records that fail (an empty title, say); one that names no
+    # CWE List file cannot be a release, so the Weaknesses tab still has its catalog.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    folder = tmp_path / "lib" / "records" / "other" / "not-a-release"
+    folder.mkdir(parents=True)
+    (folder / "record.yaml").write_text("id: [\n", encoding="utf-8")
+    library = load_library(tmp_path / "lib", strict=False)
+    assert library.problems
+    assert cwe.served_record(library).id == "cwe"
+
+
+@pytest.mark.parametrize("written_on", ["newer", "older"])
+def test_a_newer_release_linked_the_wrong_way_is_refused(tmp_path, written_on):
+    # 4.21 written as the one cwe supersedes: joined to the line, never served, so 4.20 would
+    # be served in its place (the review of #307's fixes)
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", None)
+    _pinning(tmp_path / "lib", "cwe-4-21", _release("4.21"))
+    if written_on == "newer":
+        _superseded_by(tmp_path / "lib", "cwe-4-21", "cwe")
+    else:
+        _supersedes(tmp_path / "lib", "cwe", "cwe-4-21")
+    with pytest.raises(
+        cwe.CweError, match="newer than cwe, the release its cwe line leads to: cwe-4-21"
+    ):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_newer_release_off_a_release_behind_cwe_is_refused(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-19", None)
+    _pinning(tmp_path / "lib", "cwe-4-19", _release("4.19"))
+    _supersedes(tmp_path / "lib", "cwe", "cwe-4-19")
+    _add_release(tmp_path / "lib", "cwe-4-22", "cwe-4-19")
+    _pinning(tmp_path / "lib", "cwe-4-22", _release("4.22"))
+    with pytest.raises(
+        cwe.CweError, match="newer than cwe, the release its cwe line leads to: cwe-4-22"
+    ):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_newer_release_named_as_superseded_by_an_older_one_is_refused(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _pinning(tmp_path / "lib", "cwe-4-21", _release("4.21"))
+    _add_release(tmp_path / "lib", "cwe-4-22", None)
+    _pinning(tmp_path / "lib", "cwe-4-22", _release("4.22"))
+    _superseded_by(tmp_path / "lib", "cwe-4-22", "cwe-4-21")
+    with pytest.raises(cwe.CweError, match="newer than cwe-4-21, .*: cwe-4-22"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_cwe_record_that_names_capec_as_its_successor_is_refused(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "capec", None)
+    _pinning(tmp_path / "lib", "capec", "https://capec.mitre.org/data/xml/capec_v3.9.xml")
+    _superseded_by(tmp_path / "lib", "cwe", "capec")
+    with pytest.raises(cwe.CweError, match="passes through capec, which pins no CWE List file"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
 def test_a_library_without_a_cwe_record_serves_none(tmp_path):
     shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
     shutil.rmtree(tmp_path / "lib" / "records" / "other" / "cwe")
     _add_release(tmp_path / "lib", "cwe-4-21", "cwe")  # superseding a record that is not there
     assert cwe.served_record(load_library(tmp_path / "lib", strict=False)) is None
+
+
+# kriishnaa-18's re-review of 905948d: every predecessor, read from both sides of the link
+
+
+def _capec(root: Path) -> None:
+    """A record of CAPEC's release, which pins no CWE List file."""
+    _add_release(root, "capec", None)
+    _pinning(root, "capec", "https://capec.mitre.org/data/xml/capec_v3.9.xml")
+
+
+@pytest.mark.parametrize(
+    "extra, said",
+    [
+        ("capec", "cwe-4-21 supersedes capec as well$"),
+        (
+            "cwe-4-19",
+            "cwe-4-21 supersedes cwe-4-19 as well, which the library does not hold or could "
+            "not read$",
+        ),
+    ],
+)
+def test_a_newer_record_that_supersedes_another_as_well_is_refused(tmp_path, extra, said):
+    # Her example, supersedes [cwe, capec], named cwe, so it passed; so did one naming a
+    # record the library does not hold.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _capec(tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", None)
+    _supersedes(tmp_path / "lib", "cwe-4-21", "cwe", extra)
+    with pytest.raises(cwe.CweError, match=f"cwe is superseded by cwe-4-21, but {said}"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_a_newer_record_that_supersedes_a_release_behind_cwe_as_well_is_refused(tmp_path):
+    # Naming every older release: cwe-4-19, behind cwe, is not the record before cwe-4-21.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-19", None)
+    _supersedes(tmp_path / "lib", "cwe", "cwe-4-19")
+    _add_release(tmp_path / "lib", "cwe-4-21", None)
+    _supersedes(tmp_path / "lib", "cwe-4-21", "cwe", "cwe-4-19")
+    with pytest.raises(cwe.CweError, match="but cwe-4-21 supersedes cwe-4-19 as well$"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+@pytest.mark.parametrize("other", ["capec", "cwe-4-19"])
+def test_another_record_said_to_be_superseded_by_the_next_release_is_refused(tmp_path, other):
+    # The other side of the link: a record whose superseded_by names cwe-4-21, which
+    # follows cwe.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    if other == "capec":
+        _capec(tmp_path / "lib")
+    else:
+        _add_release(tmp_path / "lib", other, None)
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _superseded_by(tmp_path / "lib", other, "cwe-4-21")
+    with pytest.raises(cwe.CweError, match=f"but {other} says it is superseded by cwe-4-21$"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+@pytest.mark.parametrize(
+    "link, said",
+    [
+        ("supersedes", "cwe supersedes capec, which pins no CWE List file$"),
+        ("superseded_by", "capec says it is superseded by cwe, but pins no CWE List file$"),
+        ("missing", "cwe supersedes cwe-4-19, which the library does not hold or could not read$"),
+    ],
+)
+def test_the_first_record_supersedes_only_older_releases_the_library_holds(tmp_path, link, said):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _capec(tmp_path / "lib")
+    if link == "supersedes":
+        _supersedes(tmp_path / "lib", "cwe", "capec")
+    elif link == "superseded_by":
+        _superseded_by(tmp_path / "lib", "capec", "cwe")
+    else:
+        _supersedes(tmp_path / "lib", "cwe", "cwe-4-19")
+    with pytest.raises(cwe.CweError, match=f"the library's CWE line is broken: {said}"):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+def test_every_link_of_a_longer_line_is_checked(tmp_path):
+    # Not only the first link: cwe-4-22, two releases on, supersedes capec as well.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _capec(tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _add_release(tmp_path / "lib", "cwe-4-22", None)
+    _supersedes(tmp_path / "lib", "cwe-4-22", "cwe-4-21", "capec")
+    with pytest.raises(
+        cwe.CweError,
+        match="cwe-4-21 is superseded by cwe-4-22, but cwe-4-22 supersedes capec as well$",
+    ):
+        cwe.served_record(load_library(tmp_path / "lib"))
+
+
+# The review of these fixes: the line behind cwe, and patch releases
+
+
+def _behind(root: Path, *older: str) -> None:
+    """Releases behind cwe, oldest last: cwe supersedes older[0], which supersedes older[1]."""
+    _supersedes(root, "cwe", older[0])
+    for newer, release in zip(older, older[1:], strict=False):
+        _supersedes(root, newer, release)
+
+
+@pytest.mark.parametrize(
+    "shape, said",
+    [
+        ("missing", "cwe-4-19 is superseded by cwe-4-22, which the library does not hold or"),
+        ("also", "cwe-4-19 is superseded by cwe, but also by cwe-x$"),
+        ("fork", "forks behind cwe: cwe supersedes cwe-4-18, cwe-4-19$"),
+        ("further", "cwe-4-18 is superseded by cwe-4-19, but also by cwe-x$"),
+        ("capec", "cwe-4-19 supersedes capec, which pins no CWE List file$"),
+    ],
+)
+def test_a_mistake_behind_cwe_is_refused(tmp_path, shape, said):
+    # No release behind cwe is served, but each of these is a mistake in the line.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    root = tmp_path / "lib"
+    for older in ("cwe-4-19", "cwe-4-18"):
+        _add_release(root, older, None)
+    if shape == "fork":
+        _supersedes(root, "cwe", "cwe-4-19", "cwe-4-18")
+    elif shape == "capec":
+        _capec(root)
+        _supersedes(root, "cwe", "cwe-4-19")
+        _supersedes(root, "cwe-4-19", "cwe-4-18", "capec")
+    else:
+        _behind(root, "cwe-4-19", "cwe-4-18")
+    if shape in ("also", "further"):
+        _add_release(root, "cwe-x", None)
+    if shape == "missing":
+        _superseded_by(root, "cwe-4-19", "cwe", "cwe-4-22")
+    elif shape == "also":
+        _superseded_by(root, "cwe-4-19", "cwe", "cwe-x")
+    elif shape == "further":
+        _superseded_by(root, "cwe-4-18", "cwe-4-19", "cwe-x")
+    with pytest.raises(cwe.CweError, match=said):
+        cwe.served_record(load_library(root))
+
+
+def test_a_line_behind_cwe_that_is_one_chain_is_not_refused(tmp_path):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    for older in ("cwe-4-19", "cwe-4-18"):
+        _add_release(tmp_path / "lib", older, None)
+    _behind(tmp_path / "lib", "cwe-4-19", "cwe-4-18")
+    _superseded_by(tmp_path / "lib", "cwe-4-18", "cwe-4-19")  # the same link, from the other side
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    assert cwe.served_record(load_library(tmp_path / "lib")).id == "cwe-4-21"
+
+
+@pytest.mark.parametrize(
+    "url, version",
+    [
+        (_release("4.21"), (4, 21)),
+        (_release("4.19.1"), (4, 19, 1)),
+        ("engine/tests/fixtures/cwe/cwec_v4.20-sample.xml", (4, 20)),
+        ("https://cwe.mitre.org/data/xml/cwec_v4.xml.zip", None),
+        ("https://capec.mitre.org/data/xml/capec_v3.9.xml", None),
+        ("https://[bad/report.pdf", None),  # urlparse refuses it, and it names no release
+    ],
+)
+def test_a_release_keeps_every_number_of_its_version(tmp_path, url, version):
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _pinning(tmp_path / "lib", "cwe", url)
+    record = load_library(tmp_path / "lib", strict=False).get("cwe")
+    assert cwe.release_version(record) == version
+
+
+@pytest.mark.parametrize("written", ["behind", "ahead"])
+def test_a_patch_release_left_behind_is_newer_and_refused(tmp_path, written):
+    # 4.20.1 read as (4, 20) was no newer than cwe's 4.20, so cwe was served; and a line
+    # 4.20, 4.21.1, 4.21 served 4.21.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    root = tmp_path / "lib"
+    if written == "behind":
+        _add_release(root, "cwe-4-20-1", None)
+        _pinning(root, "cwe-4-20-1", _release("4.20.1"))
+        _supersedes(root, "cwe", "cwe-4-20-1")
+        said = "newer than cwe, the release its cwe line leads to: cwe-4-20-1"
+    else:
+        _add_release(root, "cwe-4-21-1", "cwe")
+        _pinning(root, "cwe-4-21-1", _release("4.21.1"))
+        _add_release(root, "cwe-4-21", "cwe-4-21-1")
+        _pinning(root, "cwe-4-21", _release("4.21"))
+        said = "newer than cwe-4-21, the release its cwe line leads to: cwe-4-21-1"
+    with pytest.raises(cwe.CweError, match=said):
+        cwe.served_record(load_library(root))
+
+
+def test_a_record_whose_url_cannot_be_read_is_not_a_release(tmp_path):
+    # urlparse raises ValueError for it, which the Weaknesses tab answered as a bad request.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "odd", None)
+    _pinning(tmp_path / "lib", "odd", "https://[bad/report.pdf")
+    assert cwe.served_record(load_library(tmp_path / "lib", strict=False)).id == "cwe"
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_release_whose_url_cannot_be_read_is_refused(tmp_path, linked):
+    # kriishnaa-18's re-review of b6c079a: a 4.22 record whose URL urlparse refuses was
+    # passed over as no release, so 4.21 was served without a word, linked or not.
+    shutil.copytree(LINE_LIBRARY, tmp_path / "lib")
+    _add_release(tmp_path / "lib", "cwe-4-21", "cwe")
+    _pinning(tmp_path / "lib", "cwe-4-21", _release("4.21"))
+    _add_release(tmp_path / "lib", "cwe-4-22", "cwe-4-21" if linked else None)
+    _pinning(tmp_path / "lib", "cwe-4-22", "https://[bad/data/xml/cwec_v4.22.xml.zip")
+    with pytest.raises(
+        cwe.CweError, match="cwe-4-22 record names a CWE List file in a URL that cannot be read"
+    ):
+        cwe.served_record(load_library(tmp_path / "lib", strict=False))
 
 
 # --- fields newer releases add ---------------------------------------------------------
