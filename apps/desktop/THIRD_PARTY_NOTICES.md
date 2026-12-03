@@ -55,10 +55,10 @@ CWE™ is free to use by any organization or individual for any research, develo
 - Project: https://capec.mitre.org/
 - Terms of use: https://capec.mitre.org/about/termsofuse.html
 
-The app carries the engine's answers for the 13 attack patterns of the sample cut from
+The app's engine carries this release so the Attack Patterns tab works without a download.
+The app also carries the engine's answers for the 13 attack patterns of the sample cut from
 this release (`engine/tests/fixtures/capec/`) as the Attack Patterns tab's development
-fixture, which the browser preview shows. The engine does not carry the release: it reads
-the file that `TMODEL_CAPEC_CATALOG` names. MITRE's terms allow copies that reproduce its
+fixture, which the browser preview shows. MITRE's terms allow copies that reproduce its
 copyright designation and license:
 
 Copyright © 2007-2023, The MITRE Corporation. CAPEC and the CAPEC logo are trademarks of The MITRE Corporation.

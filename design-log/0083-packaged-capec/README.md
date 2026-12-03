@@ -4,9 +4,9 @@ id: DL-0083
 title: "Packaged app: bundle the pinned CAPEC release as the CWE one is (ADR-0014's interim rule)"
 type: process
 status: draft
-version: "0.1.0"
+version: "0.1.1"
 date: "2026-11-28"
-updated: "2026-11-28"
+updated: "2026-11-29"
 record: DL-0083
 human_owner: Clovier
 bears_on: [DEC-008]
@@ -87,7 +87,8 @@ together. ADR-0014's line "CAPEC is not bundled yet" changes once this merges.
 
 ## Follow-ups
 
-- ADR-0014 (#261): update "CAPEC is not bundled yet".
+- ADR-0014 (#261): update "CAPEC is not bundled yet". Done with #279 (DL-0085), which also
+  brings the CAPEC section of the app's third-party notices up to date.
 - The launcher's switches (`--enable-import`, `--projects`, `--enable-ai`): a separate
   change, after #291, #297 and #303 merge.
 

@@ -7,9 +7,9 @@ description: "The DEC-* register: status, what blocks on each, and the evidence 
 type: process
 category: process
 status: active
-version: "0.1.10"
+version: "0.1.11"
 date: "2026-09-23"
-updated: "2026-11-23"
+updated: "2026-11-29"
 needs_review: false
 reviewed: true
 canonical_path: project/DECISIONS-0001.md
@@ -55,7 +55,7 @@ DEC-004 to the working-store engine pick.
 **Decision sweep (2026-10-08):** DEC-002 → ADR-0007 (LinkML IDL + committed interchange),
 DEC-003 → ADR-0006 (composite risk vector), DEC-004 → ADR-0008 (Oxigraph/RDF working store);
 DEC-010 refined by ADR-0009 (engine language split). **Still open:** DEC-001 (object model —
-gated on #104 Stage 2/3), DEC-008 (CWE/NVD — leaning cached mirror per A-043), DEC-009
+gated on #104 Stage 2/3), DEC-008 (CWE/NVD: proposed → ADR-0014, see Catalogs below), DEC-009
 (threat→product / mitigation-lifecycle — depends on DEC-001).
 
 **Catalogs (2026-11-23):** DEC-008 is `proposed` → ADR-0014 (cached pinned mirror), and the sponsor decides it
