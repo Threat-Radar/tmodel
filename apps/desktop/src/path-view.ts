@@ -156,11 +156,11 @@ export class AttackPathView {
   private cy?: Core;
   private report?: ModelReport;
   private current?: PathRow;
-  private visible = false;
+  protected visible = false;
   private needsFit = false;
 
   constructor(
-    private readonly elements: PathViewElements,
+    protected readonly elements: PathViewElements,
     private readonly documentRoot: Document = document,
     private readonly createCore: typeof cytoscape = cytoscape,
   ) {

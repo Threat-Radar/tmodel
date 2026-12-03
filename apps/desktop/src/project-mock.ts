@@ -25,13 +25,14 @@ export const MOCK_ENGINE_BASE = "https://review-mock.invalid/";
 const CONTRACT_MODEL = "local:one";
 const FILE_DIGEST = "sha256:fedede9403741ecde657609801c84f6ef919a376ac74479408d88b801a77cd9f";
 
+type MockData = "r1" | "r2" | "empty" | keyof typeof revisions.assertion_only;
+
 interface MockVersion {
   number: number | null;
   version: string;
   description: string | null;
   created_at: string;
-  /** Which contract revision this version answers with (r1 before a save, r2 after). */
-  data: "r1" | "r2";
+  data: MockData;
 }
 
 interface MockModel {
@@ -81,7 +82,7 @@ export class MockProjectBackend {
   private counter = 0;
   private clock = Date.parse("2026-11-27T12:00:00Z");
 
-  constructor(private readonly options: { cancelPickers?: boolean } = {}) {
+  constructor(private readonly options: { cancelPickers?: boolean; startWith?: "accepted" | "empty" } = {}) {
     this.host = {
       session: () => MOCK_TOKEN,
       hostProjectStep: (step) => this.hostStep(step),
@@ -119,7 +120,7 @@ export class MockProjectBackend {
     const model_id = this.id("project");
     this.models.set(model_id, {
       model_id, kind: "project", name: `${name} (mock project)`, editable: true,
-      versions: [{ number: 1, version: "v001", description: `Initial model, copied from ${source}`, created_at: this.tick(), data: "r1" }],
+      versions: [{ number: 1, version: "v001", description: `Initial model, copied from ${source}`, created_at: this.tick(), data: this.options.startWith ?? "r1" }],
     });
     return model_id;
   }
@@ -162,7 +163,7 @@ export class MockProjectBackend {
   private workspaceRoute(url: URL): Response {
     if (url.pathname === "/workspace/models") {
       const models = [...this.models.values()].map((model) => this.entry(model));
-      return json(200, { count: models.length, models, problems: [], schema_validation: false });
+      return json(200, { count: models.length, models, problems: [], schema_validation: true });
     }
     const model = this.models.get(url.searchParams.get("model_id") ?? "");
     if (!model) return error(404, "not_found", "This model is not open in the engine, or has no such version.");
@@ -195,18 +196,22 @@ export class MockProjectBackend {
   private refresh(model: MockModel, body: Record<string, string>): Response {
     const version = model.versions.find((candidate) => candidate.version === body.revision);
     if (!version) return error(404, "not_found", "Model revision not found.");
-    const answer = version.data === "r1" ? revisions.refresh_r1.response : contract.save.response;
+    const answer = revisionViews(version.data);
     return json(200, retag(answer, model.model_id, version.version));
   }
 
   private context(model: MockModel, body: Record<string, string>): Response {
     const version = model.versions.find((candidate) => candidate.version === body.revision);
     if (!version) return error(404, "not_found", "Model revision not found.");
-    const answer = version.data === "r1" ? contract.context.response : revisions.context_r2.response;
-    if (body.route_id !== answer.route.id || body.threat_id !== answer.threat.id) {
+    const answer = revisionContext(version.data);
+    if (!answer || body.route_id !== answer.route.id || body.threat_id !== answer.threat.id) {
       return error(422, "validation_error", "This route does not belong to the selected threat and revision.", { fields: [{ field: "route_id", message: "This route does not belong to the selected threat and revision." }] });
     }
-    const tagged = retag(answer, model.model_id, version.version);
+    const history = answer.history.map((entry) => {
+      const prior = model.versions.find((candidate) => revisionViews(candidate.data).revision === entry.revision);
+      return { revision: prior?.version ?? version.version, review: entry.review };
+    });
+    const tagged = { ...retag(answer, model.model_id, version.version), history };
     // A read-only file and an older version are snapshots: the engine permits nothing on them.
     if (!model.editable || version !== this.current(model)) {
       tagged.permitted_actions = { submit_review: false, save_feasibility: false, save_impacts: false, correct_own_review: false, accept_proposal: false };
@@ -222,9 +227,10 @@ export class MockProjectBackend {
     }
     const number = model.versions.length + 1;
     const version = `v${String(number).padStart(3, "0")}`;
-    // #289's commit stores no description or summary yet (MODEL_WORKSPACE.md).
-    model.versions.push({ number, version, description: null, created_at: this.tick(), data: "r2" });
-    return json(200, retag(contract.save.response, model.model_id, version));
+    const data = nextRevision(current.data);
+    if (!data) return error(422, "validation_error", "There is no further recorded fixture response.");
+    model.versions.push({ number, version, description: "Saved review changes (mock)", created_at: this.tick(), data });
+    return json(200, retag(revisionViews(data), model.model_id, version));
   }
 
   /** Adds a version as if another window saved it, for conflict demonstrations and tests. */
@@ -232,7 +238,31 @@ export class MockProjectBackend {
     const model = this.models.get(modelId)!;
     const number = model.versions.length + 1;
     const version = `v${String(number).padStart(3, "0")}`;
-    model.versions.push({ number, version, description: "Saved from another window (mock)", created_at: this.tick(), data: "r2" });
+    const data = nextRevision(this.current(model)!.data);
+    if (!data) throw new Error("There is no further recorded fixture response.");
+    model.versions.push({ number, version, description: "Saved from another window (mock)", created_at: this.tick(), data });
     return version;
   }
+}
+
+
+function revisionViews(data: MockData) {
+  if (data === "r1") return revisions.refresh_r1.response;
+  if (data === "r2") return revisions.save_r2.response;
+  if (data === "empty") return revisions.empty.response;
+  return revisions.assertion_only[data].views;
+}
+
+function revisionContext(data: MockData) {
+  if (data === "r1") return contract.context.response;
+  if (data === "r2") return revisions.context_r2.response;
+  if (data === "empty") return undefined;
+  return revisions.assertion_only[data].context;
+}
+
+function nextRevision(data: MockData): MockData | undefined {
+  if (data === "r1" || data === "r2") return "r2";
+  if (data === "accepted") return "rejected";
+  if (data === "rejected") return "corrected";
+  return undefined;
 }

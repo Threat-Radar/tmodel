@@ -1,9 +1,6 @@
-// #290: Review & Edit, inside the attack-path view's side column. For the path
-// the attack-path view shows, it lists the engine's computed routes (#63 route
-// ids, never built from labels), reads the route's review context at the
-// version being viewed, and collects decisions, rationale, annotations and
-// ratings into one draft per route. "Save New Version" sends that draft as one
-// saveModelChanges request against the version the context was read from.
+// #290: Review & Edit uses the saved revision's review-target inventory.
+// Each route has its own draft. Save New Version sends a single request
+// against the version the review context was read from.
 //
 // Input is never lost: a draft is cleared only after the engine confirms the
 // save, and a conflict, refusal or failure keeps it. Saves work only on the
@@ -21,9 +18,12 @@ import {
   REVIEW_MATRIX,
   ReviewApiError,
   SEVERITY_VALUES,
+  checkReviewTargetContext,
+  type ContextRequest,
   type FeasibilityValue,
   type ImpactCategory,
   type ReviewContext,
+  type ReviewTargetRoute,
   type RevisionViews,
   type SaveRequest,
   type SeverityValue,
@@ -32,7 +32,7 @@ import {
   clearSaved,
   draftChangeCount,
   planSave,
-  recordsSave,
+  confirmedSave,
   routeKey,
   RouteDraft,
   setFeasibility,
@@ -49,6 +49,7 @@ import {
   riskValues,
   routeRisk,
 } from "./review-render";
+import { projectVersionLabel } from "./revision-api";
 import { html } from "./safe-html";
 
 export type ReviewMode = "view" | "review";
@@ -82,12 +83,6 @@ export interface ReviewWorkbenchHost {
   startProjectFromExample(): void;
   showReview(): void;
   unsavedChanged(count: number): void;
-}
-
-interface RouteChoice {
-  id: string;
-  label: string;
-  threatId: string;
 }
 
 type ContextState =
@@ -129,9 +124,10 @@ export class ReviewWorkbench {
 
   private mode: ReviewMode = "view";
   private pathId?: string;
-  private routes: RouteChoice[] = [];
-  private selectedRoute?: string;
+  private pathThreatId?: string;
+  private pathModelFile?: string;
   private readonly routeChoices = new Map<string, string>();
+  private readonly projectRouteChoices = new Map<string, string>();
   private context: ContextState = { status: "idle" };
   private readonly contextRequests = new LatestRequestGuard();
   /** Unsaved input, per project and route, kept until saved or discarded. */
@@ -149,6 +145,7 @@ export class ReviewWorkbench {
     private readonly client: ReviewApiClient,
     private readonly host: ReviewWorkbenchHost,
     documentRoot: Pick<Document, "createElement"> = document,
+    private readonly pathPreviewRevealed: () => void = () => {},
   ) {
     const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] => {
       const element = documentRoot.createElement(tag);
@@ -221,25 +218,24 @@ export class ReviewWorkbench {
     this.heading.scrollIntoView?.({ block: "nearest" });
   }
 
-  /** The attack-path view shows another path (or none). */
-  pathChanged(pathId: string | undefined): void {
-    if (pathId === this.pathId) return;
+  /** The effective path view may change without changing the review selection. */
+  pathChanged(pathId: string | undefined, threatId?: string, modelFile?: string): void {
+    if (pathId === this.pathId && threatId === this.pathThreatId && modelFile === this.pathModelFile) return;
     this.pathId = pathId;
-    this.problems = [];
-    this.confirmingDiscard = false;
-    this.render();
-    this.ensureContext();
+    this.pathThreatId = threatId;
+    this.pathModelFile = modelFile;
+    if (this.mode === "review") this.renderPathPreview(this.host.target());
+    else this.render();
   }
 
   /** Another project, version or example is shown. */
   targetChanged(): void {
     const target = this.host.target();
-    const key = target ? `${target.projectId}\u0000${target.version.id}` : "";
+    const key = target ? routeKey(target.projectId, target.version.id) : "";
     this.names = new ReviewNames(target?.report, target?.views.graph);
     if (key !== this.targetKey) {
       this.targetKey = key;
-      this.contextRequests.cancel();
-      this.context = { status: "idle" };
+      this.resetContext();
       this.problems = [];
       this.blocked = undefined;
       this.confirmingDiscard = false;
@@ -247,6 +243,7 @@ export class ReviewWorkbench {
       this.clearAlert();
       this.announce("");
     }
+    if (target?.loading) this.resetContext();
     this.render();
     this.ensureContext();
   }
@@ -305,7 +302,7 @@ export class ReviewWorkbench {
     else if (action === "refresh-versions") void this.host.refreshVersions();
     else if (action === "reconcile-save") void this.reconcileSave();
     else if (action === "retry") this.reload();
-    else if (action === "review") this.host.showReview();
+    else if (action === "review") this.reviewPath();
     else if (action === "start-project") this.host.startProjectFromExample();
     else if (action === "focus-field") {
       const field = button.getAttribute("data-field");
@@ -387,6 +384,7 @@ export class ReviewWorkbench {
         && entry.assessment.for_stakeholder === assessment.for_stakeholder);
       return riskValues(route?.derived_risk, previous?.route?.derived_risk);
     }).join("; ");
+    this.rememberRoute(views.model_id, views.revision, routeKey(context.threat.id, context.route.id));
     try {
       await this.host.saved(views);
     } catch (error) {
@@ -411,7 +409,9 @@ export class ReviewWorkbench {
 
   private finishDraft(projectId: string, draft: RouteDraft, submitted: RouteDraft): void {
     clearSaved(draft, submitted);
-    if (draft.empty) this.drafts.get(projectId)?.delete(routeKey(draft.threatId, draft.routeId));
+    const drafts = this.drafts.get(projectId);
+    const key = routeKey(draft.threatId, draft.routeId);
+    if (draft.empty && drafts?.get(key) === draft) drafts.delete(key);
   }
 
   private async reconcileSave(): Promise<void> {
@@ -430,6 +430,7 @@ export class ReviewWorkbench {
     this.renderRecovery();
     const { request } = pending;
     let result: string;
+    let confirmedCount = 0;
     try {
       const versions = await this.host.refreshVersions(true);
       if (!versions || versions.project.id !== request.model_id) throw new Error("The current version could not be opened.");
@@ -441,27 +442,51 @@ export class ReviewWorkbench {
         // even if another writer has since made further changes.
         const base = versions.versions.findIndex((version) => version.id === request.expected_revision);
         const successor = base < 0 ? undefined : versions.versions[base + 1];
-        const context = successor && await this.client.getReviewContext({
-          model_id: request.model_id, revision: successor.id, matrix: request.matrix,
-          threat_id: request.threat_id, route_id: request.route_id,
-        }).catch((error: unknown) => {
-          // A change can remove the route itself. Keep the draft for inspection
-          // if the successor has no readable context for these exact IDs.
-          if (error instanceof ReviewApiError && (error.kind === "validation" || error.kind === "not_found")) return undefined;
-          throw error;
-        });
-        if (!context || !recordsSave(context, pending.reviewerId, request)) {
+        if (successor) {
+          const scope = { model_id: request.model_id, revision: successor.id, matrix: request.matrix };
+          const shown = this.host.target()?.views;
+          const [context, views] = await Promise.allSettled([
+            request.reviews?.length || request.impacts?.length
+              ? this.client.getReviewContext({
+                ...scope, threat_id: request.threat_id, route_id: request.route_id,
+              }).catch((error: unknown) => {
+                // A later change can remove the route altogether.
+                if (error instanceof ReviewApiError && (error.kind === "validation" || error.kind === "not_found")) return undefined;
+                throw error;
+              })
+              : undefined,
+            request.feasibility?.length
+              ? shown?.model_id === scope.model_id && shown.revision === scope.revision
+                ? shown
+                : this.client.refreshModel(scope)
+              : undefined,
+          ]);
+          const confirmed = confirmedSave(
+            pending.submitted, request, successor.id, pending.reviewerId,
+            context.status === "fulfilled" ? context.value : undefined,
+            views.status === "fulfilled" ? views.value : undefined,
+          );
+          this.finishDraft(target.projectId, pending.draft, confirmed);
+          confirmedCount = draftChangeCount(confirmed);
+          if (context.status === "rejected") throw context.reason;
+          if (views.status === "rejected") throw views.reason;
+        }
+        if (confirmedCount !== draftChangeCount(pending.submitted)) {
           pending.status = "different";
-          pending.message = `The app could not match the attempted save to version history. ${versionLabel(latest)} is current. Your draft is kept. Check it against the recorded values before deciding to save again.`;
+          pending.message = confirmedCount > 0
+            ? `Version history contains some submitted changes. The remaining edits could not be confirmed and are kept. ${versionLabel(latest)} is current. Check the remaining draft against the recorded values before deciding to save again.`
+            : `The app could not match the attempted save to version history. ${versionLabel(latest)} is current. Your draft is kept. Check it against the recorded values before deciding to save again.`;
           return;
         }
-        this.finishDraft(target.projectId, pending.draft, pending.submitted);
         result = `Version history contains your submitted changes. ${versionLabel(latest)} is current.`;
       }
       this.pendingSaves.delete(target.projectId);
     } catch (error) {
       pending.status = "pending";
-      pending.message = `The save outcome is still uncertain. Your draft is kept. ${message(error)} Reload version history to check again.`;
+      const kept = confirmedCount > 0
+        ? "Version history confirms some submitted changes. The remaining edits are still uncertain and are kept."
+        : "The save outcome is still uncertain. Your draft is kept.";
+      pending.message = `${kept} ${message(error)} Reload version history to check again.`;
       return;
     } finally {
       if (this.host.target()?.projectId === target.projectId) {
@@ -546,22 +571,75 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
     this.ensureContext();
   }
 
-  private selectRoute(key: string): void {
+  /** Select a route from an exact revision, such as a handoff after showing a saved version. */
+  selectTarget(selection: Omit<ContextRequest, "matrix">): boolean {
     const target = this.host.target();
-    if (this.saving || !target || !this.pathId || !this.routes.some((route) => routeKey(route.threatId, route.id) === key)) return;
-    this.selectedRoute = key;
-    this.routeChoices.set(routeKey(target.projectId, this.pathId), key);
-    this.problems = [];
-    this.confirmingDiscard = false;
-    this.outcome = undefined;
+    return Boolean(target && target.projectId === selection.model_id && target.version.id === selection.revision
+      && this.selectRoute(routeKey(selection.threat_id, selection.route_id)));
+  }
+
+  private selectRoute(key: string): boolean {
+    const target = this.host.target();
+    if (this.saving || !target || target.loading || !target.views.reviewTargets.routes.some((route) => keyOf(route) === key)) return false;
+    const selected = this.selectedTarget(target);
+    if (!selected || key !== keyOf(selected)) {
+      this.resetContext();
+      this.problems = [];
+      this.blocked = undefined;
+      this.confirmingDiscard = false;
+      this.outcome = undefined;
+      this.clearAlert();
+      this.announce("");
+    }
+    this.rememberRoute(target.projectId, target.version.id, key);
     this.render();
     this.ensureContext();
+    return true;
+  }
+
+  private rememberRoute(modelId: string, revision: string, key: string): void {
+    this.routeChoices.set(routeKey(modelId, revision), key);
+    this.projectRouteChoices.set(modelId, key);
+  }
+
+  private selectedTarget(target: ReviewTarget | undefined): ReviewTargetRoute | undefined {
+    if (!target) return undefined;
+    const routes = target.views.reviewTargets.routes;
+    const exact = this.routeChoices.get(routeKey(target.projectId, target.version.id));
+    const remembered = this.projectRouteChoices.get(target.projectId);
+    return routes.find((route) => keyOf(route) === exact)
+      ?? routes.find((route) => keyOf(route) === remembered)
+      ?? routes[0];
+  }
+
+  private pathTargets(target: ReviewTarget | undefined): ReviewTargetRoute[] {
+    if (!target) return [];
+    return target.views.reviewTargets.routes.filter((route) => this.matchesPath(target, route));
+  }
+
+  private matchesPath(target: ReviewTarget, entry: ReviewTargetRoute): boolean {
+    return !target.loading && entry.effective && this.pathId !== undefined && entry.threat_id === this.pathThreatId
+      && this.pathModelFile === projectVersionLabel(target.projectId, target.version.id)
+      && (entry.route.authored_path === this.pathId || entry.route.rating_paths.includes(this.pathId));
+  }
+
+  private reviewPath(): void {
+    const target = this.host.target();
+    const [match] = this.pathTargets(target);
+    if (!target || target.loading || !match || this.saving) return;
+    this.selectRoute(keyOf(match));
+    this.host.showReview();
+  }
+
+  private resetContext(): void {
+    this.contextRequests.cancel();
+    this.context = { status: "idle" };
   }
 
   private edit(field: string, id: string, value: string, category: string | null): void {
     const state = this.context;
     const target = this.host.target();
-    if (state.status !== "ready" || this.saving || !target?.editable) return;
+    if (state.status !== "ready" || this.saving || !target?.editable || target.loading) return;
     const context = state.context;
     const draft = this.currentDraft(true);
     if (!draft || this.pendingDraft(draft)) return;
@@ -586,7 +664,7 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
     this.renderChanges();
     this.renderActions();
     // Route labels say which routes have unsaved changes; redraw them only when that flips.
-    if ((unsavedBefore === 0) !== draft.empty) this.renderRouteOptions();
+    if ((unsavedBefore === 0) !== draft.empty) this.renderRouteOptions(target);
     this.host.unsavedChanged(this.unsavedCount);
   }
 
@@ -629,13 +707,12 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
 
   private ensureContext(): void {
     const target = this.host.target();
-    const route = this.routes.find((candidate) => routeKey(candidate.threatId, candidate.id) === this.selectedRoute);
-    if (this.mode !== "review" || !target || !route || !this.client.hasSession) {
-      this.contextRequests.cancel();
-      this.context = { status: "idle" };
+    const route = this.selectedTarget(target);
+    if (this.mode !== "review" || !target || target.loading || !route || !this.client.hasSession) {
+      this.resetContext();
       return;
     }
-    const key = `${target.projectId}\u0000${target.version.id}\u0000${route.threatId}\u0000${route.id}`;
+    const key = routeKey(routeKey(target.projectId, target.version.id), keyOf(route));
     if ((this.context.status === "ready" || this.context.status === "loading") && this.context.key === key) return;
     const request = this.contextRequests.begin();
     this.context = { status: "loading", key };
@@ -645,9 +722,9 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
       model_id: target.projectId,
       revision: target.version.id,
       matrix: REVIEW_MATRIX,
-      threat_id: route.threatId,
-      route_id: route.id,
-    }, request.signal).then((context) => {
+      threat_id: route.threat_id,
+      route_id: route.route.id,
+    }, request.signal).then((context) => checkReviewTargetContext(context, route)).then((context) => {
       if (!this.contextRequests.isCurrent(request)) return;
       this.contextRequests.complete(request);
       this.context = { status: "ready", key, context };
@@ -664,6 +741,7 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
     const target = this.host.target();
     const example = this.host.example();
     this.renderRecovery();
+    this.renderPathPreview(target);
     if (!target) {
       const show = Boolean(example) && this.host.projectsAvailable();
       this.element.hidden = !show;
@@ -678,56 +756,48 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
     }
     this.element.hidden = false;
     this.element.classList.toggle("is-reviewing", this.mode === "review");
-    this.computeRoutes(target);
     const editable = target.editable;
     this.targetLine.textContent = `${target.projectName} · ${versionLabel(target.version)}${target.kind === "file" ? " (read-only)" : target.version.current ? " (Current)" : " (older version, read-only)"}`;
     if (this.mode === "view") {
       this.routeRow.hidden = true;
       this.actions.hidden = true;
       this.changes.replaceChildren();
-      const unsaved = this.routes.reduce((total, route) => total + draftChangeCount(this.draftFor(route.threatId, route.id)), 0);
-      this.body.innerHTML = editable && this.client.hasSession
+      const matches = this.pathTargets(target);
+      const unsaved = matches.reduce((total, route) => total + draftChangeCount(this.draftFor(route.threat_id, route.route.id)), 0);
+      this.body.innerHTML = editable && this.client.hasSession && matches.length
         ? html`<p>Review this path's proposals and ratings in Review &amp; Edit.${unsaved ? html` This path has ${unsaved} unsaved ${unsaved === 1 ? "change" : "changes"}.` : ""}</p>
 <button type="button" class="review-secondary" data-review-action="review">Review this path</button>`.value
-        : html`<p>${editable ? "Reviewing needs a verified review session, which this app does not have." : readOnlyReason(target)}</p>`.value;
+        : html`<p>${!editable ? readOnlyReason(target) : this.client.hasSession
+          ? "Open Review & Edit to browse this version’s review targets."
+          : "Reviewing needs a verified review session, which this app does not have."}</p>`.value;
       return;
     }
-    this.routeRow.hidden = this.routes.length === 0;
-    this.actions.hidden = !editable;
-    this.renderRouteOptions();
+    this.routeRow.hidden = target.views.reviewTargets.routes.length === 0;
+    this.actions.hidden = !editable || this.routeRow.hidden;
+    this.renderRouteOptions(target);
     this.renderBody();
     this.renderChanges();
     this.renderActions();
   }
 
-  private computeRoutes(target: ReviewTarget): void {
-    const pathId = this.pathId;
-    const seen = new Set<string>();
-    const routes: RouteChoice[] = [];
-    for (const assessment of target.views.risk.assessments) {
-      if (!pathId) break;
-      for (const route of assessment.routes) {
-        const key = routeKey(assessment.threat, route.id);
-        if (seen.has(key) || !(route.rating_paths.includes(pathId) || route.authored_path === pathId)) continue;
-        seen.add(key);
-        const steps = route.steps.map((step) => this.names.of(step)).join(" → ");
-        routes.push({ id: route.id, threatId: assessment.threat, label: `${this.names.of(assessment.threat)} · ${steps}` });
-      }
-    }
-    this.routes = routes.map((route, index) => ({ ...route, label: `Route ${index + 1} of ${routes.length}: ${route.label}` }));
-    const remembered = pathId ? this.routeChoices.get(routeKey(target.projectId, pathId)) : undefined;
-    const keys = routes.map((route) => routeKey(route.threatId, route.id));
-    this.selectedRoute = remembered && keys.includes(remembered) ? remembered : keys[0];
+  private renderPathPreview(target: ReviewTarget | undefined): void {
+    const selected = this.selectedTarget(target);
+    const wasHidden = this.element.classList.contains("review-without-path");
+    const hide = this.mode === "review" && target !== undefined
+      && (!selected || !this.matchesPath(target, selected));
+    this.element.classList.toggle("review-without-path", hide);
+    if (wasHidden && !hide) this.pathPreviewRevealed();
   }
 
-  private renderRouteOptions(): void {
-    this.routeSelect.innerHTML = html`${this.routes.map((route) => {
-      const unsaved = draftChangeCount(this.draftFor(route.threatId, route.id));
-      const key = routeKey(route.threatId, route.id);
-      return html`<option value="${key}"${key === this.selectedRoute ? html` selected` : ""}>${route.label}${unsaved ? " (unsaved changes)" : ""}</option>`;
+  private renderRouteOptions(target: ReviewTarget): void {
+    const selected = this.selectedTarget(target);
+    this.routeSelect.innerHTML = html`${target.views.reviewTargets.routes.map((entry) => {
+      const unsaved = draftChangeCount(this.draftFor(entry.threat_id, entry.route.id));
+      const steps = entry.route.steps.map((step) => this.names.of(step)).join(" → ");
+      const label = `${this.names.of(entry.threat_id)} · ${steps}`;
+      return html`<option value="${keyOf(entry)}"${entry === selected ? html` selected` : ""}>${label}${entry.effective ? "" : " (outside effective paths)"}${unsaved ? " (unsaved changes)" : ""}</option>`;
     })}`.value;
-    this.routeSelect.value = this.selectedRoute ?? "";
-    this.routeSelect.disabled = this.saving || this.routes.length < 2;
+    this.routeSelect.value = selected ? keyOf(selected) : "";
   }
 
   private renderBody(): void {
@@ -747,12 +817,8 @@ ${current ? html`<button type="button" class="review-secondary" data-review-acti
       this.body.innerHTML = html`${notice}<p>Reviewing needs a verified review session from the desktop app, which it does not have, so this version is read-only.</p>`.value;
       return;
     }
-    if (!this.pathId) {
-      this.body.innerHTML = html`${notice}<p>Choose an attack path above to review it.</p>`.value;
-      return;
-    }
-    if (this.routes.length === 0) {
-      this.body.innerHTML = html`${notice}<p>The engine computed no route for this path in ${versionLabel(target.version)}, so there is nothing to review here.</p>`.value;
+    if (target.views.reviewTargets.routes.length === 0) {
+      this.body.innerHTML = html`${notice}<p>This version has no review targets. Review targets appear when the model contains a reviewable attack route.</p>`.value;
       return;
     }
     const state = this.context;
@@ -808,7 +874,7 @@ ${others > 0 ? html`<p class="review-help">${others} more unsaved ${others === 1
     this.discardButton.hidden = !draft || draft.empty;
     this.discardButton.disabled = this.saving || this.pendingDraft(draft);
     if (!this.confirmingDiscard) this.discardButton.textContent = "Discard changes";
-    this.routeSelect.disabled = this.saving || this.routes.length < 2;
+    this.routeSelect.disabled = this.saving || !target || target.loading || target.views.reviewTargets.routes.length < 2;
   }
 
   private pendingDraft(draft: RouteDraft | undefined): boolean {
@@ -856,6 +922,10 @@ ${others > 0 ? html`<p class="review-help">${others} more unsaved ${others === 1
   private announce(text: string): void {
     this.status.textContent = text;
   }
+}
+
+function keyOf(target: ReviewTargetRoute): string {
+  return routeKey(target.threat_id, target.route.id);
 }
 
 function readOnlyReason(target: ReviewTarget): string {

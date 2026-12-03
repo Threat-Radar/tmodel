@@ -151,3 +151,7 @@
   .path-side > .path-view-summary { min-height: auto; overflow: visible; border-left: 0; }
   .path-workspace:has(.review-panel.is-reviewing) { grid-template-columns: minmax(0, 1fr) minmax(360px, 520px); }
 }
+
+/* Review targets can exist without an effective diagram for the selected route. */
+.path-workspace:has(.review-without-path) { grid-template-columns: minmax(0, 1fr); }
+.path-workspace:has(.review-without-path) :is(.path-view-main, .path-view-summary) { display: none; }

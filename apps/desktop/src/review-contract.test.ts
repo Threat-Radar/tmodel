@@ -51,7 +51,7 @@ describe("review contract (#289 examples)", () => {
   });
 
   it("reads the save response as one revision's views, all tagged r2", () => {
-    const views = parseRevisionViews(contract.save.response, { model_id: "local:one", notRevision: "r1" });
+    const views = parseRevisionViews(revisions.save_r2.response, { model_id: "local:one", notRevision: "r1" });
     expect(views.revision).toBe("r2");
     expect(views.graph.nodes).toHaveLength(10);
     expect(views.attackPaths.map((response) => response.goal)).toEqual(["threat:t"]);
@@ -63,7 +63,7 @@ describe("review contract (#289 examples)", () => {
   });
 
   it("refuses views that disagree about their revision, or a save that names its own starting revision", () => {
-    const response = contract.save.response;
+    const response = revisions.save_r2.response;
     expect(() => parseRevisionViews({ ...response, risk: { ...response.risk, revision: "r1" } }, { model_id: "local:one" }))
       .toThrow(/risk view belongs to another revision/);
     expect(() => parseRevisionViews(response, { model_id: "local:one", notRevision: "r2" })).toThrow(/started from/);
@@ -77,6 +77,72 @@ describe("review contract (#289 examples)", () => {
     expect(request).toEqual({ ...contract.refresh_request, revision: "r1" });
     const views = parseRevisionViews(revisions.refresh_r1.response, { model_id: request.model_id, revision: request.revision });
     expect(views.risk.assessments[0].derived_risk).toEqual({ safety: 3, financial: 2, operational: 2, privacy: 1 });
+  });
+
+
+  it("validates the exact review inventory and accepts an empty inventory for an empty model", () => {
+    const before = parseRevisionViews(revisions.refresh_r1.response, { model_id: "local:one", revision: "r1" });
+    expect(before.reviewTargets).toMatchObject({
+      model_id: "local:one", revision: "r1",
+      routes: [{ threat_id: contextRequest.threat_id, route: { id: contextRequest.route_id }, effective: true, assertion_ids: ["assertion:path"] }],
+    });
+    const empty = parseRevisionViews(revisions.empty.response, { model_id: "local:one", revision: "r1" });
+    expect(empty.reviewTargets.routes).toEqual([]);
+    expect(empty.attackPaths).toEqual([]);
+  });
+
+  it("rejects missing, malformed, and mixed-scope inventory responses", () => {
+    const answer = revisions.refresh_r1.response;
+    const inventory = answer.review_targets;
+    const [entry] = inventory.routes;
+    const bad = [
+      undefined, { ...inventory, revision: "r2" }, { ...inventory, model_id: "local:two" },
+      { ...inventory, routes: [] }, { ...inventory, routes: [entry, entry] },
+      ...[
+        { threat_id: "threat:wrong" }, { assertion_ids: ["path:a"] }, { assertion_ids: ["assertion:path", "assertion:path"] },
+        { assertion_ids: [" "] }, { effective: "true" }, { effective: false },
+        { route: { ...entry.route, id: "" } }, { route: { ...entry.route, rating_paths: [] } },
+        { route: { ...entry.route, steps: ["step:wrong"] } }, { route: { ...entry.route, feasibility: undefined } },
+      ].map((change) => ({ ...inventory, routes: [{ ...entry, ...change }] })),
+    ];
+    for (const review_targets of bad) {
+      expect(() => parseRevisionViews({ ...answer, review_targets }, { model_id: "local:one", revision: "r1" }))
+        .toThrow(ReviewApiError);
+    }
+    const report_data = { ...answer.report_data, graph: { ...answer.report_data.graph, revision: "r2" } };
+    expect(() => parseRevisionViews({ ...answer, report_data }, { model_id: "local:one" }))
+      .toThrow(/report graph belongs to another revision/);
+  });
+
+  it("retains an inactive Assertion without adding effective paths, graph links or risk", () => {
+    const { rejected, corrected } = revisions.assertion_only;
+    const views = parseRevisionViews(rejected.views, { model_id: "local:one", revision: "r2" });
+    const restored = parseRevisionViews(corrected.views, { model_id: "local:one", revision: "r3" });
+    expect(views.reviewTargets.routes).toMatchObject([{
+      effective: false, assertion_ids: ["assertion:path"],
+      route: { id: contextRequest.route_id, feasibility: null, rating_paths: [] },
+    }]);
+    expect(views.attackPaths.flatMap((response) => response.paths)).toEqual([]);
+    expect(views.risk.assessments[0].routes).toEqual([]);
+    expect(views.risk.assessments[0].derived_risk.safety).toBeNull();
+    const edge = views.graph.edges.find((edge) => edge.relationship_type === "realizes_threat");
+    expect(edge).toMatchObject({ authored: false, assertions: [{ effective_status: "rejected", human_reviewed: false }] });
+    expect(restored.reviewTargets.routes[0]).toMatchObject({ effective: true, route: { id: contextRequest.route_id } });
+    expect(views.graph.nodes.find((node) => node.id === "path:a")?.properties.attack_feasibility).toBe("high");
+    expect(restored.risk.assessments[0].derived_risk.safety).toBe(5);
+  });
+
+  it("rejects a context that claims feasibility owners outside the selected route", () => {
+    const request = { ...contextRequest, revision: "r2" };
+    const response = revisions.assertion_only.rejected.context;
+    expect(() => parseReviewContext({ ...response, attack_paths: [{ id: "path:b", attack_feasibility: "low" }] }, request))
+      .toThrow(/feasibility owners/);
+    expect(() => parseReviewContext({
+      ...response, permitted_actions: { ...response.permitted_actions, save_feasibility: true },
+    }, request)).toThrow(/feasibility owners/);
+    expect(() => parseReviewContext({
+      ...response, risk_scores: [{ ...response.risk_scores[0], threat: "threat:other" }],
+    }, request)).toThrow(/another target/);
   });
 
   it("builds exactly the contract's save request from the same review and ratings", () => {
