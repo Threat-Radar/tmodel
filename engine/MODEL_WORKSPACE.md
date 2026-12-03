@@ -65,7 +65,7 @@ before.
 | openModel | `GET /workspace/model?model_id=M` | `open_model(model_id)` | app or host |
 | readVersion | `GET /workspace/model?model_id=M&revision=R` | `open_model(model_id, revision)` | app or host |
 | listVersions | `GET /workspace/versions?model_id=M[&revision=R]` | `list_versions(model_id, revision)` | app or host |
-| saveVersion | none | `save_version(model_id, expected_revision, document, description=None, summary=None)` | #289 |
+| saveVersion | none | `save_version(model_id, expected_revision, document, description=None, summary=None, *, ai_draft=None)` | #289; an AI draft's save (#302) |
 
 - **Only the host passes paths.** The `/workspace/host/*` routes take a folder or file
   path, so they refuse any request with an Origin header, which a browser or webview
@@ -89,8 +89,22 @@ before.
   16 KiB as written (indented, as `project.json` holds it) and at most 8 levels deep;
   the engine stores it and does not compute it. A description is at most 500
   characters.
+- **An AI draft's save** (#302, DL-0086). The host's `POST /ai/project/save`
+  (AI_PROPOSALS.md) calls `save_version` with `ai_draft`: `{"operation_id", "sha256",
+  "generated_by"}`, the save's lower-case UUID, the draft text's SHA-256 and who drafted
+  it, at most 4 KiB as written. The new version's record in `project.json` keeps it, and
+  only such a version has the key. One operation id saves at most one version: if a
+  version already holds it, from the same draft and the same source version, that
+  version is the answer and nothing is written; from another draft or source, the save
+  is refused (`validation_error`, field `operation_id`). `saved_ai_draft(model_id,
+  operation_id)` reads that version back, and `current_version_text(model_id, revision)`
+  gives the exact text of a project's current version, for a draft to start from.
+  Lookups trust the record, so a `project.json` with an `ai_draft` the engine would not
+  have written (on v001, one operation id on two versions, a malformed id or digest, or a
+  `generated_by` that is not a JSON object of finite values at most 8 levels deep) is
+  damaged: `workspace_failure`. More keys in it, from a newer engine, are allowed.
 - A version in an answer has `number` (1 for v001, null for a read-only file) for
-  display, and no file name.
+  display, and no file name. A version an AI draft's save made also has `ai_draft`.
 - `GET /workspace/models` also says that every save is checked against the schema
   (`schema_validation`, always true: by LinkML, or without it by `engine/schema_check.py`).
 - A request body must arrive whole within 5 seconds, or the answer is 422.

@@ -11,7 +11,8 @@ in [DL-0082](../design-log/0082-ai-attack-paths/README.md).
 1. Install Ollama from https://ollama.com/download and open it.
 2. In Terminal: `ollama pull qwen3.5:9b` (6.55 GB; for a Mac with 16 GB or more).
 3. Start the engine with `tmodel serve --enable-ai`. The app's launcher does not pass
-   this switch yet (DL-0078's one switch).
+   this switch yet (DL-0078's one switch). With `--projects` as well, the desktop host's
+   operations on a project's version are on too (below).
 
 Only a model on this Mac is used. Ollama can also run "cloud" models on ollama.com
 through the same local server, so the engine refuses a model whose name has a `cloud`
@@ -97,7 +98,9 @@ A draft takes about a minute on an Apple M3 Pro, so show progress and wait up to
 minutes: that is the whole draft's limit, its retries included. A step's `capec` is its
 pattern's CAPEC id, also when the draft reuses the model's own record for the pattern,
 however its `catalog_ref` is written (`capec-125`). Then save `model_text` as the project's next version (for example "AI proposals
-(qwen3.5:9b)") and open Review & Edit. The route writes nothing itself.
+(qwen3.5:9b)") and open Review & Edit. The route writes nothing itself. The desktop app
+saves through the host's operations below instead, which store only a draft the engine
+made.
 
 ### Errors
 
@@ -115,6 +118,122 @@ however its `catalog_ref` is written (`capec-125`). Then save `model_text` as th
 | 503 | `busy` | another draft is running; one runs at a time |
 | 504 | `generation_timeout` | the draft did not finish within five minutes, all its attempts together and the checks, writing and summary of the result included, whether its last answer passed the checks or not; only the route's sending of its answer comes after the last check |
 | 500 | `internal_error` | anything else; the answer never holds a path or a traceback |
+
+## The desktop host's operations on a project (DL-0086)
+
+With `--projects` and `--enable-ai` both on, the engine also answers three routes for
+the desktop host. Through them the app's AI panel (#305, DL-0084) drafts for the exact
+project version it shows, then saves the draft as the project's next version.
+`engine/ai_projects.py` does the work. `examples/ai-proposals/project-contract.json`
+holds their answers, made by `tests/test_ai_projects.py` from the real routes for a
+project made from `imported-example.yaml`.
+
+Only the host can call them. A request needs a loopback Host, no `Origin` header (a
+webview sends one with every POST, so no page can call them; their preflight is refused
+too, and they send no CORS headers, so no page can read even a refusal) and the host's
+secret, `Authorization: Bearer <TMODEL_HOST_TOKEN>`. The project
+must be one the host opened in this engine. The body is one JSON object, sent as
+`application/json`; an unknown field, a field given twice, `NaN` or `Infinity` is
+refused. As for an import, the host's proof keeps its socket open for the request:
+`GET /host/health?challenge=...` with `X-Tmodel-Ai: 1` answers `Connection: keep-alive`
+only while these operations are on, and the host then sends one request on that socket
+(`HTTP/1.0`, `Connection: close`): one of the three, or `GET /ai/status`.
+
+### `POST /ai/project/generate`
+
+Request: `{"model_id", "revision", "max_paths"?}`, at most 16 KiB. `revision` must be the
+project's current version. The engine reads that version's text itself, so the app sends
+no model. `200` is the answer of `POST /ai/attack-paths` plus `source`,
+`{"model_id", "revision"}`: the version it was drafted for. The errors are that route's
+(above), which the app's `readAiError` reads, with these cases added:
+
+| Status | Code | When |
+|---|---|---|
+| 403 | `permission_denied` | no secret or a wrong one, an `Origin`, or a project this engine has not opened |
+| 422 | `validation_error` | a read-only file, a version that is not the current one (the message names the current one), a version the project does not have, one whose file or project is gone or was changed outside the app, or a version over 4 MiB, too large to draft for (as for `POST /ai/attack-paths`) |
+| 422 | `generation_failed` | also when the draft would be larger than a project version may be (16 MiB), its answer larger than the host reads, or its text not valid Unicode |
+| 503 | `not_enabled` | the engine started without `--enable-ai` or without `--projects` |
+
+A draft is its version, at most 4 MiB, with the proposals added. The engine still holds
+each answer to the host's limits (#305's `project_host.rs`): its readers take at most
+32 MiB, some with the headers counted in it, so the answer's body is at most 32 MiB less
+4 KiB, sent as UTF-8, and its `model_text` at most 16 MiB, the most a version may be. A
+larger draft is refused, never cut off. The engine remembers each draft it gives out by its project, its
+version and the SHA-256 of its `model_text`, with the SHA-256 of the version it was made
+from, the newest 256, in memory: a save stores only one of those.
+
+A draft for a project stops after 290 seconds, all its attempts included: the app waits
+five minutes, counted from before the host opens its socket, so it gets the engine's own
+answer, a draft or `generation_timeout`. Closing the socket does not stop a draft: the
+engine finishes it or stops at that limit, and the answer is dropped; until then another
+draft answers `busy`.
+
+### `POST /ai/project/save`
+
+Request: `{"model_id", "expected_revision", "operation_id", "model_text"}`, at most
+32 MiB and 64 KiB. `model_text` is the generate answer's, exactly, and
+`expected_revision` its `source.revision`. `operation_id` is a lower-case UUID
+(`crypto.randomUUID()`), a new one for each save a person asks for.
+
+The engine saves the text as the project's next version only if it drafted that exact
+text for that version, the version is still the current one (checked again under the
+project's lock), and the text passes the checks every save makes: the schema, and the
+graph checks of the risk calculation. The new version's description says it is an AI
+draft, not yet reviewed; its summary is the risk summary a review save writes; and its
+record in `project.json` keeps `ai_draft`: the operation id, the text's SHA-256 and the
+draft's `generated_by` (MODEL_WORKSPACE.md). The original and every earlier version stay
+as they were.
+
+`200`, saved:
+
+```json
+{
+  "status": "committed",
+  "confirmation": {
+    "source": {"projectId": "project:06acc749550acd623b921e8eff448d20", "revision": "v001"},
+    "operationId": "00000000-0000-4000-8000-000000000001",
+    "revision": "v002"
+  }
+}
+```
+
+The same request again answers the same and saves nothing more. `200` with
+`{"status": "unknown", "source", "operationId"}` means the engine cannot say yet: another
+request for the same operation, a save or a lookup, is still running, or the save failed
+in a way the engine could not settle. Ask lookup.
+
+An error means the request wrote nothing; for a new operation id, as the app sends, the
+draft was not saved. To try again, save with a new operation id: one that ended in an
+error may be refused. So the host can pass `409` on as the app's conflict and any other
+error as its refusal, and only a missing or unreadable answer needs a lookup.
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `revision_conflict` | another version was saved since, or the version's content changed under the same label (a folder put back from a copy); `current_revision` names the current version |
+| 403 | `permission_denied` | no secret or a wrong one, an `Origin`, a project this engine has not opened, or text this engine did not draft for that version (after a restart it remembers none: generate again) |
+| 422 | `validation_error` | a malformed field (`fields` names it); an operation id that saved a different draft; or one already reported as not saved |
+| 404 | `not_found` | the project folder or its `project.json` is gone since the host opened it |
+| 503 | `save_failure`, `workspace_failure` | the write failed and was undone, or the project folder could not be read, or `project.json` is damaged |
+| 503 | `not_enabled` | as for generate |
+
+No answer at all (the socket closed, or the app's 30 seconds ran out) is unknown: ask
+lookup, never save again.
+
+### `POST /ai/project/lookup`
+
+Request: `{"model_id", "revision", "operation_id"}`, at most 16 KiB, where `revision` is
+the draft's source version. `200` is one of:
+
+- `committed`, as above, with the version that save made, also after later versions are
+  saved and after the engine restarts: lookup reads `project.json`;
+- `{"status": "not_committed", "source": {"projectId", "revision"}, "operationId"}`: not
+  saved, and final. A save with that operation id is refused from then on, even one
+  still on its way to the engine;
+- `unknown`, as above, while a save or another lookup of that operation is running.
+
+Its errors are save's, without `revision_conflict`; the app reads any of them as unknown.
+The save and lookup answers use the names #305's `ai-persistence.ts` reads (`projectId`,
+`operationId`), so the host passes them on unchanged.
 
 ## What a draft adds to the model
 

@@ -76,14 +76,21 @@ MAX_DOCUMENT_BYTES = 16 * 1024 * 1024  # a model, as YAML, and so each version f
 MAX_PROJECT_BYTES = 16 * 1024 * 1024
 MAX_SUMMARY_BYTES = 16 * 1024  # a version's summary, as written: indented, as in project.json
 MAX_SUMMARY_DEPTH = 8
+MAX_AI_DRAFT_BYTES = 4 * 1024  # a version's ai_draft record, as written
 MAX_DEPTH = 64
 LOCK_TIMEOUT_S = 10.0
 MESSAGE_LIMIT = 300
+# A version saved from an AI draft (#302, DL-0086) records the save in this key: the
+# operation id that saved it, the SHA-256 of the draft's text and who drafted it.
+AI_DRAFT = "ai_draft"
 
 _PROJECT_ID = re.compile(r"project:[0-9a-f]{32}")
 # The temporary files _put leaves in a project folder if the engine stops mid-write.
 _OWN_TEMPORARY = re.compile(r"\.(?:original\.yaml|project\.json)\.[0-9a-f]{16}\.tmp")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+# An AI draft save's operation id: a UUID in lower case, as the app's crypto.randomUUID()
+# writes it.
+OPERATION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # The schema containers. Every one gives a collection it shares with another the same
 # definition, so any container that holds a document's collections checks it alike
@@ -225,6 +232,8 @@ class ProjectWorkspace:
         document: Mapping[str, Any],
         description: str | None = None,
         summary: Mapping[str, Any] | None = None,
+        *,
+        ai_draft: Mapping[str, Any] | None = None,
     ) -> str:
         """Save `document` as the next version if `expected_revision` is still current.
 
@@ -233,23 +242,84 @@ class ProjectWorkspace:
         invalid description or summary, or a failed write raises ReviewError and leaves
         the folder as it was. The document is stored as given and never changed.
         `summary` is any small JSON object the caller supplies, such as a risk summary.
+
+        `ai_draft` marks a save of an AI draft (#302, DL-0086): `{"operation_id",
+        "sha256", "generated_by"}`, stored in the new version's record. One operation id
+        saves at most one version: if a version already holds it, from the same draft
+        and the same source version, that version's label is the answer and nothing is
+        written; from another draft or source, the save is refused.
         """
         model = self._model(model_id)
         _require_id(expected_revision, "expected_revision")
         description = _description(description)
         summary = _summary(summary)
+        draft = _ai_draft(ai_draft)
         if isinstance(model, _File):
             _require_current(model.revision, expected_revision)
             raise ReviewError(
                 "permission_denied", "This model is read-only. Start a project from it to save."
             )
         project = self._project(model_id, model)
+        if draft is not None and (saved := _saved_draft(project, draft, expected_revision)):
+            return saved  # saved before by this operation: never a second version
         _require_current(project["current_version"], expected_revision)  # before any work
         data = self._checked(_plain_document(document), project["container"])
         with self._lock(model):
             project = self._project(model_id, model)
+            if draft is not None and (saved := _saved_draft(project, draft, expected_revision)):
+                return saved
             _require_current(project["current_version"], expected_revision)
-            return self._append(model, project, data, description, summary)
+            return self._append(model, project, data, description, summary, draft)
+
+    def is_open(self, model_id: Any) -> bool:
+        """Whether `model_id` is a project or file the host opened in this engine."""
+        if not isinstance(model_id, str):
+            return False
+        with self._registry:
+            return model_id in self._models
+
+    def current_version_text(self, model_id: str, revision: str) -> str:
+        """The exact text of a project's version `revision`, which must be its current
+        one: what an AI draft for the project starts from (#302, DL-0086).
+
+        A read-only file is permission_denied, an unknown version or one whose file is
+        gone or changed is not_found, and a version that is no longer the current one is
+        revision_conflict, with current_revision.
+        """
+        model = self._model(model_id)
+        _require_id(revision, "revision")
+        if isinstance(model, _File):
+            raise ReviewError(
+                "permission_denied",
+                "This model is read-only. Start a project from it to draft for it.",
+            )
+        project = self._project(model_id, model)
+        record = _version(project, revision)
+        _require_current(project["current_version"], revision)
+        try:
+            # Every version is UTF-8: v001 was read as UTF-8 YAML before it was copied,
+            # and each later one is written as UTF-8; _version_data checked its digest.
+            return self._version_data(model, record).decode("utf-8")
+        except UnicodeDecodeError as exc:  # unreachable unless SHA-256 collides
+            raise _version_gone() from exc
+
+    def saved_ai_draft(self, model_id: str, operation_id: str) -> dict[str, str] | None:
+        """The version that AI draft save `operation_id` made, or None if no version
+        holds it: `{"version", "source_revision", "sha256"}`, read from project.json, so
+        the answer stays the same after later saves and after the engine restarts. A
+        read-only file has none."""
+        model = self._model(model_id)
+        if isinstance(model, _File):
+            return None
+        for record in self._project(model_id, model)["versions"]:
+            draft = record.get(AI_DRAFT)
+            if draft is not None and draft["operation_id"] == operation_id:
+                return {
+                    "version": record["version"],
+                    "source_revision": record["parent_version"],
+                    "sha256": draft["sha256"],
+                }
+        return None
 
     def create_project(
         self,
@@ -464,7 +534,14 @@ class ProjectWorkspace:
         return summary, project["versions"]
 
     def _document(self, model: _Project, record: Mapping[str, Any]) -> dict[str, Any]:
-        """A version's document. A file that is gone, or whose bytes no longer match
+        """A version's document (see _version_data)."""
+        try:
+            return _load(self._version_data(model, record))
+        except ValueError as exc:  # unreachable unless SHA-256 collides
+            raise _version_gone() from exc
+
+    def _version_data(self, model: _Project, record: Mapping[str, Any]) -> bytes:
+        """A version's bytes. A file that is gone, or whose bytes no longer match
         project.json, makes that revision unavailable: not_found, as the interface asks."""
         # The name comes from the checked label, never from the file field as written.
         path = model.folder / VERSIONS / f"{record['version']}.yaml"
@@ -478,10 +555,7 @@ class ProjectWorkspace:
             raise _unreadable() from exc
         if hashlib.sha256(data).hexdigest() != record["sha256"]:
             raise _version_gone()
-        try:
-            return _load(data)
-        except ValueError as exc:  # unreachable unless SHA-256 collides
-            raise _version_gone() from exc
+        return data
 
     def _append(
         self,
@@ -490,6 +564,7 @@ class ProjectWorkspace:
         data: bytes,
         description: str | None,
         summary: dict[str, Any] | None,
+        ai_draft: dict[str, Any] | None = None,
     ) -> str:
         label = version_label(len(project["versions"]) + 1)
         target = model.folder / VERSIONS / f"{label}.yaml"
@@ -508,6 +583,8 @@ class ProjectWorkspace:
             "sha256": hashlib.sha256(data).hexdigest(),
             "summary": summary,
         }
+        if ai_draft is not None:  # only a save of an AI draft has the key
+            record[AI_DRAFT] = ai_draft
         updated = {**project, "current_version": label, "versions": [*project["versions"], record]}
         payload = _json_bytes(updated)
         if len(payload) > MAX_PROJECT_BYTES:  # before anything is written
@@ -684,6 +761,46 @@ def _summary(value: Any) -> dict[str, Any] | None:
     return plain
 
 
+def _ai_draft(value: Any) -> dict[str, Any] | None:
+    """An AI draft save's record for its version (#302): checked, as plain JSON."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or set(value) != {"operation_id", "sha256", "generated_by"}:
+        raise _invalid("ai_draft", "Expected operation_id, sha256 and generated_by.")
+    operation, digest, generated_by = value["operation_id"], value["sha256"], value["generated_by"]
+    if not isinstance(operation, str) or not OPERATION_ID.fullmatch(operation):
+        raise _invalid("operation_id", "Expected a UUID in lower case.")
+    if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+        raise _invalid("ai_draft", "Expected the draft's SHA-256 in lower-case hex.")
+    if not isinstance(generated_by, Mapping):
+        raise _invalid("ai_draft", "Expected generated_by as a JSON object.")
+    plain = {
+        "operation_id": operation,
+        "sha256": digest,
+        "generated_by": _json_value(generated_by, "ai_draft", 0, MAX_SUMMARY_DEPTH),
+    }
+    if len(json.dumps(plain, indent=2, ensure_ascii=False)) > MAX_AI_DRAFT_BYTES:
+        raise _invalid(
+            "ai_draft", f"The record is larger than {MAX_AI_DRAFT_BYTES // 1024} KiB as written."
+        )
+    return plain
+
+
+def _saved_draft(
+    project: Mapping[str, Any], draft: Mapping[str, Any], expected_revision: str
+) -> str | None:
+    """The version an earlier save with this draft's operation id made, or None. The
+    same operation id from another draft, or for another source version, is refused."""
+    for record in project["versions"]:
+        earlier = record.get(AI_DRAFT)
+        if earlier is None or earlier["operation_id"] != draft["operation_id"]:
+            continue
+        if earlier["sha256"] != draft["sha256"] or record["parent_version"] != expected_revision:
+            raise _invalid("operation_id", "This operation id already saved a different draft.")
+        return record["version"]
+    return None
+
+
 def _json_value(value: Any, where: str, depth: int, limit: int = MAX_DEPTH) -> Any:
     """A copy of a JSON value: text, finite numbers, true/false, null, lists, objects."""
     if depth > limit:
@@ -748,6 +865,7 @@ def _valid_project(project: Any) -> bool:
     if not isinstance(versions, list) or not versions:
         return False
     parent = None
+    operations: set[str] = set()
     for number, record in enumerate(versions, 1):
         label = version_label(number)
         if not isinstance(record, dict) or record.get("version") != label:
@@ -765,9 +883,34 @@ def _valid_project(project: Any) -> bool:
             return False
         if not isinstance(record.get("summary"), dict | None):
             return False
+        if AI_DRAFT in record:
+            # Lookups trust it (#302), so it is as the engine writes it: on a later
+            # version (it has a source), and each operation id on one version only.
+            draft = record[AI_DRAFT]
+            if parent is None or not _valid_ai_draft(draft) or draft["operation_id"] in operations:
+                return False
+            operations.add(draft["operation_id"])
         parent = label
     # v001 is the original's bytes, so it has the source's digest.
     return project.get("current_version") == parent and versions[0]["sha256"] == source["sha256"]
+
+
+def _valid_ai_draft(draft: Any) -> bool:
+    """An `ai_draft` record as _ai_draft writes it: more keys from a newer engine pass."""
+    if not (
+        isinstance(draft, dict)
+        and isinstance(draft.get("operation_id"), str)
+        and OPERATION_ID.fullmatch(draft["operation_id"]) is not None
+        and isinstance(draft.get("sha256"), str)
+        and _DIGEST.fullmatch(draft["sha256"]) is not None
+        and isinstance(draft.get("generated_by"), dict)
+    ):
+        return False
+    try:  # finite numbers and no deeper than written, so every answer can carry it
+        _json_value(draft["generated_by"], AI_DRAFT, 0, MAX_SUMMARY_DEPTH)
+    except ReviewError:
+        return False
+    return True
 
 
 def _read_project(folder: Path) -> dict[str, Any]:
