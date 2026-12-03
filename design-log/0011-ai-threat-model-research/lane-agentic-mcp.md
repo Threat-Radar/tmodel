@@ -4,9 +4,9 @@ id: DL-0011-lane-agentic-mcp
 title: "RPT-0014 agentic/MCP WAVE 1 bibliography completion (#78)"
 type: process
 status: draft
-version: "0.1.3"
+version: "0.1.4"
 date: "2026-11-25"
-updated: "2026-11-28"
+updated: "2026-12-02"
 record: RPT-0014
 issue: 78
 defers_to: ARCH-0001
@@ -48,7 +48,13 @@ submodule and its pin are unchanged. The implementation is in the library branch
    source records. Added `prior-art` to `owasp-agentic-threats-mitigations-v1-1`
    and `owasp-mcp-top10-2025`. These are intentional tag-metadata changes; the
    [library audit](https://github.com/Threat-Radar/library/blob/c99758b80aa6f6ebc2cc8075c213af8d0cb54aa4/docs/agentic-mcp-wave1.md)
-   records their scope. Added an owned topic that includes all assigned sources.
+   records their scope, but its historical wording incorrectly says shelf labels
+   were removed from 19 lane-authored tag sets. Only 17 of those 19 records had a
+   shelf label to remove; the other two already had none. The removal count here
+   is 17. [Library#56](https://github.com/Threat-Radar/library/pull/56) contains the
+   corrected audit wording but is still unmerged; this note does not present that
+   correction as part of the immutable `c99758b` snapshot. Added an owned topic
+   that includes all assigned sources.
 3. Read the assigned sources' bibliography or linked security references. Used
    publisher URLs, versioned PDFs, reference numbers and named bibliography
    entries as locators. Compared source identities against all existing library
@@ -194,6 +200,20 @@ whitespace checks in both repos.
 Check the latest exact-head CI results on library#53 and tmodel#271 before
 merging. The earlier approval and CI status above apply to their named commits
 only; merge the library PR before this companion note.
+
+## Review follow-up — 2026-12-02
+
+Address @kriishnaa-18's remaining documentation note on #271: explicitly identify
+and explain the historical audit's 19-versus-17 shelf-removal discrepancy above.
+Retain the immutable merged-library reference and distinguish it from the proposed
+correction in unmerged library#56. Bibliography totals, source provenance, the
+library pin, independent reviewer signatures and the #84 gate are unchanged.
+
+Validation: `python3 bin/validate-archdoc` and `git diff --check`. Compare the linked
+historical audit at `c99758b` with the
+[proposed correction at `5fa22a9`](https://github.com/Threat-Radar/library/blob/5fa22a9ca7be937cc3339797fb37073586f73eca/docs/agentic-mcp-wave1.md);
+both commit references remain immutable. No new human review or source-signature acceptance
+is inferred from this documentation correction.
 
 ## Issue status and next stage
 
