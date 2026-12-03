@@ -745,8 +745,11 @@ def _serve(args: argparse.Namespace) -> int:
         server.serve(
             port=args.port,
             exit_with_parent=args.exit_with_parent,
-            import_enabled=args.enable_import,
             host_token=host_token,
+            import_enabled=args.enable_import,
+            reviewer_identity=(os.environ.get("TMODEL_REVIEWER_ID") or None)
+            if args.projects
+            else None,
             ai_enabled=args.enable_ai,
         )
     except (ValueError, OSError) as exc:
