@@ -80,10 +80,6 @@ MEMBERSHIP = {"Has_Member": "HasMember", "Member_Of": "MemberOf"}
 # The views PLAN-0002 §5 named, which the report shows first.
 NAMED_VIEWS = (1000, 699, 1194)
 WHOLE_NUMBER = re.compile(r"[0-9]+")  # ASCII digits only
-# A CWE List file, known by its name as the engine knows one (`cwe.release_version` once
-# #307 is in): `cwec_v` and a version of two or more numbers, kept whole, so a patch
-# release such as 4.19.1 is one (kriishnaa-18's review of #308). ASCII digits only.
-CWE_FILE = re.compile(r"cwec_v([0-9]+(?:\.[0-9]+)+)(?![0-9])")
 # The file CI can reconcile: MITRE's own zip of a release, which each job downloads (#280).
 RELEASE_URL = re.compile(r"https://cwe\.mitre\.org/data/xml/cwec_v([0-9]+(?:\.[0-9]+)+)\.xml\.zip")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -1347,25 +1343,29 @@ def pinned_releases(library: Library) -> list[dict[str, str]]:
 
     They are the library's `cwe` record and every record linked to it by `supersedes` or
     `superseded_by`, written on either record and through any number of such records,
-    whose content.url names a CWE List file (`CWE_FILE`, as the engine knows one): the line
-    of releases the engine follows. Each keeps its whole version, 4.19.1 as well as 4.21.
-    Refuses a CWE List record that no such link reaches, as the engine does once #307 is
-    in: it could be a newer release whose link was lost. Refuses too a release CI cannot
-    reconcile, since its URL is not MITRE's zip (`RELEASE_URL`), or that pins no SHA-256;
-    and a library whose served release (`cwe.served_record`) is not in the line. None of
-    these is left out without a word (kriishnaa-18's review of #308).
+    that pins a CWE List file: the line of releases the engine follows. It asks the engine
+    first (`cwe.served_record`), so what the engine refuses, CI refuses in the engine's
+    words, even in a library with more than one mistake: among them, a CWE List record
+    that no such link reaches, since it could be a newer release whose link was lost, and
+    a URL that names a CWE List file but cannot be read. Each record is then read by the
+    engine's own rule (`cwe.release_version`, #307), its version spelled as its file
+    spells it, 4.19.1 as well as 4.21. Refuses too a release CI cannot reconcile, since its
+    URL is not MITRE's zip (`RELEASE_URL`), or that pins no SHA-256; and a library whose
+    served release is not the newest in the line, so CI checks the release the engine
+    serves. None of these is left out without a word (kriishnaa-18's reviews of #308).
     """
+    # First, before this reads any record, so the engine's own reason is the one given.
+    served = cwe.served_record(library)
     records = {record.id: record for record in library}
 
     def version(record_id: str) -> str | None:
-        """The release a record's file is, by the file's name; None for any other file,
-        and for a URL that cannot be read at all, as the engine reads it."""
+        """The release a record pins, by the engine's rule (`cwe.release_version`, which
+        raises CweError for a URL that names a CWE List file but cannot be read), spelled
+        as its file's name spells it; None for a record that pins no CWE List file."""
         record = records.get(record_id)
-        try:
-            name = cwe.bundled_name(record.content.url or "") if record is not None else ""
-        except ValueError:  # urlparse refuses a malformed URL, such as an unclosed "["
+        if record is None or cwe.release_version(record) is None:
             return None
-        match = CWE_FILE.match(name)
+        match = cwe.CWE_FILE.match(cwe.bundled_name(record.content.url or ""))
         return match[1] if match else None
 
     if version(cwe.LIBRARY_RECORD) is None:
@@ -1382,7 +1382,6 @@ def pinned_releases(library: Library) -> list[dict[str, str]]:
             if other not in line and version(other) is not None:
                 line.add(other)
                 todo.append(other)
-    served = cwe.served_record(library)  # first, so the engine's own reason is the one given
     stray = sorted(i for i in records if i not in line and version(i) is not None)
     if stray:
         raise cwe.CweError(
@@ -1411,6 +1410,16 @@ def pinned_releases(library: Library) -> list[dict[str, str]]:
         )
 
     releases.sort(key=lambda r: tuple(int(n) for n in r["version"].split(".")))
+    # The engine follows a link written on either record and refuses a newer release it
+    # does not reach (#307), so today the two agree; this keeps them from drifting apart,
+    # as they did before #307, when CI checked 4.21 while the engine served 4.20
+    # (kriishnaa-18's re-review of 1688071).
+    newest = releases[-1]
+    if cwe.release_version(served) != tuple(int(n) for n in newest["version"].split(".")):
+        raise cwe.CweError(
+            f"the CWE release the engine serves ({served.id}, {version(served.id)}) is older "
+            f"than the newest one CI reconciles ({newest['record']}, {newest['version']})"
+        )
     return releases
 
 

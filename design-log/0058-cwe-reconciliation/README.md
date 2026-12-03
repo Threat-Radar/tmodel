@@ -4,9 +4,9 @@ id: DL-0058
 title: "CWE import reconciliation: the file read twice, every loss named, and a CI check on MITRE's release (#146, #61)"
 type: process
 status: draft
-version: "0.3.0"
+version: "0.3.1"
 date: "2026-11-15"
-updated: "2026-12-01"
+updated: "2026-12-02"
 record: DL-0058
 bears_on: [DEC-008]
 defers_to: ARCH-0001
@@ -149,6 +149,18 @@ A reviewer pass found more, all fixed here: a record anywhere in the library who
 
 Thirteen test cases cover this round. The step's command, run with the variable and no file, fails and names the three files with their counts, and passes without the variable; the step sets the variable from `VERSION` with `:?`; in a stand-in suite, a file whose second test skips after it was given the zip fails the run, and passes once that test passes; a patch release keeps its whole version and its place in the line; one that no link joins is refused; `--releases` prints it whole; a release at another host is refused, whether it is the newest or one behind `cwe`; and a record whose URL cannot be parsed is not a release. Nine fail on `95d8c17`; the other four (the variable unset, a stand-in suite whose tests all pass, a served record that pins no CWE List file, and the unparseable URL, which `95d8c17` never parsed) pass on both, as they should. Run locally with MITRE's 4.21 zip, the step passes with `TMODEL_CWE_REQUIRE=4.21` (its four tests pass, 4.20's four skip) and fails with `4.20`, naming each file's count. The four CWE test files: 234 passed, 8 skipped (the whole-release tests, without MITRE's files).
 
+## kriishnaa-18's re-review of `1688071` (#308, 2026-12-02)
+
+@kriishnaa-18 found the CI coverage and patch-version fixes resolved, verified both reports again, and asked for one more: CI's list of releases and the release the engine serves must agree. With #308 alone they did not, in two ways. A record whose URL names a CWE List file but cannot be read, the malformed release her re-review of #307 found, was left out of CI's list without a word when no link joined it to the line, while #307's engine refuses it, since it could be a newer release. And a link written only on the older record put 4.21 in CI's list while main's engine, which followed only `supersedes`, still served 4.20. She recommended merging #307 first. It merged on 2026-12-02, and this branch now merges main.
+
+Merging #307 closes both gaps by itself, since `pinned_releases` already asked the engine (`served_record`) before listing anything, and #307's engine refuses that record and follows a link written on either record. This change makes the agreement hold by rule, not by that order alone:
+
+- **One rule for what a release is.** `pinned_releases` reads every record with the engine's `cwe.release_version`, and its own copy of the file-name rule is gone, so the two cannot drift apart; today it changes no answer. A version is still spelled as its file spells it, `4.19.1` as well as `4.21`.
+- **The engine first.** `pinned_releases` now asks the engine before it reads any record, so CI gives the engine's reason for whatever the engine refuses. Before, it read the `cwe` record first, and a `cwe` record whose own URL names a CWE List file but cannot be read got only "pins no CWE release".
+- **CI checks the release the engine serves.** `pinned_releases` refuses a library whose served release is older than the newest one CI reconciles. #307's engine refuses a newer release it does not reach, so this cannot happen today; the check is there so the two cannot drift apart again without CI failing. It is a broader form of the check the last round tried and dropped: main's engine still lagged then, so it failed this branch's own test of a link written on the older record, which now passes with it.
+
+Ten test cases cover this round: a CWE List URL that cannot be read, linked to the line or not, and the `cwe` record's own; the newest release CI reconciles is the one the engine serves, with the link on the newer record, only on the older one, and through a patch release; a stand-in for the engine before #307, serving 4.20 for a link written only on the older record, is refused; a library with a fork and an unreadable URL gets the engine's reason, the fork; a version spelled `4.021` keeps its spelling; and the test of a served record that pins no CWE List file now expects only #307's reason. Seven fail on `1688071`, most because its engine is from before #307. On the merge with main alone, eight pass, and the two that are this change's own fail: the `cwe` record's URL and the stand-in. A reviewer pass on the first draft found two more problems, both fixed, and their tests fail on that draft: it read records before asking the engine, so with a fork and an unreadable URL CI named the URL rather than the fork, and it respelled `4.021` as `4.21` and then refused the record against its own URL. The real library's `--releases` lists 4.20 and 4.21, as on `1688071`. Run locally with MITRE's 4.21 zip, the reconcile step's `--check` passes, and the whole-release step passes with `TMODEL_CWE_REQUIRE=4.21` (four passed, 4.20's four skipped). The engine suite: 1934 passed, 21 skipped; the three store test files need pyoxigraph, which this Python lacks.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-15: take #146 once #145 was up for review (#248), as local work, nothing committed until reviewed.
@@ -156,6 +168,7 @@ Thirteen test cases cover this round. The step's command, run with the variable 
 - @Clovier, 2026-11-28: "start the fix", after @paria03's re-review of `a385dfa`. Also Claude Code's draft until the review accepts it.
 - @Clovier, 2026-11-29, for #280: "yes download the 4.21 file"; offered to leave Overlaps undeclared or to teach the engine, "teach the engine now, go ahead with the download" (schema 8.0); then "go ahead and start 280". Claude Code's draft until the pull request review accepts it.
 - @Clovier, 2026-12-01: "check where i stand, review what needs to be reviewed, then apply the fixes, commit, push and open pr", after @kriishnaa-18's review of `95d8c17`. Also Claude Code's draft until the review accepts it.
+- @Clovier, 2026-12-02: "update 308", after @kriishnaa-18's re-review of `1688071` and #307's merge. Also Claude Code's draft until the review accepts it.
 
 The code, the report and the choices above are the agent's draft until a human reviews them on the pull request.
 

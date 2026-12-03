@@ -1126,18 +1126,15 @@ def test_a_release_that_pins_no_digest_is_refused(tmp_path):
 
 
 def test_a_served_record_that_pins_no_cwe_list_file_is_refused(tmp_path):
-    # Not a CWE List file, so not in the line: main's engine serves it anyway, and with
-    # #307 in, the engine refuses it first and gives its own reason.
+    # Not a CWE List file, so not in the line: the engine refuses it first (#307) and
+    # gives its own reason.
     root = _library(tmp_path, ("cwe-next", "4.21", "cwe"))
     _rewritten(
         root / "records" / "other" / "cwe-next" / "record.yaml",
         "https://cwe.mitre.org/data/xml/cwec_v4.21.xml.zip",
         "https://capec.mitre.org/data/xml/capec_v3.9.xml",
     )
-    with pytest.raises(
-        cwe.CweError,
-        match=r"serves \(cwe-next\) is not in the line|passes through cwe-next, which pins no",
-    ):
+    with pytest.raises(cwe.CweError, match="passes through cwe-next, which pins no CWE List file"):
         cwe_reconcile.pinned_releases(load_library(root))
 
 
@@ -1189,6 +1186,110 @@ def test_a_patch_release_no_link_joins_is_refused_not_left_out(tmp_path):
     root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-4-19-1", "4.19.1", None))
     with pytest.raises(cwe.CweError, match="no link joins to its cwe line: cwe-4-19-1"):
         cwe_reconcile.pinned_releases(load_library(root))
+
+
+# kriishnaa-18's re-review of 1688071: CI's releases and the engine's served one agree
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_cwe_list_url_that_cannot_be_read_is_refused_not_left_out(tmp_path, capsys, linked):
+    # The engine refuses it, since it could be a newer release (cwe.release_version, #307),
+    # and CI gives the engine's reason. On 1688071, CI left the unlinked one out without a
+    # word, and refused the linked one only because its engine served it.
+    root = _library(
+        tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-4-22", "4.22", "cwe-4-21" if linked else None)
+    )
+    _rewritten(
+        root / "records" / "other" / "cwe-4-22" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+        "https://[cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+    )
+    library = load_library(root)
+    reason = "cwe-4-22 record names a CWE List file in a URL that cannot be read"
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe.served_record(library)
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe_reconcile.pinned_releases(library)
+    assert main(["--releases", str(root)]) == 2
+    assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("where", ["newer record", "older record only", "through a patch"])
+def test_the_newest_release_ci_reconciles_is_the_one_the_engine_serves(tmp_path, where):
+    # A link written only on the older record put 4.21 in CI's list while the engine,
+    # which followed only `supersedes` before #307, served 4.20.
+    if where == "through a patch":
+        releases = (("cwe-4-21", "4.21", "cwe-4-20-1"), ("cwe-4-20-1", "4.20.1", "cwe"))
+    else:
+        releases = (("cwe-4-21", "4.21", "cwe" if where == "newer record" else None),)
+    root = _library(tmp_path, *releases)
+    if where == "older record only":
+        _rewritten(
+            root / "records" / "other" / "cwe" / "record.yaml",
+            "  superseded_by: []\n",
+            "  superseded_by:\n    - cwe-4-21\n",
+        )
+    library = load_library(root)
+    assert cwe.served_record(library).id == "cwe-4-21"
+    assert cwe_reconcile.pinned_releases(library)[-1]["record"] == "cwe-4-21"
+
+
+def test_a_served_release_older_than_the_newest_ci_reconciles_is_refused(tmp_path, monkeypatch):
+    # A link written only on the older record, and a stand-in for the engine before #307,
+    # which served cwe (4.20) for it while CI checked 4.21.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", None))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "  superseded_by: []\n",
+        "  superseded_by:\n    - cwe-4-21\n",
+    )
+    library = load_library(root)
+    monkeypatch.setattr(cwe, "served_record", lambda library: library.get("cwe"))
+    with pytest.raises(
+        cwe.CweError,
+        match=r"the CWE release the engine serves \(cwe, 4\.20\) is older than the newest one "
+        r"CI reconciles \(cwe-4-21, 4\.21\)",
+    ):
+        cwe_reconcile.pinned_releases(library)
+
+
+def test_with_two_mistakes_ci_gives_the_engines_reason(tmp_path):
+    # A fork, and a URL that names a CWE List file but cannot be read: CI asks the engine
+    # before it reads any record, so it names the fork, as the engine does (the review
+    # pass on this round).
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-4-22", "4.22", "cwe"))
+    _rewritten(
+        root / "records" / "other" / "cwe-4-22" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+        "https://[cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+    )
+    library = load_library(root)
+    reason = "the library's CWE line forks: cwe-4-21, cwe-4-22 each supersede cwe"
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe.served_record(library)
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe_reconcile.pinned_releases(library)
+
+
+def test_a_cwe_record_whose_url_cannot_be_read_gets_the_engines_reason(tmp_path):
+    # Before this round, CI said only that the cwe record pins no CWE release.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+        "https://[cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+    )
+    reason = "the library's cwe record names a CWE List file in a URL that cannot be read"
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_release_keeps_its_files_spelling_of_its_version(tmp_path):
+    # MITRE does not pad a number with a zero, but a file that did would be named as it is
+    # in CI, and read as 4.21 by the engine, so CI does not refuse it against itself.
+    root = _library(tmp_path, ("cwe-4-21", "4.021", "cwe"))
+    assert cwe.release_version(load_library(root).get("cwe-4-21")) == (4, 21)
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.021")]
 
 
 WORKFLOW = TESTS.parents[1] / ".github" / "workflows" / "cwe.yml"
