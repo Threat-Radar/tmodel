@@ -17,7 +17,6 @@ from test_review_api import running
 from test_review_service import request, review
 
 from engine.api.host_reviews import PROOF_DOMAIN, HostReviewAPI, local_reviewer
-from engine.api.server import EngineHandler
 from engine.review_workspace import ReviewError
 
 TOKEN = "test-only-host-key-not-a-production-credential"
@@ -115,14 +114,55 @@ def test_http_proof_needs_no_bearer_and_is_not_available_to_webview_origins():
         assert error.value.code == 503
 
 
+def test_project_proof_keeps_the_authenticated_operation_on_one_socket_without_import():
+    projects, api = configured()
+    projects.opened = True
+    with running(api) as url:
+        address = urlsplit(url)
+        with create_connection((address.hostname, address.port), timeout=3) as socket:
+            socket.sendall(
+                f"GET /host/health?challenge={'a' * 64} HTTP/1.0\r\n"
+                f"Host: 127.0.0.1:{address.port}\r\nX-Tmodel-Project: 1\r\n\r\n".encode()
+            )
+            response = HTTPResponse(socket)
+            response.begin()
+            assert response.status == 200
+            assert response.getheader("Connection") == "keep-alive"
+            assert json.loads(response.read()) == api.host_proof("a" * 64)
+            payload = json.dumps({**request(projects), "model_id": MODEL}).encode()
+            socket.sendall(
+                (
+                    f"POST /reviews/context HTTP/1.0\r\nHost: 127.0.0.1:{address.port}\r\n"
+                    f"Authorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
+                ).encode()
+                + payload
+            )
+            response = HTTPResponse(socket)
+            response.begin()
+            assert response.status == 200
+            assert json.loads(response.read())["reviewer_id"] == IDENTITY
+
+
+@pytest.mark.parametrize("configured_host", [False, True])
+def test_project_proof_opt_in_does_not_bypass_host_or_origin_checks(configured_host):
+    api = configured()[1] if configured_host else None
+    with running(api) as url:
+        probe = urllib.request.Request(
+            url + "/host/health?challenge=" + "a" * 64,
+            headers={"X-Tmodel-Project": "1", **({"Origin": "tauri://localhost"} if api else {})},
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(probe)
+        assert error.value.code == (403 if api else 503)
+        assert error.value.headers.get("Connection") != "keep-alive"
+
+
 @pytest.mark.parametrize("import_enabled", [False, True])
-def test_only_the_enabled_native_import_probe_keeps_the_verified_socket_open(
-    monkeypatch, import_enabled
-):
+def test_only_the_enabled_native_import_probe_keeps_the_verified_socket_open(import_enabled):
     _, api = configured()
     challenge = "a" * 64
-    monkeypatch.setattr(EngineHandler, "import_enabled", import_enabled, raising=False)
-    with running(api) as url:
+    with running(api, import_enabled=import_enabled) as url:
         port = urlsplit(url).port
         host = f"Host: 127.0.0.1:{port}\r\n"
         for import_header in ("", "X-Tmodel-Import: 1\r\n"):

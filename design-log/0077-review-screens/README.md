@@ -4,9 +4,9 @@ id: DL-0077
 title: "Review screens: projects, versions, review and rating of attack paths (#290)"
 type: process
 status: draft
-version: "0.1.0"
+version: "0.2.0"
 date: "2026-11-27"
-updated: "2026-11-27"
+updated: "2026-12-02"
 record: DL-0077
 defers_to: ARCH-0001
 bears_on: [R-011, R-018, R-019, DEC-003, DEC-006, DL-0068, DL-0073, DL-0074]
@@ -55,11 +55,11 @@ fixture.
 **Projects, versions and review (#290):**
 
 - `review-contract.ts`: #289's request and response shapes, and parsers that refuse an answer
-  naming another model, revision, threat or route, or whose four views disagree about their
-  revision. `review-client.ts`: getReviewContext, saveModelChanges and refreshModel, each a JSON
+  naming another model, revision, threat or route. A revision loads the report, graph,
+  effective attack paths, calculated risk and review-target inventory together. `review-client.ts`: getReviewContext, saveModelChanges and refreshModel, each a JSON
   POST with the host's bearer session. submitReview and saveRatings are not used: HUMAN_REVIEW.md
   says one Save uses saveModelChanges.
-- `project-workspace.ts`: #288's three webview routes (`GET /workspace/models`,
+- `project-workspace.ts`: #288's two webview reads (`GET /workspace/models`,
   `GET /workspace/versions`) and the provider that joins them to the host's step.
   `project-host.ts`: the host step, behind one function, `hostProjectStep`, and the session probe.
 - `project-controller.ts`: opens a project or a read-only file, loads a version with
@@ -76,18 +76,19 @@ fixture.
   development server opened with `?projectSource=mock`. `project-screens.css`: the styles.
 - `main.ts`: the wiring, every line of it on the desktop side of the existing browser-preview
   guard.
-- Fixtures: `human-review-revisions.json` (the review service's refresh at r1 and context at r2,
-  from `engine/tests/test_review_frontend_fixture.py`, which fails when they drift) and
-  `model-workspace-contract.json` (a copy of #288's examples), both described in the fixtures
-  README.
+- Fixtures include the shared review contract, an accepted → rejected → accepted relationship,
+  an imported model with an empty inventory and #288's workspace contract. The Python fixture
+  test regenerates the review responses with the service and checks them for drift.
 
 ### How the acceptance criteria are met
 
 - **Open, select, review, annotate, accept or reject, as permitted.** Open Existing Project and
   Open Existing Threat Model, and "Start a project" from an example or a read-only file, go
   through the host's step; the project's current version opens in every view. Review & Edit
-  follows the attack-path view's path, lists the engine's computed routes for it (route ids from
-  #63's answer, never built from labels), reads the route's context and shows each Assertion
+  selects independently from `review_targets.routes` using the exact model, revision, threat
+  and route IDs. The selection survives a save, version refresh or reopen when the route still
+  exists. Review this path preselects the matching effective route. The workbench reads its
+  context and shows each Assertion
   (subject, predicate, object, proposer, status), its reviews with rationale and annotation, and
   its history by version. Accept or reject with a rationale and an optional annotation;
   correcting one's own review sends its `review_id`. Each control appears only when
@@ -97,36 +98,41 @@ fixture.
   route) and scenario impact (per risk assessment, safety, financial, operational and privacy)
   are separate sections that say which one applies to the route only and which to every route
   of the threat. Missing ratings, conflicting route ratings and routes without a route-specific
-  path are flagged in words. "Save New Version" sends the route's reviews, feasibility and
-  impact changes as one saveModelChanges request against the version the context was read from.
+  path are flagged in words. The effective route's `rating_paths` must match the context
+  `attack_paths`. Each edit is gated by the relevant `permitted_actions` field. An invalidated
+  feasibility draft stays visible and is omitted explicitly from the save. "Save New Version"
+  sends valid edits in one `saveModelChanges` request against the context revision.
 - **Failures keep the input.** A draft is cleared only after the engine confirms the save.
   Validation errors are listed (and checked before sending); a revision conflict saves nothing,
   overwrites nothing and offers "Load Version N", which keeps the draft and marks it as made on
   the older version; permission and workspace failures stop saving until the review reloads; a
   save failure, an unreachable engine or an unreadable answer keep the draft and allow a retry.
-- **Every view from the saved version.** A save's answer (graph, attack paths, risk and report
-  data, all checked to carry its revision) replaces the report, attack paths, Explore graph,
-  requirements, Risk Score and the review context together, and the panel states the route's
-  recalculated risk beside its previous values.
-- **Tests.** 70 new frontend tests: contract tests against #289's and #288's examples, the
-  client, drafts, the in-memory views, the workspace provider, the project view, the home page
-  and the wiring, and 21 for the review flow end to end.
+- **Every view from the saved version.** A successful save replaces the report, attack paths,
+  Explore graph, requirements, Risk Score and review-target inventory from one revision,
+  reloads review context and updates version history. Superseded context requests are canceled.
+  After a lost response, recovery checks the first successor of the submitted revision.
+  It clears independently confirmed edits and keeps the rest for inspection. Authored path
+  properties can confirm a saved feasibility rating even if the saved review made the route
+  inactive.
 
 ### Choices open to review
 
 - **Review & Edit is the attack-path view with the review form open.** The issue puts the
   controls in the existing attack-path view and the team's design gives Review & Edit its own
-  place in the side navigation; Attack Paths and Review & Edit therefore show the same path, and
-  only Review & Edit shows the form, in the view's side column. Below 1500 pixels the form sits
-  under the drawing, which is shorter in review mode, and the form takes focus scrolling no
-  further than it needs, so the drawing stays in view above it (checked at 1440 by 900 pixels).
+  place in the side navigation. An effective path diagram stays visible when it matches the
+  selected model, revision, threat and path. A shared path's diagram is only shown beside
+  the threat it depicts. The diagram fits once its panel has measurable dimensions.
+  An inactive target opens in the same page with a compact explanation
+  of its exclusion from effective attack paths and risk, its recorded decisions and correction
+  controls. An imported model with an empty inventory has a short empty state.
 - **The Version History table is a disclosure under the project header,** so it is one click
   away from every page.
 - **A version's risk summary** is, per impact category, the highest value the engine derived
   across the version's assessments, with the engine's own category names and the number of
   assessments, or the summary a version recorded when it groups derived risk by category.
-  Neither invents a category. Today #289's save records no summary, so the table shows one for
-  versions this session read or saved, and "Not recorded" for the rest.
+  The workspace records a version description and calculated-risk summary in the atomic save.
+  When version history is unavailable, the app can still show the confirmed revision and its
+  response views.
 - **One draft per route,** because #289's save request names one threat and route. Drafts on
   other routes are kept and counted, live in memory only, and survive a version change or closing
   the project; the page asks before it unloads with any unsaved, where the webview shows that
@@ -145,71 +151,59 @@ fixture.
 - **"Get started" stays** beside the three new options, so the example models and the Library
   remain one click from the home page.
 
-## The host step and what is still pending
+## Native transport
 
-- **#288's contract** is the one in the #288 worktree on 2026-11-27, not yet committed
-  (`engine/MODEL_WORKSPACE.md`, `engine/examples/model-workspace/contract.json`, copied here as a
-  fixture). Once #288 merges, the tests should read #288's file and the copy should go.
-- **The desktop host's part is in #291 since its commit 1a01456**
-  (`apps/desktop/src-tauri/src/project_host.rs`): `project_host_session` and
-  `project_host_step`, with the native pickers, the two commands this change calls. Until a
-  build includes it, projects stay unavailable and the home page says so; the normal launch is
-  as read-only as before. An end-to-end rehearsal with the real engine and the packaged app is
-  still to come. What this entry asked the host for:
-  1. At launch, a token of at least 32 random characters, passed to the engine as
-     `TMODEL_HOST_TOKEN` in its environment (never its arguments), with
-     `serve --projects --enable-import`, and a review session for that token bound to the
-     verified reviewer's Party (HUMAN_REVIEW.md, integration step 2).
-  2. A Tauri command `project_host_session` returning the token to the app's own window, or
-     null when projects are off.
-  3. A Tauri command `project_host_step` taking `{ step }`, where `step` is `{kind:
-     "open-project"}`, `{kind: "open-file"}` or `{kind: "create-project", from}` with `from` one
-     of `{source_file}`, `{model_id}` or `{model_text, name}`. It shows a native folder or file
-     picker (the dialog plugin and its capability), calls the matching
-     `POST /workspace/host/*` route from Rust with the token and no Origin header, and returns
-     the answer's `model_id`, or null when the user cancels. For `model_text` it writes the text
-     to a file the user agrees to, opens it with open-file, and creates the project from that
-     file's model id.
-  4. Both commands registered in `invoke_handler`, and the token kept out of every log.
-- **A gap between #288 and #289:** refreshModel is the only route that returns a workspace
-  model's views, and #289 requires the session's Party to be a human Party in the model. A
-  project from an imported SBOM has no such Party, so it cannot be shown until the engine offers
-  views without that check or the project gains the reviewer's Party. The app reports the
-  engine's refusal. Since 1a01456, #291 lets the native host add its verified reviewer as a
-  Party on the first save (`allow_party_creation`); whether an imported project can be shown
-  before that first save is still to be checked end to end.
+The frontend uses #291's `project_host_session` and `project_host_step` commands.
+The Rust host chooses files and folders and sends project operations on the same socket it
+proved. Imported YAML is staged outside the destination. The packaged engine starts with
+`--projects --enable-import` when host credentials are available. Workspace reads and review
+POST requests still use the verified webview HTTP session.
 
-## How it was checked
+Paria's follow-up is to expose operation-specific native transport for
+`GET /workspace/models`, `GET /workspace/versions`, `POST /reviews/context`,
+`POST /reviews/refresh` and `POST /reviews/changes`. The native interface needs to keep the
+bearer in Rust, reuse the verified connection and cancellation infrastructure, and return the
+HTTP status and structured response body including `current_revision` and validation fields.
+An interrupted save must preserve uncertain-outcome recovery without retrying automatically.
+#296 already provides native import. #305's adapters still require production AI commands,
+launcher activation and authenticated, revision-checked proposal persistence.
 
-- `npm run typecheck`, `npm test` (771 tests, of which 769 pass: #269's dark-mode contrast test
-  fails as it does on e30dc7f, because headless Chrome follows this Mac's dark appearance, and
-  so does the popover-focus case below; CI passes both) and
-  `npm run build`. The real-browser layout test's popover-focus case is
-  timing-dependent on this machine: it failed in 4 of 5 runs on e30dc7f and in 2 of 5 with these
-  changes, which do not touch the page and stylesheets it loads.
-- `render_app.py --check` (the preview is up to date: 10 models, 685 library records), the five
-  publishing test files (40 passed), `check_links.py`, `check_identities.py`,
-  `bin/validate-archdoc` and `git diff --check`. The library submodule is not checked out in
-  this worktree, so the preview and publishing checks ran on a copy of the worktree with the
-  pinned library commit (`e406827`) exported into it; on e30dc7f the same two checks fail in the
-  worktree itself for that reason alone.
-- For the new engine test: the engine suite (901 passed, 10 skipped; 900 and 10 on e30dc7f),
-  `ruff format --check`, the in-process health check, and `ruff check`, whose only findings are
-  the six UP038 ones in `model_graph.py`, `review_service.py` and `tara.py` that the local ruff
-  0.12 also reports on e30dc7f. Under heavy load one run failed #291's
-  `test_invalid_framing_or_large_body_is_rejected` with a reset connection; that file passed
-  three times alone, and the next full run passed.
-- After #291 moved to 1a01456, whose review service now reports each assertion's effective
-  status (`human_reviewed`, `effective_status` and the like), this branch merged it,
-  `human-review-revisions.json` was regenerated with `TMODEL_UPDATE_FIXTURES=1`, and the 70
-  review and project tests pass with it; the whole app suite passes but for the dark-mode
-  contrast test.
-- A headless Chrome tour of a Vite development server with the mock: the home page, opening a
-  project and a read-only file, Review & Edit, a save and its refreshed views, the version table,
-  Risk Score, the Graph, an older version, a validation error, dark mode and a 700 pixel window.
-  The keyboard reaches every option and field in order, Space chooses a verdict, and typing
-  keeps focus while the unsaved count updates. A second tour at 1440 by 900 pixels confirmed the
-  drawing stays in view when Review & Edit opens, as at 1680.
+## Final integration checks
+
+#295 was verified on #291 at `898f9c85314dd9e2d238519f7e14147967e0ff30`, which includes
+main at `aff8d9acc1b3db98159352999c19d13324a55b4e` and merged #303. Its frontend changes
+remain unstaged on `feat/290-review-screens`. The backend and downstream branches were combined
+in temporary checkouts.
+
+- TypeScript and the production build passed. All 881 #295 frontend tests passed,
+  including the Chrome layout, popover-focus and light/dark contrast checks outside the
+  command sandbox.
+- The regenerated review fixture and the review, workspace, import, AI and packaged-engine
+  checks passed together in a clean run of 402 engine tests. Preview freshness and all 40
+  publishing tests passed. Internal links, identities, Ruff, Rust formatting and whitespace
+  checks passed. Architecture validation reported 30 documents and 0 errors.
+- The optimized Apple Silicon app launched from the extracted ZIP and started its bundled
+  engine without a manual Python process. The native rehearsal covered welcome entry, a
+  read-only file, project creation and reopening, Model Report, Graph, Library, Attack Paths,
+  Risk Score, version history and historical read-only controls. Review, rationale, annotation,
+  feasibility and impact saved as new versions. Safety risk increased from 3 to 5 after the
+  feasibility edit, disappeared from the effective route after rejection, and returned to 5
+  after reopening and correcting the rejected Assertion. The review form remained usable in
+  light and dark appearance at 1280 and 910 points. Quitting released the engine port.
+- The combined #296 app used native import with an Alpine SBOM and matching Grype scan, then
+  created and reopened a project with an empty review inventory. The 84 targeted frontend and
+  32 engine tests passed. The unified server retains project and import connection proof and
+  per-server import configuration.
+- In the temporary #305 composition, the regenerated fixture passed its drift check and the
+  production build passed. The handoff uses the saved revision's inventory, matches its exact
+  threat and route, and fits a diagram only for a matching effective target. The full frontend
+  run passed 967 of 968 checks and the isolated replay/contract run passed all 83. The remaining
+  Chrome popover-focus check reproduced at 700 px on retry. Its HTML, stylesheets and probe are
+  byte-identical to the #295 integration, where the full suite passed. The light/dark contrast
+  checks passed. Nineteen native tests passed in the combined tree.
+
+The rehearsal used an ad-hoc signed local ZIP. Ty's release gate remains a Developer ID-signed
+and notarized DMG with a clean download and Gatekeeper launch check.
 
 ## What a human accepted
 
@@ -226,27 +220,12 @@ No human has rejected anything in this entry yet. The agent set these approaches
 
 - **Regenerating the browser preview.** It would add a new bundle to `docs/app/` that every
   other preview-changing pull request would conflict with, and the preview has no projects.
-- **Review & Edit as a page without the attack-path drawing.** The issue asks for the controls
-  in the existing attack-path view.
-- **A description field for a new version.** #289's save request accepts none, and an unknown
-  field fails validation.
 - **Reading a version's views from `GET /workspace/model`.** It returns the YAML document, not
-  the engine's views; refreshModel returns all four from one revision.
+  the engine's views; refreshModel returns the views and review inventory from one revision.
 - **Retrying a conflicting save on the newer version automatically.** That would apply changes
   made against an older version on top of a newer one the reviewer has not seen.
 
 ## Follow-ups
 
-- An end-to-end rehearsal of #291's host part with these screens, the real engine and the
-  packaged app.
-- Engine views for workspace models without the reviewer-Party check, or the importer adding
-  the reviewer's Party, so imported projects can be shown.
-- #289's save could record a version description and the engine's risk summary in #288's
-  `save_version`, which already accepts both.
-- Requirements coverage for a project version uses the frontend fallback, whose notice still
-  calls the model an example.
-
-## Gate
-
-`bin/validate-archdoc` clean. Frontend type check, tests (but the pre-existing dark-mode
-contrast test) and build pass; the preview is unchanged.
+Requirements coverage for a project version uses the frontend fallback, whose notice still
+calls the model an example. Native transport and release work are listed above.

@@ -16,6 +16,7 @@ import {
   type ReviewRecord,
 } from "./review-contract";
 import {
+  feasibilityOwner,
   feasibilityValue,
   impactValue,
   ownReview,
@@ -175,11 +176,12 @@ function historyBlock(input: ReviewRenderInput): SafeHtml | string {
 
 function feasibilityBlock(input: ReviewRenderInput): SafeHtml {
   const { context, names, editable, saving } = input;
-  const owners = context.route.rating_paths.filter((id) => context.attack_paths.some((path) => path.id === id));
+  if (context.problems.includes("review_target_not_effective")) return html``;
+  const owners = context.route.rating_paths.filter((id) => feasibilityOwner(context, id));
   const canRate = editable && context.permitted_actions.save_feasibility;
   const rows = owners.map((pathId, index) => {
     const id = `review-p${index}-feasibility`;
-    const recorded = context.attack_paths.find((path) => path.id === pathId)?.attack_feasibility ?? null;
+    const recorded = feasibilityOwner(context, pathId)?.attack_feasibility ?? null;
     const value = feasibilityValue(context, input.draft, pathId);
     const error = fieldError(input.problems, pathId, "feasibility");
     if (!canRate) {
@@ -267,7 +269,9 @@ ${assessment.problems.length ? html`<ul class="review-flags">${assessment.proble
 /** The whole context: proposals and reviews, then the two kinds of rating, then risk. */
 export function renderReviewContext(input: ReviewRenderInput): string {
   const { context, names } = input;
-  return html`<section class="review-block" aria-labelledby="review-assertions-heading">
+  const inactive = context.problems.includes("review_target_not_effective");
+  return html`${inactive ? html`<p class="review-flag">This relationship is excluded from effective attack paths and risk. Its review history and any permitted corrections are available here.</p>` : ""}
+<section class="review-block" aria-labelledby="review-assertions-heading">
 <h3 id="review-assertions-heading">Proposals and reviews</h3>
 ${input.editable
     ? html`<p class="review-help">Reviewing as ${names.of(context.reviewer_id)}, the reviewer the app's verified session names. Accepting or rejecting records your review in a new version; a proposal stays proposed until the sponsor accepts it, so the app never marks AI output as accepted on its own.</p>`
@@ -292,8 +296,10 @@ export function changeLines(context: ReviewContext, draft: RouteDraft | undefine
     lines.push(`${verdict.charAt(0).toUpperCase()}${verdict.slice(1)}: ${what}`);
   }
   for (const [pathId, rating] of draft.feasibility) {
-    const recorded = context.attack_paths.find((path) => path.id === pathId)?.attack_feasibility ?? null;
-    lines.push(`Feasibility of ${names.of(pathId)}: ${feasibilityLabel(recorded)} to ${feasibilityLabel(rating)}`);
+    const owner = feasibilityOwner(context, pathId);
+    lines.push(owner
+      ? `Feasibility of ${names.of(pathId)}: ${feasibilityLabel(owner.attack_feasibility)} to ${feasibilityLabel(rating)}`
+      : `Feasibility draft for ${names.of(pathId)} (${feasibilityLabel(rating)}) is kept. This path no longer owns feasibility for this route, so this rating will be omitted from the save.`);
   }
   for (const [scoreId, changed] of draft.impacts) {
     const score = context.risk_scores.find((item) => item.id === scoreId);

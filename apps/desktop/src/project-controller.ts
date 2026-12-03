@@ -389,7 +389,9 @@ export class ProjectController implements ReviewWorkbenchHost {
     this.notice = undefined;
     try {
       next = checkProjectVersions(await this.workspace.listVersions(versions.project.id));
-      if (!findVersion(next, views.revision)) throw new Error("the saved version is missing from the list");
+      if (next.project.id !== views.model_id || !findVersion(next, views.revision)) {
+        throw new Error("the saved model or version is missing from the list");
+      }
     } catch {
       next = withSavedVersion(versions, views.revision);
       this.notice = "The version list could not be refreshed, so the new version is shown without its description or date.";
@@ -453,11 +455,11 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   navigate(page: ProjectPage, { focusReview = true } = {}): void {
     this.chrome.setPage(page);
+    this.workbench?.setMode(page === "review" ? "review" : "view");
     if (page === "risk") {
       this.chrome.focusRisk();
       return;
     }
-    this.workbench?.setMode(page === "review" ? "review" : "view");
     this.hooks.activate(page === "review" ? "paths" : page);
     if (page === "review" && focusReview) this.workbench?.focus();
   }

@@ -1,3 +1,4 @@
+import revisions from "./fixtures/human-review-revisions.json";
 import { describe, expect, it, vi } from "vitest";
 import contract from "../../../engine/examples/human-review/contract.json";
 import { NO_REVIEW_SESSION, ReviewApiClient } from "./review-client";
@@ -14,7 +15,7 @@ describe("review client (#289 operations)", () => {
   it("posts JSON with the host's bearer session to the documented routes", async () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input)).pathname;
-      return answer(200, path === "/reviews/context" ? contract.context.response : contract.save.response);
+      return answer(200, path === "/reviews/context" ? contract.context.response : revisions.save_r2.response);
     });
     const client = new ReviewApiClient(session, "http://127.0.0.1:47811", fetchImpl as unknown as typeof fetch);
     await client.getReviewContext(contract.context.request as ContextRequest);
@@ -51,7 +52,7 @@ describe("review client (#289 operations)", () => {
     await expect(client(async () => { throw new TypeError("Failed to fetch"); }).refreshModel(contract.refresh_request))
       .rejects.toMatchObject({ kind: "network", message: "Could not reach the local engine." });
     // A save answer for the revision it started from is not a new version.
-    await expect(client(async () => answer(200, contract.save.response)).saveModelChanges({ ...contract.save.request, expected_revision: "r2" } as SaveRequest))
+    await expect(client(async () => answer(200, revisions.save_r2.response)).saveModelChanges({ ...contract.save.request, expected_revision: "r2" } as SaveRequest))
       .rejects.toBeInstanceOf(ReviewApiError);
   });
 
@@ -60,7 +61,7 @@ describe("review client (#289 operations)", () => {
     const client = new ReviewApiClient(session, "http://127.0.0.1:47811", (async (_input: RequestInfo | URL, init?: RequestInit) => {
       controller.abort();
       if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
-      return answer(200, contract.save.response);
+      return answer(200, revisions.save_r2.response);
     }) as typeof fetch);
     await expect(client.refreshModel(contract.refresh_request, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
   });

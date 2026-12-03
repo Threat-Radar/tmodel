@@ -5,9 +5,8 @@
 // with (engine/MODEL_WORKSPACE.md). The host also owns the session token the
 // /workspace/* and /reviews/* routes need, and keeps it in memory.
 //
-// The Tauri host does not implement these commands yet. Until it does, the
-// probe below finds no session and projects stay unavailable, so the app is as
-// read-only as before. What the host must add is listed in design-log/0077.
+// The packaged Tauri host implements the picker and session commands. Scoped
+// workspace reads and review operations still use the webview session contract.
 
 /** One host step: a native picker, then #288's host-only route. */
 export type HostProjectStep =
@@ -42,7 +41,7 @@ export const NO_PROJECT_HOST: ProjectHost = {
   hostProjectStep: () => Promise.reject(new Error(NO_HOST_REASON)),
 };
 
-/** Tauri commands the host is to provide; their names are this module's contract with it. */
+/** Tauri commands the host provides; their names are this module's contract with it. */
 export const HOST_SESSION_COMMAND = "project_host_session";
 export const HOST_STEP_COMMAND = "project_host_step";
 

@@ -94,16 +94,17 @@ should show `catalog.notice` and link to `catalog.terms_url`. The licence in ful
 > this license in any such copy. CWE is a trademark of The MITRE Corporation. Please
 > contact cwe@mitre.org if you require further clarification on this issue.
 
-## Attack-pattern table (#244)
+## Attack-pattern table and details (#244, #236)
 
 `attack-pattern-table.json` is the engine's answer to `GET /attack-patterns/table`, with no
 parameters, over the CAPEC sample in `engine/tests/fixtures/capec/`: 13 attack patterns
-copied verbatim from CAPEC 3.9. It lets the attack-pattern table view (#236) start before
-the CAPEC import reaches a running engine (DL-0056).
+copied verbatim from CAPEC 3.9 (DL-0056). `attack-pattern-details.json` holds the engine's
+answer to `GET /attack-patterns?id=CAPEC-N` for each of those 13 rows, keyed by CAPEC id
+(DL-0076).
 
-It is generated in the same way as the weakness fixture, and
+Both are generated in the same way as the weakness fixture, and
 `engine/tests/test_attack_pattern_table.py` fails when the engine's answer no longer
-matches it. Agree a new shape on #236 first, then regenerate it from the engine folder:
+matches either. Agree a new shape on #236 first, then regenerate both from the engine folder:
 
 ```sh
 cd engine && TMODEL_UPDATE_FIXTURES=1 .venv/bin/pytest tests/test_attack_pattern_table.py
@@ -129,6 +130,15 @@ edition, publication, publisher, date and URL (`resolved` is false for one the r
 does not define), and the tmodel objects the import makes for it. `GET /attack-patterns`
 without parameters says where each CAPEC field goes, which links the import could not
 map, and which citations and attack-pattern links name nothing in the release.
+
+The desktop app uses these two fixtures only when opened with
+`?attackPatternSource=fixture`; its normal source is the local engine and the pinned
+release. The GitHub Pages build uses them because a static page has no local engine or
+catalog. Unlike the weakness fixture, they include every row's full entry, so the
+fixture's details view shows the engine's own answers rather than stopping at the row.
+The app loads `attack-pattern-details.json` as a separate chunk, on the first selected
+row or search, and reads alternate terms from it, so the fixture's search looks in the
+same fields as the engine's.
 
 The rows are CAPEC content. The CAPEC Terms of Use (https://capec.mitre.org/about/termsofuse.html)
 allow copies provided that each one reproduces MITRE's copyright designation and licence,
@@ -175,22 +185,27 @@ cd engine && TMODEL_UPDATE_FIXTURES=1 .venv/bin/pytest tests/test_sdl.py
 
 ## Review screens (#290)
 
-`human-review-revisions.json` is the #289 review service's own answer, for the shared
-example in `engine/examples/human-review/`, to the two requests the review screens need
-beside `contract.json`'s: the refresh of r1 (a project version before its first save) and
-the context at r2 (after the contract's save, with the reviewer's own review to correct).
-`engine/tests/test_review_frontend_fixture.py` makes them with the same model, workspace
-double, principal and save request, and fails when they drift. After a contract change
-agreed on #289 and #290, regenerate it from the engine folder:
+`human-review-revisions.json` records the review service's refresh, atomic save
+and context responses for the executable example in
+`engine/examples/human-review/`. It also records three revisions of a synthetic
+Assertion-only relationship with accepted, rejected and corrected decisions.
+The rejected revision preserves the review target and history, with no effective
+route or feasibility owner. The imported-product example has an empty target
+inventory. All revision views carry the inventory's exact model and revision.
+
+`engine/tests/test_review_frontend_fixture.py` regenerates these responses and
+checks them for drift against #291's service. Use the engine's Python environment:
 
 ```sh
-cd engine && TMODEL_UPDATE_FIXTURES=1 .venv/bin/pytest tests/test_review_frontend_fixture.py
+cd engine && TMODEL_UPDATE_FIXTURES=1 python -m pytest tests/test_review_frontend_fixture.py
 ```
 
-`model-workspace-contract.json` is a copy of #288's `engine/examples/model-workspace/contract.json`
-(SHA-256 `efd4750f6b61a8c2…`), its examples of every workspace operation and error, made
-by #288's own tests. #288 is not merged into this branch yet; once it is, the tests should
-read #288's file instead and this copy should go.
+`model-workspace-contract.json` mirrors the executable
+`engine/examples/model-workspace/contract.json` at the #291 integration base
+(SHA-256 `089455ac23d16fc7…`). Its model listing reports schema validation in
+standalone builds as well as Python environments with LinkML.
+
+## Import New Product (#287)
 
 `sbom-import-responses.json` holds answers of the engine's `POST /import/sbom` for the
 Import New Product screen, in that route's contract shape: a success, a success with a
@@ -199,9 +214,10 @@ message are the #257 importer's own output for its `alpine-3.24.2` test files, f
 `import_sbom.build()` with `--platform linux/arm64/v8`, `linux/amd64`, and no scan or
 platform; `counts.assertions` is `match_assertions + cwe_assertions`, as the route adds it,
 and `product` and `suggested_name` are the values the route's contract example gives for
-this image. The importer is not on this branch, so no test here regenerates them. The model
-texts were made again from #268's 55a5f40, whose ids end in 16 hex digits of their keys'
-SHA-256 where they had 8; nothing else in them changed.
+this image. The desktop tests replay these snapshots.
+`engine/tests/test_import_route.py` checks the live import route with the same
+Alpine inputs. The snapshot model IDs use 16 hex digits of the SHA-256 keys
+as in #268 (55a5f40).
 
 ## AI proposal replay
 

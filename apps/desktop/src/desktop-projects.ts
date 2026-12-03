@@ -59,16 +59,39 @@ export const PROJECT_NOTICE = "Project version. A project starts from a model yo
 
 /** The attack-path view, telling the review panel which path it shows. */
 export class ProjectAttackPathView extends AttackPathView {
-  onPathShown?: (pathId: string | undefined) => void;
+  onPathShown?: (pathId: string | undefined, threatId?: string, modelFile?: string) => void;
+  private pathReport?: ModelReport;
 
   override setReport(report: ModelReport | undefined, message?: string): void {
-    super.setReport(report, message);
-    this.onPathShown?.(this.currentPathId);
+    this.pathReport = report;
+    this.updatePath(() => super.setReport(report, message));
   }
 
   override showPath(pathId: string): void {
-    super.showPath(pathId);
-    this.onPathShown?.(this.currentPathId);
+    this.updatePath(() => super.showPath(pathId));
+  }
+
+  override resize(): void {
+    if (this.elements.canvas.clientWidth > 0 && this.elements.canvas.clientHeight > 0) super.resize();
+  }
+
+  private updatePath(update: () => void): void {
+    // The workbench decides whether this path can be shown. Let it update the
+    // panel before measuring the canvas, keeping the pending fit if hidden.
+    const visible = this.visible;
+    this.visible = false;
+    try {
+      update();
+      this.notifyPathShown();
+    } finally {
+      this.visible = visible;
+    }
+    this.resize();
+  }
+
+  private notifyPathShown(): void {
+    const path = this.pathReport?.attackPaths.find((row) => row.id === this.currentPathId);
+    this.onPathShown?.(path?.id, path?.threat?.id, this.pathReport?.model.file);
   }
 
   /** Review mode changes the canvas dimensions. Fit once the destination layout is active. */
@@ -175,9 +198,9 @@ export class DesktopProjects {
         this.enterWorkspace();
       },
     });
-    this.workbench = new ReviewWorkbench(client, this.controller, documentRoot);
+    this.workbench = new ReviewWorkbench(client, this.controller, documentRoot, () => options.pathView.resize());
     this.controller.attach(this.workbench);
-    options.pathView.onPathShown = (pathId) => this.workbench.pathChanged(pathId);
+    options.pathView.onPathShown = (pathId, threatId, modelFile) => this.workbench.pathChanged(pathId, threatId, modelFile);
 
     let opening = false;
     const addOpenAction = (button: HTMLButtonElement, label: string, open: () => Promise<boolean>) => {

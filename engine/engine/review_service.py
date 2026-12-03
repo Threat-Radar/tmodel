@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 from uuid import uuid4
@@ -118,31 +119,94 @@ class ReviewService:
             raise ReviewError("permission_denied", "Create an editable copy before saving.")
         return snapshot
 
+    @staticmethod
+    def _review_routes(doc: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Retain canonical review targets without enabling them in risk analysis.
+
+        A rejected Assertion-only link still needs to be inspected or corrected.
+        This separate inventory grants neither acceptance nor effective risk input.
+        """
+        effective = AttackGraph.from_dict(doc)
+        threats = _records(doc, "threat_instances")
+        authored_links = frozenset(
+            (assertion.get("subject"), assertion.get("object"))
+            for assertion in doc.get("assertions") or []
+            if assertion.get("assertion_status") == "accepted"
+            and assertion.get("predicate") == "realizes_threat"
+            and assertion.get("subject") in effective.paths
+            and assertion.get("object") in threats
+        )
+        review_graph = replace(
+            effective, accepted_path_links=effective.accepted_path_links | authored_links
+        )
+        feasibility = {
+            key: path.get("attack_feasibility")
+            for key, path in _records(doc, "attack_paths").items()
+        }
+        inventory = []
+        for threat in review_graph.threats():
+            effective_routes = {
+                route["id"]: route
+                for route in (
+                    rated_routes(effective, threat, feasibility)
+                    if threat in effective.threats()
+                    else []
+                )
+            }
+            for route in rated_routes(review_graph, threat, feasibility):
+                owners = set(route["rating_paths"])
+                assertions = [
+                    assertion
+                    for assertion in doc.get("assertions") or []
+                    if assertion.get("subject") == threat
+                    or (
+                        assertion.get("subject") in owners
+                        and assertion.get("predicate") == "realizes_threat"
+                        and assertion.get("object") == threat
+                    )
+                ]
+                inventory.append(
+                    {
+                        "threat_id": threat,
+                        # Review-only owners identify exact Assertions, never
+                        # grant feasibility writes or supply displayed ratings.
+                        "route": effective_routes.get(route["id"])
+                        or {
+                            **route,
+                            "rating_paths": [],
+                            "feasibility": None,
+                            "problems": ["review_target_not_effective"],
+                        },
+                        "effective": route["id"] in effective_routes,
+                        "assertion_ids": [assertion["id"] for assertion in assertions],
+                    }
+                )
+        return inventory
+
     def _selection(self, doc: Mapping[str, Any], request: Mapping[str, Any]) -> dict[str, Any]:
         threat = _text(request.get("threat_id"), "threat_id", 256)
         route_id = _text(request.get("route_id"), "route_id", 256)
-        graph = AttackGraph.from_dict(doc)
-        if threat not in graph.threats():
+        inventory = self._review_routes(doc)
+        if not any(target["threat_id"] == threat for target in inventory):
             _invalid("threat_id", "Expected a threat with an authored attack path.")
-        paths = _records(doc, "attack_paths")
-        routes = rated_routes(
-            graph, threat, {key: path.get("attack_feasibility") for key, path in paths.items()}
+        target = next(
+            (
+                target
+                for target in inventory
+                if target["threat_id"] == threat and target["route"]["id"] == route_id
+            ),
+            None,
         )
-        route = next((route for route in routes if route["id"] == route_id), None)
-        if route is None:
+        if target is None:
             _invalid("route_id", "This route does not belong to the selected threat and revision.")
-        owners = set(route["rating_paths"])
-        assertions = [
-            assertion
-            for assertion in doc.get("assertions") or []
-            if assertion.get("subject") == threat
-            or (
-                assertion.get("subject") in owners
-                and assertion.get("predicate") == "realizes_threat"
-                and assertion.get("object") == threat
-            )
-        ]
-        return {"threat": threat, "route": route, "owners": owners, "assertions": assertions}
+        assertions = _records(doc, "assertions")
+        return {
+            "threat": threat,
+            "route": target["route"],
+            "owners": set(target["route"]["rating_paths"]),
+            "assertions": [assertions[key] for key in target["assertion_ids"]],
+            "effective": target["effective"],
+        }
 
     def _views(
         self, doc: Mapping[str, Any], matrix: Any, model_id: str, *, editable: bool = True
@@ -157,6 +221,7 @@ class ReviewService:
         return {
             "graph": project_model_graph(doc).to_dict(),
             "attack_paths": paths,
+            "review_targets": {"routes": self._review_routes(doc)},
             "risk": risk,
             "model": model_summary(
                 doc,
@@ -172,7 +237,7 @@ class ReviewService:
         tagged = {
             name: {"model_id": model_id, "revision": revision, **value}
             for name, value in views.items()
-            if name in {"graph", "risk"}
+            if name in {"graph", "risk", "review_targets"}
         }
         tagged["graph"]["file"] = model_id
         paths = [{"file": model_id, **response} for response in views["attack_paths"]]
@@ -227,17 +292,21 @@ class ReviewService:
         ids = {assertion["id"] for assertion in assertions}
         reviews = [r for r in doc.get("reviews") or [] if r.get("reviews") in ids]
         parties = _records(doc, "parties")
-        history, seen = [], set()
+        history, previous = [], {}
         for prior in self.workspace.history(snapshot.model_id, snapshot.revision):
             if prior.model_id != snapshot.model_id:
                 raise ReviewError(
                     "workspace_failure", "Workspace returned another model's history."
                 )
+            current = {}
             for review in prior.document.get("reviews") or []:
+                if review.get("reviews") not in ids:
+                    continue
                 key = json.dumps(review, sort_keys=True, default=str)
-                if review.get("reviews") in ids and key not in seen:
+                current[review["id"]] = key
+                if previous.get(review["id"]) != key:
                     history.append({"revision": prior.revision, "review": deepcopy(review)})
-                    seen.add(key)
+            previous = current
         owners = selected["owners"]
         actions = principal.actions if snapshot.editable else frozenset({"read"})
         return _json_safe(
@@ -272,7 +341,10 @@ class ReviewService:
                     and any(review.get("reviewer") == principal.party_id for review in reviews),
                     "accept_proposal": False,
                 },
-                "problems": [] if owners else ["route_specific_path_required"],
+                "problems": (
+                    ["route_specific_path_required"] if selected["effective"] and not owners else []
+                )
+                + ([] if selected["effective"] else ["review_target_not_effective"]),
             }
         )
 
@@ -296,7 +368,7 @@ class ReviewService:
                 _invalid("request", "Provide at least one review or rating update.")
             description = request.get("description")
             if description is not None:
-                _text(description, "description")
+                _text(description, "description", 500)
             commit_version = getattr(self.workspace, "commit_version", None)
             if description is not None and commit_version is None:
                 raise ReviewError(

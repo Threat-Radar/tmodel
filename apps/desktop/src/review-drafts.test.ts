@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import contract from "../../../engine/examples/human-review/contract.json";
 import revisions from "./fixtures/human-review-revisions.json";
-import { parseReviewContext, REVIEW_MATRIX, TEXT_LIMIT, type ContextRequest, type ReviewContext } from "./review-contract";
+import { parseReviewContext, parseRevisionViews, REVIEW_MATRIX, TEXT_LIMIT, type ContextRequest, type ReviewContext } from "./review-contract";
 import {
   clearSaved,
+  confirmedSave,
   draftChangeCount,
   planSave,
   reviewValues,
@@ -77,6 +78,8 @@ describe("review drafts", () => {
     const draft = draftFor(context);
     setReviewField(context, draft, "assertion:path", "verdict", "accepted");
     setFeasibility(context, draft, "path:a", "high");
+    expect(draft.feasibility.size).toBe(0);
+    setFeasibility(r1(), draft, "path:a", "high");
     const plan = planSave(context, draft, REVIEW_MATRIX);
     expect(plan.problems.map((problem) => problem.message)).toEqual([
       "This session cannot record this review.",
@@ -93,6 +96,52 @@ describe("review drafts", () => {
     expect(plan.stale).toEqual(["path:gone", "risk:gone"]);
     expect(plan.changes).toBe(0);
     expect(draftChangeCount(draft)).toBe(2);
+  });
+
+
+  it("keeps an invalidated feasibility draft while planning permitted review and impact changes", () => {
+    const original = r1();
+    const draft = draftFor(original);
+    setFeasibility(original, draft, "path:a", "high");
+    const request = { ...contract.context.request, revision: "r2" };
+    const context = parseReviewContext(revisions.assertion_only.rejected.context, request);
+    setFeasibility(context, draft, "path:unrelated", "medium");
+    setReviewField(context, draft, "assertion:path", "verdict", "accepted");
+    setImpact(context, draft, "risk:r", "privacy", "major");
+    const plan = planSave(context, draft, REVIEW_MATRIX);
+    expect(plan.problems).toEqual([]);
+    expect(plan.stale).toEqual(["path:a"]);
+    expect(plan.request).toMatchObject({
+      expected_revision: "r2",
+      reviews: [{ review_id: "review:initial", verdict: "accepted" }],
+      impacts: [{ risk_score_id: "risk:r", values: { privacy: "major" } }],
+    });
+    expect(plan.request).not.toHaveProperty("feasibility");
+    clearSaved(draft, snapshot(draft, plan.request));
+    expect(draft.feasibility).toEqual(new Map([["path:a", "high"]]));
+  });
+
+  it("reconciles exact successor evidence and preserves ratings edited since submission", () => {
+    const context = r1();
+    const successor = r2();
+    const draft = draftFor(context);
+    setFeasibility(context, draft, "path:a", "high");
+    setImpact(context, draft, "risk:r", "privacy", "major");
+    setImpact(context, draft, "risk:r", "safety", "moderate");
+    const { request } = planSave(context, draft, REVIEW_MATRIX);
+    const submitted = snapshot(draft, request);
+    const views = parseRevisionViews(revisions.save_r2.response, { model_id: request.model_id, revision: "r2" });
+    expect(confirmedSave(submitted, request, "r3", context.reviewer_id, successor, views).empty).toBe(true);
+    expect(confirmedSave(submitted, request, "r2", context.reviewer_id, undefined, {
+      ...views, reviewTargets: { ...views.reviewTargets, routes: [] },
+    }).empty).toBe(true);
+    setFeasibility(context, draft, "path:a", "medium");
+    const confirmed = confirmedSave(submitted, request, "r2", context.reviewer_id, successor, views);
+    expect(confirmed.feasibility.get("path:a")).toBe("high");
+    expect(confirmed.impacts.get("risk:r")).toEqual(new Map([["privacy", "major"]]));
+    clearSaved(draft, confirmed);
+    expect(draft.feasibility.get("path:a")).toBe("medium");
+    expect(draft.impacts.get("risk:r")).toEqual(new Map([["safety", "moderate"]]));
   });
 
   it("clears only what a save stored, keeping anything changed after the save began", () => {

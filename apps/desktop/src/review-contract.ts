@@ -104,10 +104,24 @@ export interface ReviewStateSummary {
 export interface ReviewRoute {
   id: string;
   steps: string[];
+  goal_step: string;
   authored_path: string | null;
   rating_paths: string[];
   feasibility: FeasibilityValue | null;
   problems: string[];
+}
+
+export interface ReviewTargetRoute {
+  threat_id: string;
+  route: ReviewRoute;
+  effective: boolean;
+  assertion_ids: string[];
+}
+
+export interface ReviewTargetInventory {
+  model_id: string;
+  revision: string;
+  routes: ReviewTargetRoute[];
 }
 
 export interface ReviewAttackPath {
@@ -156,6 +170,7 @@ export interface RevisionViews {
   graph: EngineGraphResponse;
   attackPaths: AttackPathResponse[];
   risk: RiskCalculation;
+  reviewTargets: ReviewTargetInventory;
   /** The engine's `report_data`: the existing report builder's input for this revision. */
   reportInput: ModelReportInput;
 }
@@ -257,23 +272,37 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
   if (!Array.isArray(value.problems) || !value.problems.every((item) => typeof item === "string")) {
     throw malformed("the problems are not a list of codes");
   }
+  const attackPaths = list(value.attack_paths, "attack_paths").map((item) => {
+    if (!isRecord(item) || !isText(item.id) || !optionalFeasibility(item.attack_feasibility)) {
+      throw malformed("an attack path record is incomplete");
+    }
+    return { id: item.id, attack_feasibility: (item.attack_feasibility ?? null) as FeasibilityValue | null };
+  });
+  const riskScores = list(value.risk_scores, "risk_scores").map(parseRiskScore);
+  const assertionIds = assertions.map((assertion) => assertion.id);
+  if (!sameIds(route.rating_paths, attackPaths.map((path) => path.id))
+    || (actions.save_feasibility && !attackPaths.length)) {
+    throw malformed("its feasibility owners do not match the review route");
+  }
+  if (!sameIds(assertionIds, states.map((state) => state.id))
+    || assertions.some((assertion) => assertion.subject !== request.threat_id
+      && (assertion.predicate !== "realizes_threat" || assertion.object !== request.threat_id))
+    || [...reviews, ...history.map((entry) => entry.review)].some((review) => !assertionIds.includes(review.reviews))
+    || riskScores.some((score) => score.threat !== request.threat_id)) {
+    throw malformed("its review records or risk scores belong to another target");
+  }
   return {
     model_id: request.model_id,
     revision: request.revision,
     reviewer_id: value.reviewer_id,
     route,
     threat: { id: request.threat_id },
-    attack_paths: list(value.attack_paths, "attack_paths").map((item) => {
-      if (!isRecord(item) || !isText(item.id) || !optionalFeasibility(item.attack_feasibility)) {
-        throw malformed("an attack path record is incomplete");
-      }
-      return { id: item.id, attack_feasibility: (item.attack_feasibility ?? null) as FeasibilityValue | null };
-    }),
+    attack_paths: attackPaths,
     assertions,
     reviews,
     history,
     review_states: states,
-    risk_scores: list(value.risk_scores, "risk_scores").map(parseRiskScore),
+    risk_scores: riskScores,
     calculated_risk: parseRisk(value.calculated_risk, request.model_id),
     permitted_actions: Object.fromEntries(names.map((name) => [name, actions[name] === true])) as unknown as PermittedActions,
     problems: [...value.problems] as string[],
@@ -281,7 +310,7 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
 }
 
 /**
- * A save or refresh answer: all four views tagged with one model and revision.
+ * A save or refresh answer: all views tagged with one model and revision.
  * `revision` is the revision a refresh asked for; `notRevision` is the revision
  * a save started from, which a new saved revision can never equal.
  */
@@ -308,9 +337,23 @@ export function parseRevisionViews(
   const paths = tagged("attack_paths");
   const attackPaths = list(paths.responses, "attack path responses").map(parseAttackPathResponse);
   const risk = parseRisk(tagged("risk"), expected.model_id);
+  const inventory = tagged("review_targets");
+  const reviewTargets = {
+    model_id: expected.model_id,
+    revision,
+    routes: parseReviewTargets(inventory.routes, graph, risk),
+  };
   const report = tagged("report_data");
+  if (!isRecord(report.graph) || report.graph.model_id !== expected.model_id || report.graph.revision !== revision) {
+    throw malformed("its report graph belongs to another revision");
+  }
   const reportGraph = parseGraph(report.graph, "report graph");
   const reportPaths = list(report.attackPaths, "report attack paths").map(parseAttackPathResponse);
+  const model = parseModelSummary(report.model);
+  if ([graph.file, reportGraph.file, model.id, model.file, ...attackPaths.map((path) => path.file),
+    ...reportPaths.map((path) => path.file)].some((id) => id !== expected.model_id)) {
+    throw malformed("a view names another model");
+  }
   if (reportGraph.nodes.length !== graph.nodes.length || reportGraph.edges.length !== graph.edges.length
     || reportPaths.length !== attackPaths.length) {
     throw malformed("its report and its graph describe different models");
@@ -321,7 +364,8 @@ export function parseRevisionViews(
     graph,
     attackPaths,
     risk,
-    reportInput: { model: parseModelSummary(report.model), graph: reportGraph, attackPaths: reportPaths },
+    reviewTargets,
+    reportInput: { model, graph: reportGraph, attackPaths: reportPaths },
   };
 }
 
@@ -340,18 +384,94 @@ function parseRisk(value: unknown, modelId: string): RiskCalculation {
   }
 }
 
+/** Check the context against the selected inventory entry from the same revision. */
+export function checkReviewTargetContext(context: ReviewContext, target: ReviewTargetRoute): ReviewContext {
+  const inactive = context.problems.includes("review_target_not_effective");
+  if (context.threat.id !== target.threat_id || target.effective === inactive || !sameRoute(context.route, target.route)
+    || !sameIds(context.assertions.map((assertion) => assertion.id), target.assertion_ids)) {
+    throw malformed("its context does not match the selected review target");
+  }
+  return context;
+}
+
+function parseReviewTargets(value: unknown, graph: EngineGraphResponse, risk: RiskCalculation): ReviewTargetRoute[] {
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const subjects = new Map<string, string>();
+  const objects = new Map<string, string>();
+  for (const edge of graph.edges) {
+    if (edge.relationship_type === "subject") subjects.set(edge.source, edge.target);
+    if (edge.relationship_type === "object") objects.set(edge.source, edge.target);
+  }
+  const effective = new Map<string, ReviewRoute>();
+  for (const assessment of risk.assessments) {
+    for (const route of assessment.routes) {
+      effective.set(JSON.stringify([assessment.threat, route.id]), parseRoute(route));
+    }
+  }
+  const seen = new Set<string>();
+  const targets = list(value, "review target routes").map((item) => {
+    if (!isRecord(item) || !isText(item.threat_id) || nodes.get(item.threat_id)?.domain_type !== "ThreatInstance"
+      || typeof item.effective !== "boolean" || !ids(item.assertion_ids)) {
+      throw malformed("a review target has invalid threat, Assertion IDs or effective status");
+    }
+    for (const id of item.assertion_ids) {
+      const assertion = nodes.get(id);
+      const related = subjects.get(id) === item.threat_id || (
+        assertion?.properties?.predicate === "realizes_threat" && objects.get(id) === item.threat_id
+        && nodes.get(subjects.get(id) ?? "")?.domain_type === "AttackPath"
+      );
+      if (assertion?.domain_type !== "Assertion" || !related) {
+        throw malformed("a review target names an Assertion outside its threat");
+      }
+    }
+    const route = parseRoute(item.route);
+    if (route.steps.some((id) => nodes.get(id)?.domain_type !== "AttackStep")
+      || (route.authored_path !== null && nodes.get(route.authored_path)?.domain_type !== "AttackPath")
+      || route.rating_paths.some((id) => nodes.get(id)?.domain_type !== "AttackPath")) {
+      throw malformed("a review route refers to an unknown step or authored path");
+    }
+    const key = JSON.stringify([item.threat_id, route.id]);
+    if (seen.has(key)) throw malformed("the review target inventory lists a route twice");
+    seen.add(key);
+    const effectiveRoute = effective.get(key);
+    if (item.effective !== Boolean(effectiveRoute) || (effectiveRoute && !sameRoute(route, effectiveRoute))
+      || (!item.effective && (route.feasibility !== null || route.rating_paths.length))) {
+      throw malformed("a review target does not match its effective route or feasibility scope");
+    }
+    return { threat_id: item.threat_id, route, effective: item.effective, assertion_ids: [...item.assertion_ids] };
+  });
+  if ([...effective.keys()].some((key) => !seen.has(key))) {
+    throw malformed("the review target inventory is missing an effective route");
+  }
+  return targets;
+}
+
+function sameIds(first: readonly string[], second: readonly string[]): boolean {
+  return first.length === second.length && new Set(first).size === first.length
+    && new Set(second).size === second.length && first.every((id) => second.includes(id));
+}
+
+function sameRoute(first: ReviewRoute, second: ReviewRoute): boolean {
+  return first.id === second.id && first.goal_step === second.goal_step
+    && first.authored_path === second.authored_path && first.feasibility === second.feasibility
+    && sameIds(first.rating_paths, second.rating_paths)
+    && first.steps.length === second.steps.length && first.steps.every((step, index) => step === second.steps[index]);
+}
+
 function parseRoute(value: unknown): ReviewRoute {
-  if (!isRecord(value) || !isText(value.id) || !strings(value.steps) || !strings(value.rating_paths)
-    || !strings(value.problems) || !optionalFeasibility(value.feasibility)
-    || !(value.authored_path === undefined || value.authored_path === null || isText(value.authored_path))) {
+  if (!isRecord(value) || !isText(value.id) || !ids(value.steps)
+    || !isText(value.goal_step) || !value.steps.includes(value.goal_step) || !ids(value.rating_paths)
+    || !strings(value.problems) || value.feasibility === undefined || !optionalFeasibility(value.feasibility)
+    || !(value.authored_path === null || isText(value.authored_path))) {
     throw malformed("the route is incomplete");
   }
   return {
     id: value.id,
     steps: [...value.steps],
-    authored_path: (value.authored_path ?? null) as string | null,
+    goal_step: value.goal_step,
+    authored_path: value.authored_path,
     rating_paths: [...value.rating_paths],
-    feasibility: (value.feasibility ?? null) as FeasibilityValue | null,
+    feasibility: value.feasibility as FeasibilityValue | null,
     problems: [...value.problems],
   };
 }
@@ -435,7 +555,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isText(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;
+  return typeof value === "string" && value.trim().length > 0
+    && (value.length <= ID_LIMIT || [...value].length <= ID_LIMIT);
 }
 
 function optionalText(value: unknown): string | null {
@@ -444,6 +565,10 @@ function optionalText(value: unknown): string | null {
 
 function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function ids(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isText) && new Set(value).size === value.length;
 }
 
 function optionalFeasibility(value: unknown): boolean {

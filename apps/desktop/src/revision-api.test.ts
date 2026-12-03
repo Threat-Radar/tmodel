@@ -1,11 +1,11 @@
+import revisions from "./fixtures/human-review-revisions.json";
 import { describe, expect, it } from "vitest";
-import contract from "../../../engine/examples/human-review/contract.json";
 import { CompatibleCoverageProvider } from "./coverage-provider";
 import { EngineGraphDataProvider } from "./engine-graph-provider";
 import { parseRevisionViews } from "./review-contract";
 import { CLOSED_VERSION_API, isProjectVersionLabel, projectVersionLabel, RevisionApi } from "./revision-api";
 
-const views = parseRevisionViews(contract.save.response, { model_id: "local:one", revision: "r2" });
+const views = parseRevisionViews(revisions.save_r2.response, { model_id: "local:one", revision: "r2" });
 
 describe("project version views in memory", () => {
   it("labels a project version without a path separator and apart from example files", () => {

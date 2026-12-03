@@ -6,6 +6,9 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from datetime import UTC
+from http.client import HTTPResponse
+from socket import create_connection
+from urllib.parse import urlsplit
 
 import pytest
 from review_support import PRINCIPAL, MemoryWorkspace
@@ -19,8 +22,8 @@ TOKEN = "fixture-session-token-" + "x" * 32
 
 
 @contextmanager
-def running(api=None):
-    server = make_server("127.0.0.1", 0, review_api=api)
+def running(api=None, *, import_enabled=False):
+    server = make_server("127.0.0.1", 0, review_api=api, import_enabled=import_enabled)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -121,7 +124,6 @@ def test_invalid_or_ambiguous_json_is_rejected(api_server, raw):
     [
         ({"Content-Type": "text/plain"}, b"{}"),
         ({}, b" " * (MAX_BODY + 1)),
-        ({"Transfer-Encoding": "chunked"}, b"{}"),
     ],
 )
 def test_invalid_framing_or_large_body_is_rejected(api_server, headers, raw):
@@ -130,6 +132,37 @@ def test_invalid_framing_or_large_body_is_rejected(api_server, headers, raw):
     assert status == 422
     assert body["error"]["code"] == "validation_error"
     assert ws.current == "r1"
+
+
+@pytest.mark.parametrize(
+    ("framing", "body"),
+    [
+        ("Transfer-Encoding: chunked\r\n", b"2\r\n{}\r\n0\r\n\r\n"),
+        ("Transfer-Encoding: chunked\r\nContent-Length: 2\r\n", b"{}"),
+        ("Content-Length: 2\r\nContent-Length: 3\r\n", b"{}"),
+    ],
+)
+def test_unsupported_or_ambiguous_framing_is_rejected(api_server, framing, body):
+    url, workspace = api_server
+    address = urlsplit(url)
+    # Send the complete malformed request in one write. urllib emits chunked bodies
+    # in several writes, racing the server's deliberate early rejection and close;
+    # Python 3.11 can then raise BrokenPipeError before it reads the valid 422 reply.
+    packet = (
+        "POST /reviews/changes HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{address.port}\r\n"
+        f"Authorization: Bearer {TOKEN}\r\n"
+        f"Content-Type: application/json\r\n{framing}\r\n"
+    ).encode() + body
+    with create_connection((address.hostname, address.port), timeout=5) as connection:
+        connection.sendall(packet)
+        with HTTPResponse(connection) as response:
+            response.begin()
+            error = json.load(response)["error"]
+            assert response.status == 422
+            assert error["code"] == "validation_error"
+            assert error["message"] == "Provide a JSON body of at most 262144 bytes."
+    assert workspace.current == "r1"
 
 
 def test_structured_revision_conflict_and_save_failure(api_server):
