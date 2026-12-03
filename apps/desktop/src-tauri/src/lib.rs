@@ -18,6 +18,8 @@ pub fn run() {
             engine::engine_process,
             project_host::project_host_session,
             project_host::project_host_step,
+            project_host::open_import_connection,
+            project_host::upload_import,
         ])
         .setup(|app| {
             engine::start(app.handle());

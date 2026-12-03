@@ -22,8 +22,8 @@ TOKEN = "fixture-session-token-" + "x" * 32
 
 
 @contextmanager
-def running(api=None):
-    server = make_server("127.0.0.1", 0, review_api=api)
+def running(api=None, *, import_enabled=False):
+    server = make_server("127.0.0.1", 0, review_api=api, import_enabled=import_enabled)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

@@ -204,3 +204,17 @@ cd engine && TMODEL_UPDATE_FIXTURES=1 python -m pytest tests/test_review_fronten
 `engine/examples/model-workspace/contract.json` at the #291 integration base
 (SHA-256 `089455ac23d16fc7…`). Its model listing reports schema validation in
 standalone builds as well as Python environments with LinkML.
+
+## Import New Product (#287)
+
+`sbom-import-responses.json` holds answers of the engine's `POST /import/sbom` for the
+Import New Product screen, in that route's contract shape: a success, a success with a
+platform warning, and a refusal. Their model and report texts, counts, warning and refusal
+message are the #257 importer's own output for its `alpine-3.24.2` test files, from
+`import_sbom.build()` with `--platform linux/arm64/v8`, `linux/amd64`, and no scan or
+platform; `counts.assertions` is `match_assertions + cwe_assertions`, as the route adds it,
+and `product` and `suggested_name` are the values the route's contract example gives for
+this image. The desktop tests replay these snapshots.
+`engine/tests/test_import_route.py` checks the live import route with the same
+Alpine inputs. The snapshot model IDs use 16 hex digits of the SHA-256 keys
+as in #268 (55a5f40).

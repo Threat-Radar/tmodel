@@ -7,6 +7,9 @@ import os
 import urllib.error
 import urllib.request
 from dataclasses import replace
+from http.client import HTTPResponse
+from socket import create_connection
+from urllib.parse import urlsplit
 
 import pytest
 from review_support import MemoryWorkspace
@@ -112,10 +115,6 @@ def test_http_proof_needs_no_bearer_and_is_not_available_to_webview_origins():
 
 
 def test_project_proof_keeps_the_authenticated_operation_on_one_socket_without_import():
-    from http.client import HTTPResponse
-    from socket import create_connection
-    from urllib.parse import urlsplit
-
     projects, api = configured()
     projects.opened = True
     with running(api) as url:
@@ -157,3 +156,35 @@ def test_project_proof_opt_in_does_not_bypass_host_or_origin_checks(configured_h
             urllib.request.urlopen(probe)
         assert error.value.code == (403 if api else 503)
         assert error.value.headers.get("Connection") != "keep-alive"
+
+
+@pytest.mark.parametrize("import_enabled", [False, True])
+def test_only_the_enabled_native_import_probe_keeps_the_verified_socket_open(import_enabled):
+    _, api = configured()
+    challenge = "a" * 64
+    with running(api, import_enabled=import_enabled) as url:
+        port = urlsplit(url).port
+        host = f"Host: 127.0.0.1:{port}\r\n"
+        for import_header in ("", "X-Tmodel-Import: 1\r\n"):
+            with create_connection(("127.0.0.1", port), timeout=2) as sock:
+                sock.sendall(
+                    (
+                        f"GET /host/health?challenge={challenge} HTTP/1.0\r\n"
+                        f"{host}{import_header}\r\n"
+                    ).encode()
+                )
+                with HTTPResponse(sock) as response:
+                    response.begin()
+                    assert response.status == 200
+                    assert json.load(response) == api.host_proof(challenge)
+                    keep_alive = import_enabled and bool(import_header)
+                    assert response.getheader("Connection") == (
+                        "keep-alive" if keep_alive else None
+                    )
+                if keep_alive:
+                    sock.sendall(f"GET /health HTTP/1.0\r\n{host}\r\n".encode())
+                    with HTTPResponse(sock) as response:
+                        response.begin()
+                        assert response.status == 200
+                        assert json.load(response)["engine"] == "tmodel-engine"
+                assert sock.recv(1) == b""
