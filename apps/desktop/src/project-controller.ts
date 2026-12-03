@@ -6,6 +6,7 @@
 // way; the workspace (#288) supplies the version list.
 
 import { sameProposalSource, type ProposalSource } from "./ai-client";
+import type { AiPath } from "./ai-contract";
 import type { ProposalTarget } from "./ai-controller";
 import type { AppView } from "./app-navigation";
 import { EngineGraphDataProvider } from "./engine-graph-provider";
@@ -366,6 +367,26 @@ export class ProjectController implements ReviewWorkbenchHost {
     this.loads.cancel();
     await this.show(next, version, views);
     return sameProposalSource(this.proposalTarget(), { projectId: source.projectId, revision });
+  }
+
+  /** Use the saved revision's route ID for the generated relationship and ordered steps. */
+  selectSavedProposal(source: ProposalSource, paths: readonly AiPath[]): string | undefined {
+    const target = this.target();
+    if (!target || target.loading || target.projectId !== source.projectId
+      || target.version.id !== source.revision) return undefined;
+    for (const path of paths) {
+      const shown = target.report.attackPaths.some((row) => row.id === path.id && row.threat?.id === path.threat);
+      if (!shown) continue;
+      const entry = target.views.reviewTargets.routes.find(({ threat_id, route, effective }) =>
+        effective && threat_id === path.threat
+        && (route.authored_path === path.id || route.rating_paths.includes(path.id))
+        && route.steps.length === path.steps.length
+        && route.steps.every((step, index) => step === path.steps[index].id));
+      if (entry && this.workbench?.selectTarget({
+        model_id: source.projectId, revision: source.revision, threat_id: path.threat, route_id: entry.route.id,
+      })) return path.id;
+    }
+    return undefined;
   }
 
   showProposalSaveNotice(message: string): void {

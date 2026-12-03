@@ -19,9 +19,9 @@ export const mockProposalReplay: MockProposalReplay = {
   get sourceText() { return contract.examples.attack_paths.request.body.model_text; },
   get generatedText() { return contract.examples.attack_paths.answer.model_text; },
   views: (saved, projectId, revision) => {
-    const { graph, attack_paths, risk, model } = revisions.views[saved ? "r2" : "r1"];
+    const { graph, attack_paths, risk, review_targets, model } = revisions.views[saved ? "r2" : "r1"];
     const report_data = { model_id: "local:one", revision, model, graph, attackPaths: attack_paths.responses };
-    return retag({ model_id: "local:one", revision, graph, attack_paths, risk, report_data }, projectId, revision);
+    return retag({ model_id: "local:one", revision, graph, attack_paths, risk, review_targets, report_data }, projectId, revision);
   },
   context: (threatId, routeId, projectId, revision) => {
     const context = revisions.contexts.find((item) => item.threat.id === threatId && item.route.id === routeId);

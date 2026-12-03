@@ -245,12 +245,12 @@ export class DesktopProjects {
           if (!target || !sameProposalSource({ projectId: target.projectId, revision: target.version.id }, source)) return false;
           return !!await this.controller.refreshVersions(true);
         },
-        showSaved: async (source, revision, pathIds) => {
+        showSaved: async (source, revision, paths) => {
           if (!await this.controller.openProposalVersion(source, revision)) return false;
           const saved = this.controller.target();
-          const pathId = pathIds.find((id) => saved?.report.attackPaths.some((path) => path.id === id));
-          const message = backend.mock ? "Mock version saved in memory." : "Proposal version saved.";
-          this.controller.showProposalSaveNotice(pathId ? message : `${message} The generated attack paths are unavailable.`);
+          const pathId = this.controller.selectSavedProposal({ projectId: source.projectId, revision }, paths);
+          const message = import.meta.env.DEV && backend.mock ? "Mock version saved in memory." : "Proposal version saved.";
+          this.controller.showProposalSaveNotice(pathId ? message : `${message} The generated review targets are unavailable.`);
           if (pathId) {
             this.controller.navigate("review", { focusReview: false });
             options.pathView.revealSavedPath(pathId, () =>

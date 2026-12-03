@@ -1,5 +1,5 @@
 import { AiClient, aiDeadline, sameProposalSource, type ProposalSource } from "./ai-client";
-import { AiError, type AiDraft, type AiStatus } from "./ai-contract";
+import { AiError, type AiDraft, type AiPath, type AiStatus } from "./ai-contract";
 import {
   parseProposalSaveOutcome, ProposalSaveError,
   type ConfirmedProposalSave, type ProposalPersistence,
@@ -37,7 +37,7 @@ export interface ProposalState extends DraftState {
 
 interface ProposalActions {
   changed(state: ProposalState): void;
-  showSaved(source: ProposalSource, revision: string, pathIds: readonly string[]): Promise<boolean>;
+  showSaved(source: ProposalSource, revision: string, paths: readonly AiPath[]): Promise<boolean>;
   reloadCurrent?(source: ProposalSource): Promise<boolean>;
 }
 
@@ -252,7 +252,7 @@ export class AiProposalController {
     this.render();
     const { source, revision } = entry.saved;
     try {
-      if (!await this.actions.showSaved(source, revision, entry.draft.paths.map((path) => path.id))) {
+      if (!await this.actions.showSaved(source, revision, entry.draft.paths)) {
         entry.message = REFRESH_FAILED;
       } else {
         this.drafts.delete(JSON.stringify([source.projectId, source.revision]));

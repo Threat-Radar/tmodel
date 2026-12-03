@@ -11,7 +11,7 @@ const readiness: Record<AiUnavailableReason, string> = {
   model_unverified: "Ollama gives the model no verified digest, so its drafts could not be traced.",
 };
 
-const PRODUCTION_GENERATION = "Local generation is unavailable in this build. It requires a verified connection to the app’s engine.";
+const PRODUCTION_GENERATION = "Local generation is unavailable in this build. It requires engine support for generating proposals from a saved project version.";
 const PRODUCTION_SAVE = "Saving proposals requires engine support for authenticated project versions.";
 
 export class AiProposalPanel {
@@ -111,7 +111,8 @@ export class AiProposalPanel {
   }
 
   render(state: ProposalState): void {
-    const { target, open, mock, availability, working, draft, contextFull } = state;
+    const { target, open, availability, working, draft, contextFull } = state;
+    const mock = import.meta.env.DEV && state.mock;
     this.state = state;
     this.entry.hidden = !target;
     this.triggerLabel.textContent = draft ? "View Proposal Draft" : "Suggest Attack Paths";

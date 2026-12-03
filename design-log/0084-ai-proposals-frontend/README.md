@@ -4,9 +4,9 @@ id: DL-0084
 title: "AI proposal generation in the desktop project workspace"
 type: process
 status: draft
-version: "0.1.3"
+version: "0.1.4"
 date: "2026-11-28"
-updated: "2026-11-29"
+updated: "2026-12-02"
 record: DL-0084
 human_owner: kriishnaa-18
 defers_to: ARCH-0001
@@ -21,6 +21,33 @@ Issue #302 needs the desktop workflow from an imported product or existing proje
 to local, human-reviewable attack-path proposals. This change adds the frontend for
 generation, preview and an engine-confirmed saved version. It leaves engine and
 launcher changes with their owners. The design remains open for review.
+
+## Integration status
+
+PR #305 incorporates #296 at `f9c1d6b`, including #295 at `6544c4c`
+and #291 at `898f9c8`. The stack includes #303 through its merge into main
+at `aff8d9a`. Import, native project grants and authenticated human review run
+together. The library checkout matches the stack's
+`f0411710a7d571a285808d51124f4082fbdeb753` pin. The built sidecar contains
+CWE 4.21 and CAPEC 3.9.
+
+The final fetch found #291 merged into main at `c9fd3bf` and #295 advanced to
+`36ea669`. The review, AI and workspace contracts used here match those tips.
+#305 takes its dependencies through #296, whose tip is still `f9c1d6b`.
+
+The packaged macOS build imported the Alpine SBOM and Grype scan for
+`linux/arm64/v8`, created Version 1 and reopened it from disk. Suggest Attack
+Paths reported that generation from the saved version requires engine support.
+A separate synthetic review project retained a rejection and impact edit during
+navigation. Saving created Version 2 and changed calculated safety risk from
+3 to 2. Reopening restored Version 2, and Version 1 remained read-only with its
+original risk. The judgments were test inputs for the synthetic project.
+Frontend tests cover cancellation, timeouts, stale versions, operation-ID
+recovery, graph fitting and light/dark browser layouts. All 972 passed in the
+single-worker run. Parallel reruns intermittently failed the Library popover
+focus assertion, whose test and inputs match #296. The native AI workflow still
+requires the engine work below. The packaged engine reported
+`ollama_not_running` for the configured Qwen model on the test Mac.
 
 ## Placement and behavior
 
@@ -48,10 +75,12 @@ CWE and CAPEC tags. Amber warnings stay visible. The model name stays in the pre
 and Model Details expands to show the full digest, prompt version, time, and attempts. It
 renders text through the app’s escaping template and leaves the candidate YAML
 opaque. **AI-proposed** stays visible. After a verified save, the shared project
-controller refreshes the version list, loads the confirmed revision’s report, path
-results, graph, risk and review context, and opens the first matching generated
-path by ID in Review & Edit. The save confirmation appears in the project status row.
-The existing selector reaches the other paths. The save handoff focuses the path
+controller refreshes the version list and loads the confirmed revision’s report,
+path results, graph, risk and review inventory. It matches the generated threat
+ID, authored path ID and ordered steps to an effective inventory entry, then
+selects that entry's route ID in Review & Edit. The project status row confirms
+the save and reports when the generated review targets are unavailable.
+The review selector reaches the other routes. The save handoff focuses the path
 selector and resets the path workspace scroll after Review & Edit is visible.
 The diagram is fitted using the review layout’s canvas dimensions on that frame.
 The authenticated proposal save and the human review save are separate operations.
@@ -104,7 +133,7 @@ The authenticated proposal save and the human review save are separate operation
   ends the desktop wait while the engine can finish independently.
 - Regressions cover external-engine refusal, single use on the proved socket,
   bounded and incomplete responses, socket shutdown, and the UI deadline.
-  Native macOS WKWebView rehearsal used the current replay for SBOM and scan
+  An earlier native macOS WKWebView rehearsal used the development replay for SBOM and scan
   selection, project creation, proposal preview, and mock save. Version 2
   opened in Review & Edit with `attack-paths/v2` provenance and keyboard focus on
   the selected path. The replay uses in-memory versions.
@@ -132,11 +161,12 @@ The authenticated proposal save and the human review save are separate operation
 - [#303 at `173459a`](https://github.com/Threat-Radar/tmodel/tree/173459adb34fe9bee9e84b317afec94113e5c311)
   adds `error_context_full`. The fixture is a byte-for-byte copy at that head.
   The successful generation example still yields the same review and risk replay.
-- Review and risk data in `ai-proposals-revisions.json` comes from the same
-  fixture’s request and response YAML through #296 base
-  `a56154732978efcfbecde0422f47218963a46138` and its existing `ReviewService`.
-  The projection shares the graph and risk payloads between views. Regenerate or
-  check with the engine’s Python from the repository root.
+- The merged #303 route test reproduced the current engine fixture byte for byte.
+  The desktop generator copies that fixture and runs its source and proposed YAML
+  through #291's `ReviewService`. The replay records both revisions' tagged
+  `review_targets` and obtains the saved contexts from the exact threat and route
+  IDs in that inventory. Run the generator with the engine's Python from the
+  repository root. Omit `--check` to write both fixtures.
 
   ```sh
   engine/.venv/bin/python apps/desktop/scripts/render-ai-proposal-revisions.py --check
@@ -153,14 +183,16 @@ The authenticated proposal save and the human review save are separate operation
   standalone review mocks retain their existing behaviors. Mock versions disappear
   when the app reloads.
 
-## Integration after the backend stack lands
+## Remaining integration
 
 1. **AI engine owner (@Clovier)** publishes an authenticated generation contract
    for the exact current editable project revision, or provides authenticated
    canonical YAML for that revision and an owned-engine operation for generation.
-   #303 addressed the redirect, model digest, and deadline review findings by
-   `2c64bbb`. Recheck the merged contract and confirm response bounds and
-   cancellation behavior for the desktop operations.
+   Merged #303 exposes readiness at `GET /ai/status` and accepts
+   `model_text` and optional `max_paths` at `POST /ai/attack-paths`.
+   Generation has no project or revision parameters, and #298 supplies a
+   parsed JSON document at `GET /workspace/model`. The project-scoped generation
+   contract also needs response bounds and cancellation semantics for the desktop.
 2. **AI engine and review owners (@Clovier and @paria03)** agree on the authenticated
    engine operation for proposal persistence. It must authorize the app-owned
    session and project, compare the expected revision under the workspace lock,
@@ -172,17 +204,17 @@ The authenticated proposal save and the human review save are separate operation
    provenance should be bound to the issued draft, such as through a server-owned
    draft or a digest-bound issuance record. Do not use a human review endpoint
    for arbitrary model replacement.
-3. **Desktop host and launcher integration** wires the approved adapters to
-   verified native operations. Preserve #296's same-socket import handshake as
-   the shared server lands. Give each AI command its own native operation scope
-   and keep the ownership proof on the connection that carries the request.
-   Enable `--enable-import`, `--projects`, and `--enable-ai` after the integrated
-   paths pass the packaged app rehearsal.
-4. **Review and risk owner (@paria03)** confirms effective human acceptance,
-   rejection, and creation of the first scoped impact rating with #291 and the
-   #269 risk service. **Packaged schema owner (@Maimcghee)** resolves #301's
-   validation review findings so #291 can ship validated project writes. The
-   release uses #304’s bundled CAPEC catalog with the pinned CWE release.
+3. **Desktop host and launcher integration (@kriishnaa-18)** registers the
+   native AI commands once the engine operations exist. The launcher already
+   starts its credentialed sidecar with `--projects --enable-import`. Add
+   `--enable-ai` with the project-scoped operations. Preserve #296's same-socket
+   proof and grant each AI command its own operation scope.
+4. **Review and risk owner (@paria03)** supplies a human-initiated operation to
+   create the first scoped RiskScore for the selected threat, damage scenario and
+   stakeholder. #291's `save_impacts` and `/reviews/changes` require an existing
+   `risk_score_id`. #303's drafts begin without a RiskScore. The workbench uses the
+   backend's existing review and rating permissions and needs that first-rating
+   contract for new threats. #301's packaged validation is available in the stack.
 5. **Frontend owner (@kriishnaa-18)** wires the approved adapters into the existing
    desktop backend composition and repeats the end-to-end rehearsal in a downloaded
    macOS build. Check setup, import to generation, local-only inference, regeneration,

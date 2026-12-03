@@ -346,6 +346,11 @@
     "count": 0,
     "assessments": []
    },
+   "review_targets": {
+    "model_id": "local:one",
+    "revision": "r1",
+    "routes": []
+   },
    "model": {
     "id": "local:one",
     "file": "local:one",
@@ -2423,6 +2428,60 @@
        "mitigation_status_missing",
        "route:2a202a8c2b10c5e7e2c9fcb5a611921607a788015971046325bcf037ff88c4a8:feasibility_missing",
        "attack-path:ai-overflow-the-decompressor-to-run-code:feasibility_missing"
+      ]
+     }
+    ]
+   },
+   "review_targets": {
+    "model_id": "local:one",
+    "revision": "r2",
+    "routes": [
+     {
+      "threat_id": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "route": {
+       "id": "route:cc17e46a85a1d3d1e991fa960c6db6f939a21cb4bbb9aa476957064478cadae9",
+       "steps": [
+        "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+        "attack-step:ai-exhaust-the-tls-library-s-memory-2"
+       ],
+       "goal_step": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+       "authored_path": "attack-path:ai-exhaust-the-tls-library-s-memory",
+       "rating_paths": [
+        "attack-path:ai-exhaust-the-tls-library-s-memory"
+       ],
+       "feasibility": null,
+       "problems": [
+        "feasibility_missing"
+       ]
+      },
+      "effective": true,
+      "assertion_ids": [
+       "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+       "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770"
+      ]
+     },
+     {
+      "threat_id": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "route": {
+       "id": "route:2a202a8c2b10c5e7e2c9fcb5a611921607a788015971046325bcf037ff88c4a8",
+       "steps": [
+        "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+        "attack-step:ai-overflow-the-decompressor-to-run-code-2"
+       ],
+       "goal_step": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+       "authored_path": "attack-path:ai-overflow-the-decompressor-to-run-code",
+       "rating_paths": [
+        "attack-path:ai-overflow-the-decompressor-to-run-code"
+       ],
+       "feasibility": null,
+       "problems": [
+        "feasibility_missing"
+       ]
+      },
+      "effective": true,
+      "assertion_ids": [
+       "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+       "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787"
       ]
      }
     ]

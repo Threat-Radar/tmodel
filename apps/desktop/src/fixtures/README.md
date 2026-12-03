@@ -221,10 +221,11 @@ as in #268 (55a5f40).
 
 ## AI proposal replay
 
-`ai-proposals-contract.json` is a byte-for-byte copy from #303 at
-`173459adb34fe9bee9e84b317afec94113e5c311`. Its example is synthetic.
-`ai-proposals-revisions.json` projects that example through the existing #289
-review service in the #296 base. The generator is
-`apps/desktop/scripts/render-ai-proposal-revisions.py`. See
+`ai-proposals-contract.json` is a byte-for-byte copy of the engine's contract
+fixture from merged #303. Its example is synthetic.
+`ai-proposals-revisions.json` projects that example through #291's review
+service, including both revisions' review inventory and the saved revision's
+contexts. Run `apps/desktop/scripts/render-ai-proposal-revisions.py` to
+regenerate both files or pass `--check` to verify them. See
 [DL-0084](../../../../design-log/0084-ai-proposals-frontend/README.md) for the
 development opt-in, provenance and handoff requirements.

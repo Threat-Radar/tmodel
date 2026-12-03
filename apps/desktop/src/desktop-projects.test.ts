@@ -61,7 +61,7 @@ describe("desktop projects wiring (#290)", () => {
     const workspace = Object.assign(doc.createElement("div"), { className: "path-workspace", scrollTop: 310 });
     const main = Object.assign(doc.createElement("div"), { scrollTop: 200 });
     const side = Object.assign(doc.createElement("div"), { scrollTop: 140 });
-    const canvas = Object.assign(doc.createElement("div"), { parentElement: main, clientHeight: 420 });
+    const canvas = Object.assign(doc.createElement("div"), { parentElement: main, clientWidth: 600, clientHeight: 420 });
     const summary = Object.assign(doc.createElement("aside"), { parentElement: side });
     workspace.append(main, side);
     main.append(canvas);

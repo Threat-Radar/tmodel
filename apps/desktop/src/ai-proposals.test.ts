@@ -360,7 +360,7 @@ describe("proposal persistence", () => {
     expect(actions.showSaved).not.toHaveBeenCalled();
     await controller.save();
     expect(store.save).toHaveBeenLastCalledWith(expect.objectContaining({ source, modelText: draft.model_text }), expect.any(AbortSignal));
-    expect(actions.showSaved).toHaveBeenCalledWith(source, "v002", draft.paths.map((path) => path.id));
+    expect(actions.showSaved).toHaveBeenCalledWith(source, "v002", draft.paths);
   });
 
   it("preserves the draft and blocks retry after a revision conflict", async () => {
@@ -502,7 +502,7 @@ function projectHarness(backend: MockProjectBackend) {
 describe("existing workspace and Review & Edit", () => {
   it("replays the exact imported source, appends a version and reloads all provider data with real path IDs", async () => {
     const backend = new MockProjectBackend({ proposals: mockProposalReplay });
-    const { project, showModel, client } = projectHarness(backend);
+    const { project, showModel, workbench } = projectHarness(backend);
     const result = await mockProposalImport({ sbom: { name: "sbom.json", base64: "e30=" }, scan: null, platform: null });
     const imported = parseImportResult(result.body);
     await project.createProject({ kind: "model-text", name: imported.suggested_name, text: imported.model_text });
@@ -522,7 +522,7 @@ describe("existing workspace and Review & Edit", () => {
     await controller.save();
     const saved = project.target()!;
     const ids = mockDraft.paths.map((path) => path.id);
-    expect(refresh).toHaveBeenCalledWith(source, "v002", ids);
+    expect(refresh).toHaveBeenCalledWith(source, "v002", mockDraft.paths);
     expect((await backend.workspace.listVersions(source.projectId)).versions.map((version) => version.id)).toEqual(["v001", "v002"]);
     expect(backend.requests.slice(requests).map((request) => request.path)).toEqual(
       expect.arrayContaining(["/workspace/models", "/workspace/versions", "/reviews/refresh"]),
@@ -533,13 +533,19 @@ describe("existing workspace and Review & Edit", () => {
     expect(saved.views.attackPaths).toHaveLength(2);
     expect(saved.views.attackPaths.every((response) => response.paths.every((path) => !path.review.reviewed))).toBe(true);
     expect((await project.calculateRisk(showModel.mock.lastCall?.[0].file, REVIEW_MATRIX))?.assessments ?? []).toEqual(saved.views.risk.assessments);
-    const path = mockDraft.paths[0];
-    const route = saved.views.risk.assessments.find((answer) => answer.threat === path.threat)!.routes[0];
-    const context = await client.getReviewContext({
-      model_id: source.projectId, revision: "v002", threat_id: path.threat, route_id: route.id, matrix: REVIEW_MATRIX,
-    });
-    expect(context.assertions.some((assertion) => assertion.generated_by?.includes("qwen3.5:9b"))).toBe(true);
-    expect(context.permitted_actions.submit_review).toBe(false);
+    const path = mockDraft.paths[1];
+    const savedSource = { projectId: source.projectId, revision: saved.version.id };
+    expect(project.selectSavedProposal(source, [path])).toBeUndefined();
+    expect(project.selectSavedProposal(savedSource, [{ ...path, threat: mockDraft.paths[0].threat }])).toBeUndefined();
+    expect(project.selectSavedProposal(savedSource, [{ ...path, steps: [...path.steps].reverse() }])).toBeUndefined();
+    expect(project.selectSavedProposal(savedSource, [path])).toBe(path.id);
+    project.navigate("review");
+    await tick();
+    const entry = saved.views.reviewTargets.routes.find(({ threat_id }) => threat_id === path.threat)!;
+    expect(backend.requests.filter((request) => request.path === "/reviews/context").map(({ body }) => body)).toEqual([{
+      model_id: source.projectId, revision: "v002", threat_id: path.threat, route_id: entry.route.id, matrix: REVIEW_MATRIX,
+    }]);
+    expect(workbench.element.querySelector(".review-body")?.innerHTML).toContain("attack-paths/v2");
     await expect(mock.persistence.save({ source, operationId: "another-save", modelText: mockDraft.model_text }, new AbortController().signal))
       .rejects.toMatchObject({ code: "conflict" });
   });
