@@ -182,3 +182,25 @@ model or the view, regenerate it from the engine folder:
 ```sh
 cd engine && TMODEL_UPDATE_FIXTURES=1 .venv/bin/pytest tests/test_sdl.py
 ```
+
+## Review screens (#290)
+
+`human-review-revisions.json` records the review service's refresh, atomic save
+and context responses for the executable example in
+`engine/examples/human-review/`. It also records three revisions of a synthetic
+Assertion-only relationship with accepted, rejected and corrected decisions.
+The rejected revision preserves the review target and history, with no effective
+route or feasibility owner. The imported-product example has an empty target
+inventory. All revision views carry the inventory's exact model and revision.
+
+`engine/tests/test_review_frontend_fixture.py` regenerates these responses and
+checks them for drift against #291's service. Use the engine's Python environment:
+
+```sh
+cd engine && TMODEL_UPDATE_FIXTURES=1 python -m pytest tests/test_review_frontend_fixture.py
+```
+
+`model-workspace-contract.json` mirrors the executable
+`engine/examples/model-workspace/contract.json` at the #291 integration base
+(SHA-256 `089455ac23d16fc7…`). Its model listing reports schema validation in
+standalone builds as well as Python environments with LinkML.

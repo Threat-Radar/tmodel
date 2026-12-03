@@ -9,6 +9,7 @@ type Vector<T> = Record<Category, T>;
 interface Route {
   id: string;
   steps: string[];
+  authored_path?: string | null;
   feasibility: string | null;
   derived_risk: Vector<number | null>;
   problems: string[];
