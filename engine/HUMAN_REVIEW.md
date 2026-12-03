@@ -6,30 +6,29 @@ belongs to #288 and the interface belongs to #290. Merge #288, then #289, then
 
 ## Integration status
 
-The review service, HTTP operations, project-version adapter and native host
-commands are implemented. The adapter follows the #288 contract fixture published
-with #295; the actual #288 storage implementation is not in a published branch
-at this revision. Adapter tests use storage doubles, not real project files.
-**C7 is not complete until real save/reopen and packaged-app integration pass.**
+The review service now uses #288's real `ProjectWorkspace` on the same server as
+its workspace routes. `make_desktop_server(host_token=..., reviewer_identity=...)`
+constructs the project registry and `HostReviewAPI` together; `serve` uses this
+factory. The CLI reads `TMODEL_REVIEWER_ID` only with `--projects`, alongside the
+host token. The native launcher passes `--projects --enable-import` only when it has private
+host credentials. Without them, ordinary browsing remains read-only.
 
-The launcher deliberately preserves read-only startup until #288 supplies its
-`serve --projects` implementation. The remaining integration steps are:
+The workspace implementation merged in #298, and #301's corrected schema checker
+merged at `510e270`. This branch incorporates both. The standalone engine validates
+every open and saved model using the bundled checker and schema files without
+LinkML. Invalid date/time provenance is refused; valid offset timestamps, including
+lowercase RFC 3339 `t`/`z`, survive review and rating saves unchanged. No alternate
+storage implementation or risk formula is introduced here.
 
-1. Wire #288's project instance into `HostReviewAPI`, using the token and reviewer
-   identity passed by the native host as `TMODEL_HOST_TOKEN` and
-   `TMODEL_REVIEWER_ID`. Supply a trusted `list_models` callback returning #288's
-   opened-model registry, in the same shape as `/workspace/models`. That registry
-   grants access only to opaque `project:<32 lowercase hex>` and `file:<32 lowercase
-   hex>` IDs registered by native picker operations.
-2. Inject this API into #288's server handler alongside its workspace routes.
-   `make_server(review_api=...)` and `serve(review_api=...)` accept the configured
-   API. Keep #288's host-only path routes and token/Origin checks in place. There
-   is no endpoint to grant a reviewer identity or sponsor authority.
-3. Enable the launcher's `--projects` argument when the storage implementation and
-   CLI flag are present. Do not enable an unknown flag on the read-only engine.
-4. Verify full ExampleModel schema validation, real YAML save/reopen, stale saves,
-   failed saves and immutable history. Exercise #290's actual UI with the packaged
-   desktop app before declaring the workflow complete.
+Real-project HTTP tests cover first review and rating saves, metadata, corrections,
+reopening after a server restart, immutable earlier YAML, stale/concurrent saves,
+permission failures and failed disk writes. A separate packaged-engine test runs
+the same authenticated save/reopen flow with no source checkout, system Python or
+LinkML. Synthetic judgments in tests are not project human sign-offs.
+
+#269 and #301 are merged. Review this backend, then integrate #290/#295 and the
+import screens. The combined native picker/review/recalculation rehearsal is tracked
+separately; backend or packaged-engine tests alone do not declare all of C7 complete.
 
 ### Native session and reviewer identity
 
@@ -37,8 +36,11 @@ The launcher deliberately preserves read-only startup until #288 supplies its
 names. Only the application's own main window can invoke them. Native dialogs
 choose file/folder paths; webview requests cannot supply paths or reviewer IDs.
 The host sends those path grants directly to #288's host-only routes, with no
-Origin header. Cancelling a dialog returns null. Imported YAML is saved only to a
-new, user-selected file, preserving existing sources.
+Origin header. Cancelling a dialog returns null. Imported YAML is staged in a
+private temporary directory outside the chosen project folder. The workspace
+copies those exact source bytes into its project; the native host then removes
+only its temporary source. There is no second Save dialog that can accidentally
+make the selected project folder nonempty. Existing sources are preserved.
 
 The host creates a fresh cryptographically random session token per engine launch
 and a persistent random installation identifier in a private `reviewer-id` file
@@ -57,6 +59,17 @@ header, requires no bearer, and returns no token. An unrelated health string or 
 replayed proof does not establish the session. An external engine is read-only
 from this desktop session. Tokens stay out of URLs, YAML, logs and command-line
 arguments; responses use `Cache-Control: no-store`.
+
+Native project operations opt into a persistent proof connection with
+`X-Tmodel-Project: 1`. Rust validates the bounded, unambiguous response framing,
+fresh proof and keep-alive before sending a bearer or selected path on that exact
+socket. Connection loss fails the operation; it never reconnects or retries with
+the privileged payload. This works with import disabled. For #296's native import
+uploader, an import-enabled engine also accepts `X-Tmodel-Import: 1` for its
+same-socket upload. Both opt-ins use a 30-second idle limit. Ordinary probes
+retain their close-after-reply behavior. These headers do not enable import,
+disclose a token or grant review permissions. The webview's separate session and
+review transport contract is unchanged by the native project-call correction.
 
 A read-only imported model can refresh without an existing reviewer Party. On the
 first permitted save, the host's verified local reviewer Party is added atomically
@@ -88,7 +101,8 @@ Use `saveModelChanges` for a Save button that includes reviews and ratings.
 Calling submitReview and saveRatings in succession is not an atomic combined save.
 Successful responses always include `model_id` and `revision`.
 
-Saves may include a nonblank `description` of at most 4096 characters. The project
+Saves may include a nonblank `description` of at most 500 characters, matching
+the workspace version metadata limit. The project
 adapter stores it (or a default description) and a calculated-risk summary in the
 same `save_version` operation as the YAML. The summary records the matrix, number
 of assessments, incomplete count and highest **known calculated** score per
@@ -98,7 +112,10 @@ assessments must not be presented as a complete overall assessment.
 Context and save requests identify `model_id`, the appropriate revision field,
 `matrix`, `threat_id` and `route_id`. The matrix must explicitly be
 `annex-h-table-h8` (the existing illustrative table profile). Route IDs come from
-#63's calculated risk response; do not construct them from display labels.
+the revision-tagged `review_targets.routes` inventory (the same content IDs as
+#63's calculated routes); do not construct them from display labels. The frontend
+must retain this inventory independently of effective risk routes so a rejected
+Assertion-only relationship remains available for correction.
 `refreshModel` needs only model_id, revision and matrix; it accepts the selection
 fields as well. No operation accepts a filename, path, claimed reviewer identity,
 role, Assertion status change or arbitrary document patch. Unknown fields fail
@@ -139,8 +156,13 @@ included. The initial YAML is in the same directory.
 ### Exact review targets and permitted corrections
 
 Context resolves a computed route to all unambiguous authored `rating_paths`.
-It offers exact Assertions for those paths' `realizes_threat` relationship to the
-selected threat, plus Assertions whose subject is that threat. It returns the
+Feasibility owners, their displayed values and write permissions come strictly
+from that threat's effective route. The broader review inventory supplies exact
+Assertions for correction, including rejected canonical links, but never adds
+feasibility owners. A review-only inactive route has no `rating_paths`, no
+feasibility value and no feasibility-save permission. It still offers exact
+Assertions for the authored paths' `realizes_threat` relationship to the selected
+threat, plus Assertions whose subject is that threat. It returns the
 whole Assertion so the UI can show subject, predicate and object before a verdict.
 The client must select an Assertion ID, never just a displayed route label.
 
@@ -161,8 +183,10 @@ its ID. Omitting annotation preserves an existing note; an empty string clears i
 Duplicate updates to the same target in one request fail validation.
 
 A correction changes that Review in the new document revision. The previous
-revision retains its original content. Context history shows each distinct review
-version and the revision where it first appears, through the requested revision.
+revision retains its original content. Context history shows each transition of
+a Review ID and its revision, through the requested revision. An accepted →
+rejected → accepted sequence retains all three entries even if the final content
+matches the first. Unchanged reviews across rating-only saves are not duplicated.
 No new schema fields, timestamps, supersedes links or deletion operations are
 invented. Assertion status, evidence, asserted_by/at and generated_by are preserved.
 A local accepted verdict never calls `tmodel accept` or promotes a proposed
@@ -199,8 +223,8 @@ scopes. Changing a stakeholder, damage link or graph structure is outside C7.
 `read`, `history` and `validate` delegate to its project instance; `commit_version`
 calls `save_version(model_id, expected_revision, document, description=..., summary=...)`.
 That method must return the new revision string, save metadata atomically with
-the document and enforce the guarantees above. Its actual implementation still
-needs integration verification; the fixture alone does not prove persistence.
+the document and enforce the guarantees above. The integration tests exercise these calls against real project folders, as well
+as a fresh server reopening the same model ID and saved revisions.
 
 IDs and revisions are opaque strings, at most 256 characters. Physical paths are
 never frontend identifiers. The adapter must not alter the candidate on commit.
@@ -220,6 +244,12 @@ A success response includes:
 - `graph`: existing graph projection plus model_id/revision and an opaque file label.
 - `attack_paths`: model_id/revision and per-threat `responses`.
 - `risk`: existing calculated-risk response plus model_id/revision.
+- `review_targets`: model_id/revision and `routes`, each with `threat_id`, `route`
+  (the existing rated-route shape), `effective`, and exact `assertion_ids`.
+  Canonical authored Assertion-only path links remain in this review inventory
+  after human rejection, with `effective: false`; they are not inserted into
+  effective graph, path or risk outputs. Context adds `review_target_not_effective`
+  for such a selection. Proposed links to an unrelated threat do not grant access.
 - `report_data`: a complete existing frontend `ModelReportInput`, with model_id and
   revision added. Its model summary/counts, graph and attackPaths all derive from
   the candidate. The frontend can call its existing report builder on this object.
@@ -230,8 +260,12 @@ Use the supplied data or refreshModel. After a successful save, replace all view
 caches together. On a conflict or failure, retain unsaved user edits.
 
 The risk service reuses #63's per-route ratings and worst-risk-per-category
-calculation. Rejecting a route does not remove it from the risk calculation.
-Unreviewed/rejected evidence and missing/conflicting ratings remain visible.
+calculation and existing relationship-review rules. A direct authored
+`realizes_threat` slot remains modeled after a negative evidence review. An
+Assertion-only canonical link requires a positive human review to contribute to
+effective paths and risk; rejecting it can therefore remove its effective route.
+The separate review inventory keeps that target correctable without restoring it
+to the calculation. Missing or conflicting ratings remain unresolved.
 Neither mitigation status nor recorded historical aggregate risk substitutes for
 the existing calculation.
 
@@ -251,5 +285,24 @@ the existing calculation.
 | workspace_failure | 503 | Workspace/session adapter unavailable; do not enable saves |
 | internal_error | 500 | Preserve edits and report an unexpected failure |
 
-The default engine returns workspace_failure for these operations until the host
-explicitly configures them. This does not imply the ordinary read-only app failed.
+The default CLI returns workspace_failure for these operations unless the host
+explicitly configures projects and a verified identity. A token without a reviewer
+identity enables workspace operations only. The native app supplies both through
+its private session; an externally running engine receives no native write grant.
+
+
+## Integration with the import route
+
+`make_desktop_server` and `serve` accept `import_enabled` independently of the
+workspace token and verified reviewer identity. The CLI forwards `--enable-import`
+alongside `--projects`; optional Python startup switches remain keyword-only.
+Enabling import does not grant review permissions, and
+turning import off does not disable review saves. Both use the same loopback
+server and workspace registry. Import retains its separate body limit and CORS
+contract, while review operations still require the authenticated host session.
+
+An imported model can be opened and refreshed before any reviewer Party exists.
+Importing parts and vulnerabilities does not create threats, authored routes or
+risk ratings. This integration does not add AI proposal persistence: the AI
+backend must coordinate authenticated, revision-checked saving through the same
+workspace without dropping existing records or automatically accepting proposals.

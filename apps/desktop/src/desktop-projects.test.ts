@@ -51,7 +51,8 @@ describe("desktop projects wiring (#290)", () => {
     const report = buildModelReport(mvp02 as unknown as ModelReportInput);
     view.setReport(report);
     view.showPath(report.attackPaths[1].id);
-    expect(shown.mock.calls.map(([id]) => id)).toEqual([report.attackPaths[0].id, report.attackPaths[1].id]);
+    expect(shown.mock.calls).toEqual(report.attackPaths.slice(0, 2)
+      .map((path) => [path.id, path.threat?.id, report.model.file]));
   });
 
   it("adds its chrome to the workspace and its review panel under the path summary", () => {

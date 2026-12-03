@@ -4,6 +4,7 @@
 // version, and each failure keep the unsaved input.
 import { describe, expect, it, vi } from "vitest";
 import contract from "../../../engine/examples/human-review/contract.json";
+import revisions from "./fixtures/human-review-revisions.json";
 import sharedPath from "./fixtures/shared-attack-path.json";
 import type { AppView } from "./app-navigation";
 import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
@@ -76,7 +77,7 @@ type Harness = ReturnType<typeof harness>;
 
 async function openForReview(h: Harness) {
   expect(await h.controller.createProject({ kind: "example", file: EXAMPLE.file, title: EXAMPLE.title })).toBe(true);
-  h.workbench.pathChanged("path:a");
+  h.workbench.pathChanged("path:a", "threat:t", label("v001"));
   h.controller.navigate("review");
   await tick();
 }
@@ -213,6 +214,78 @@ describe("Review & Edit (#290)", () => {
       .toMatchObject({ model_id: active, revision: "v001" });
   });
 
+
+  it("browses a rejected relationship without an effective path and corrects it after reopening", async () => {
+    const h = harness({ backend: new MockProjectBackend({ startWith: "accepted" }) });
+    await openForReview(h);
+    const { route } = revisions.assertion_only.accepted.context;
+    const selected = routeKey("threat:t", route.id);
+    expect(h.route().value).toBe(selected);
+    h.workbench.handleChange(target({ "data-review-field": "verdict", "data-target": "assertion:path" }, { value: "rejected", checked: true }));
+    h.workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, { value: "Synthetic rejection for the review workflow." }));
+    h.workbench.handleChange(target({ "data-review-field": "feasibility", "data-target": "path:a" }, { value: "high" }));
+    await h.workbench.save();
+    h.workbench.pathChanged(undefined);
+    await tick();
+    expect(h.controller.target()?.views.attackPaths.flatMap((response) => response.paths)).toEqual([]);
+    expect(h.route().value).toBe(selected);
+    expect(h.body()).toContain("excluded from effective attack paths and risk");
+    expect(h.body()).toContain("Correct your review");
+    expect(h.body()).toContain('data-review-field="impact"');
+    expect(h.body()).not.toContain('data-review-field="feasibility"');
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(true);
+
+    h.controller.close();
+    expect(await h.controller.openProject()).toBe(true);
+    h.controller.navigate("review");
+    await tick();
+    expect(h.route().value).toBe(selected);
+    expect(h.body()).toContain("Synthetic rejection for the review workflow.");
+    h.workbench.handleChange(target({ "data-review-field": "verdict", "data-target": "assertion:path" }, { value: "accepted", checked: true }));
+    h.workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, { value: "Synthetic acceptance for the review workflow." }));
+    await h.workbench.save();
+    await tick();
+    expect(saves(h).map((entry) => entry.body)).toMatchObject([
+      {
+        expected_revision: "v001",
+        reviews: [{ assertion_id: "assertion:path", review_id: "review:initial", verdict: "rejected" }],
+        feasibility: [{ attack_path_id: "path:a", rating: "high" }],
+      },
+      { expected_revision: "v002", reviews: [{ assertion_id: "assertion:path", review_id: "review:initial", verdict: "accepted" }] },
+    ]);
+    expect(h.route().value).toBe(selected);
+    expect(h.controller.target()?.views.risk.assessments[0].derived_risk.safety).toBe(5);
+    expect(h.body()).toContain("Review history (3)");
+    expect(h.body()).toMatch(/Version 1.*?Accepted.*?Version 2.*?Rejected.*?Version 3.*?Accepted/s);
+    expect(h.workbench.unsavedCount).toBe(0);
+  });
+
+  it("offers an empty state without requesting a review context for a new model", async () => {
+    const h = harness({ backend: new MockProjectBackend({ startWith: "empty" }) });
+    expect(await h.controller.openProject()).toBe(true);
+    h.controller.navigate("review");
+    await tick();
+    expect(h.body()).toContain("This version has no review targets.");
+    expect(h.route().value).toBe("");
+    expect(reviewCalls(h).map((entry) => entry.path)).toEqual(["/reviews/refresh"]);
+  });
+
+  it("keeps an invalidated rating visible after loading a newer inactive route", async () => {
+    const backend = new MockProjectBackend({ startWith: "accepted" });
+    const h = harness({ backend });
+    await openForReview(h);
+    h.workbench.handleChange(target({ "data-review-field": "feasibility", "data-target": "path:a" }, { value: "high" }));
+    const latest = backend.addVersionElsewhere(ID);
+    await h.controller.refreshVersions();
+    expect(await h.controller.viewVersion(latest)).toBe(true);
+    await tick();
+    expect(h.changes()).toContain("this rating will be omitted from the save");
+    expect(h.workbench.unsavedCount).toBe(1);
+    await h.workbench.save();
+    expect(saves(h)).toHaveLength(0);
+    expect(h.workbench.unsavedCount).toBe(1);
+  });
+
   it("reviews, annotates and rates a route, then saves everything in one request", async () => {
     const h = harness();
     await openForReview(h);
@@ -240,9 +313,13 @@ describe("Review & Edit (#290)", () => {
     const [primary, secondary] = sharedPath.contexts;
     const backend = new MockProjectBackend();
     const secondaryContext = retag(contract.context.response, ID, "v001");
+    let releaseStale: (() => void) | undefined;
+    let delaySecondary = false;
+    let staleSignal: AbortSignal | undefined;
     secondaryContext.threat.id = secondary.threat;
     secondaryContext.assertions[0].id = secondary.assertion;
     secondaryContext.assertions[0].object = secondary.threat;
+    secondaryContext.review_states[0].id = secondary.assertion;
     secondaryContext.risk_scores[0].id = secondary.riskScore;
     secondaryContext.risk_scores[0].threat = secondary.threat;
     const secondaryAssessment = secondaryContext.calculated_risk.assessments[0];
@@ -253,16 +330,30 @@ describe("Review & Edit (#290)", () => {
       const path = new URL(String(input)).pathname;
       const request = JSON.parse(String(init?.body ?? "{}"));
       if (path === "/reviews/context" && request.threat_id === secondary.threat) {
+        if (delaySecondary) {
+          staleSignal = init?.signal ?? undefined;
+          await new Promise<void>((resolve) => { releaseStale = resolve; });
+        }
         return Response.json(retag(secondaryContext, ID, request.revision, ID));
       }
       const response = await backend.fetch(input, init);
       if (path !== "/reviews/refresh" && path !== "/reviews/changes") return response;
       const answer = await response.json();
-      answer.risk.assessments.push(answer.risk.assessments[0], secondaryAssessment);
+      answer.risk.assessments.push(secondaryAssessment);
+      answer.review_targets.routes.push({
+        threat_id: secondary.threat, route: secondaryContext.route, effective: true, assertion_ids: [secondary.assertion],
+      });
       answer.risk.count = answer.risk.assessments.length;
       for (const graph of [answer.graph, answer.report_data.graph]) {
         graph.nodes.find((node: { id: string }) => node.id === primary.threat).label = primary.label;
-        graph.nodes.push({ id: secondary.threat, label: secondary.label, domain_type: "ThreatInstance", properties: {} });
+        graph.nodes.push(
+          { id: secondary.threat, label: secondary.label, domain_type: "ThreatInstance", properties: {} },
+          { id: secondary.assertion, label: secondary.assertion, domain_type: "Assertion", properties: { predicate: "realizes_threat" } },
+        );
+        graph.edges.push(
+          { id: "edge:secondary-subject", source: secondary.assertion, target: "path:a", relationship_type: "subject", properties: {} },
+          { id: "edge:secondary-object", source: secondary.assertion, target: secondary.threat, relationship_type: "object", properties: {} },
+        );
       }
       return Response.json(answer);
     };
@@ -272,11 +363,13 @@ describe("Review & Edit (#290)", () => {
     expect(selector.innerHTML.match(/<option/g)).toHaveLength(2);
     expect(selector.innerHTML).toContain(primary.label);
     expect(selector.innerHTML).toContain(secondary.label);
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(false);
     review(h);
     selector.value = routeKey(secondary.threat, secondary.route);
     h.workbench.handleChange(selector.as());
     await tick();
     expect(h.body()).toContain(secondary.assertion);
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(true);
     expect(h.body()).toContain(`Safety ${secondary.safety}`);
     expect(h.body()).not.toContain(primary.assertion);
     expect(h.body()).not.toContain("Synthetic contract example");
@@ -285,6 +378,7 @@ describe("Review & Edit (#290)", () => {
     h.workbench.handleChange(selector.as());
     await tick();
     expect(h.body()).toContain("Synthetic contract example");
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(false);
     expect(h.body()).toContain(`Safety ${primary.safety}`);
     await h.workbench.save();
     await tick();
@@ -297,6 +391,32 @@ describe("Review & Edit (#290)", () => {
     await tick();
     expect(h.body()).toContain("Secondary draft");
     expect(h.body()).not.toContain("Correct your review");
+
+    h.controller.navigate("paths");
+    h.workbench.pathChanged("path:a", primary.threat, label("v002"));
+    h.workbench.handleClick(target({ "data-review-action": "review" }));
+    await tick();
+    expect(h.route().value).toBe(routeKey(primary.threat, primary.route));
+    const handoff = { model_id: ID, revision: "v002", threat_id: secondary.threat, route_id: secondary.route };
+    expect(h.workbench.selectTarget({ ...handoff, revision: "v001" })).toBe(false);
+    delaySecondary = true;
+    expect(h.workbench.selectTarget(handoff)).toBe(true);
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(true);
+    h.workbench.pathChanged("path:a", secondary.threat, label("v001"));
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(true);
+    h.workbench.pathChanged("path:a", secondary.threat, projectVersionLabel(SECOND_ID, "v002"));
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(true);
+    h.workbench.pathChanged("path:a", secondary.threat, label("v002"));
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(false);
+    expect(h.workbench.selectTarget({ ...handoff, threat_id: primary.threat, route_id: primary.route })).toBe(true);
+    expect(staleSignal?.aborted).toBe(true);
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(true);
+    h.workbench.pathChanged("path:a", primary.threat, label("v002"));
+    expect(h.workbench.element.classList.contains("review-without-path")).toBe(false);
+    releaseStale?.();
+    await tick();
+    expect(h.route().value).toBe(routeKey(primary.threat, primary.route));
+    expect(h.body()).not.toContain("Secondary draft");
   });
 
   it("refreshes every view from the saved version and shows the recalculated risk", async () => {
@@ -416,6 +536,52 @@ describe("Review & Edit (#290)", () => {
     expect(h.workbench.unsavedCount).toBe(0);
     await h.workbench.save();
     expect(saves(h)).toHaveLength(1);
+  });
+
+  it.each([false, true])("recovers a committed rejection and path rating even with an inactive route (unconfirmed impact: %s)", async (partial) => {
+    const backend = new MockProjectBackend({ startWith: "accepted" });
+    let loseResponse = true;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await backend.fetch(input, init);
+      if (loseResponse && new URL(String(input)).pathname === "/reviews/changes") throw new TypeError("Failed to fetch");
+      return response;
+    };
+    const h = harness({ backend, fetchImpl });
+    await openForReview(h);
+    h.workbench.handleChange(target({ "data-review-field": "verdict", "data-target": "assertion:path" }, { value: "rejected", checked: true }));
+    h.workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, {
+      value: "Synthetic rejection for the review workflow.",
+    }));
+    h.workbench.handleChange(target({ "data-review-field": "feasibility", "data-target": "path:a" }, { value: "high" }));
+    if (partial) {
+      h.workbench.handleChange(target({ "data-review-field": "impact", "data-target": "risk:r", "data-category": "privacy" }, { value: "major" }));
+    }
+    await h.workbench.save();
+    loseResponse = false;
+    expect(h.workbench.unsavedCount).toBe(partial ? 3 : 2);
+    expect(saves(h)[0].body).toMatchObject({
+      expected_revision: "v001", threat_id: "threat:t",
+      reviews: [{ assertion_id: "assertion:path", review_id: "review:initial", verdict: "rejected" }],
+      feasibility: [{ attack_path_id: "path:a", rating: "high" }],
+    });
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    await tick();
+    expect(h.controller.target()?.version.id).toBe("v002");
+    expect(h.controller.target()?.views.reviewTargets.routes[0].effective).toBe(false);
+    expect(h.workbench.unsavedCount).toBe(partial ? 1 : 0);
+    await h.workbench.save();
+    expect(saves(h)).toHaveLength(1);
+    if (partial) {
+      expect(h.recovery().text).toContain("remaining edits could not be confirmed");
+      h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+      await h.workbench.save();
+      expect(saves(h)).toHaveLength(2);
+      expect(saves(h)[1].body).toMatchObject({ expected_revision: "v002", impacts: [{ values: { privacy: "major" } }] });
+      expect(saves(h)[1].body).not.toHaveProperty("reviews");
+      expect(saves(h)[1].body).not.toHaveProperty("feasibility");
+    } else {
+      expect(h.recovery().hidden).toBe(true);
+    }
   });
 
   it("requires a history check before retrying when the original revision is still current", async () => {
@@ -543,9 +709,14 @@ describe("Review & Edit (#290)", () => {
     const backend = new MockProjectBackend();
     const fetchImpl: typeof fetch = async (input, init) => {
       const response = await backend.fetch(input, init);
-      if (new URL(String(input)).pathname !== "/reviews/context" || JSON.parse(String(init?.body)).revision === "v001") return response;
+      const path = new URL(String(input)).pathname;
+      if (!path.startsWith("/reviews/") || JSON.parse(String(init?.body)).revision === "v001") return response;
       const body = await response.json();
-      return Response.json({ ...body, assertions: [], reviews: [] });
+      if (path === "/reviews/context") {
+        return Response.json({ ...body, assertions: [], reviews: [], review_states: [], history: [] });
+      }
+      for (const target of body.review_targets.routes) target.assertion_ids = [];
+      return Response.json(body);
     };
     const h = harness({ backend, fetchImpl });
     await openForReview(h);
@@ -630,7 +801,7 @@ describe("review controls stay out of read-only views", () => {
   it("keeps Attack Paths read-only and points to Review & Edit", async () => {
     const h = harness();
     await h.controller.createProject({ kind: "example", file: EXAMPLE.file, title: EXAMPLE.title });
-    h.workbench.pathChanged("path:a");
+    h.workbench.pathChanged("path:a", "threat:t", label("v001"));
     h.controller.navigate("paths");
     expect(h.body()).toContain('data-review-action="review"');
     expect(h.body()).not.toContain("data-review-field");

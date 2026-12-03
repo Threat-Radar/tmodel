@@ -2,7 +2,6 @@
 // examples (fixtures/model-workspace-contract.json), and the provider that
 // joins the host's step to the webview's routes.
 import { describe, expect, it } from "vitest";
-import contract from "../../../engine/examples/human-review/contract.json";
 import workspace from "./fixtures/model-workspace-contract.json";
 import revisions from "./fixtures/human-review-revisions.json";
 import { NO_HOST_REASON, NO_PROJECT_HOST, type HostProjectStep, type ProjectHost } from "./project-host";
@@ -150,7 +149,7 @@ describe("versions and risk summaries", () => {
 
   it("summarises a version's risk in the engine's own impact categories", () => {
     const before = riskSummaryOf(parseRevisionViews(revisions.refresh_r1.response, { model_id: "local:one" }).risk);
-    const after = riskSummaryOf(parseRevisionViews(contract.save.response, { model_id: "local:one" }).risk);
+    const after = riskSummaryOf(parseRevisionViews(revisions.save_r2.response, { model_id: "local:one" }).risk);
     expect(before.categories.map((entry) => entry.category)).toEqual(["safety", "financial", "operational", "privacy"]);
     expect(riskSummaryText(before)).toBe("Safety 3 · Financial 2 · Operational 2 · Privacy 1 (highest of 1 assessment)");
     expect(riskSummaryText(after)).toBe("Safety 5 · Financial 4 · Operational 3 · Privacy 4 (highest of 1 assessment)");

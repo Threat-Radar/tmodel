@@ -14,6 +14,7 @@ import {
   type ReviewContext,
   type ReviewRecord,
   type ReviewUpdate,
+  type RevisionViews,
   type SaveRequest,
   type SeverityValue,
   type Verdict,
@@ -62,9 +63,14 @@ export function reviewValues(context: ReviewContext, draft: RouteDraft | undefin
   };
 }
 
+export function feasibilityOwner(context: ReviewContext, pathId: string) {
+  if (!context.route.rating_paths.includes(pathId)) return undefined;
+  return context.attack_paths.find((path) => path.id === pathId);
+}
+
 export function feasibilityValue(context: ReviewContext, draft: RouteDraft | undefined, pathId: string): FeasibilityValue | null {
   if (draft?.feasibility.has(pathId)) return draft.feasibility.get(pathId) ?? null;
-  return context.attack_paths.find((path) => path.id === pathId)?.attack_feasibility ?? null;
+  return feasibilityOwner(context, pathId)?.attack_feasibility ?? null;
 }
 
 export function impactValue(
@@ -106,8 +112,9 @@ export function setReviewField(
 }
 
 export function setFeasibility(context: ReviewContext, draft: RouteDraft, pathId: string, value: FeasibilityValue | null): void {
-  const recorded = context.attack_paths.find((path) => path.id === pathId)?.attack_feasibility ?? null;
-  if (value === recorded) draft.feasibility.delete(pathId);
+  const owner = feasibilityOwner(context, pathId);
+  if (!context.permitted_actions.save_feasibility || !owner) return;
+  if (value === owner.attack_feasibility) draft.feasibility.delete(pathId);
   else draft.feasibility.set(pathId, value);
 }
 
@@ -182,7 +189,7 @@ export function planSave(context: ReviewContext, draft: RouteDraft, matrix: stri
     reviews.push(update);
   }
   const feasibility = [...draft.feasibility].flatMap(([pathId, rating]) => {
-    if (!context.route.rating_paths.includes(pathId) || !context.attack_paths.some((path) => path.id === pathId)) {
+    if (!feasibilityOwner(context, pathId)) {
       stale.push(pathId);
       return [];
     }
@@ -266,22 +273,52 @@ export function snapshot(draft: RouteDraft, request: SaveRequest): RouteDraft {
   return copy;
 }
 
-/** Checks the submitted values against the first revision after the expected revision. */
-export function recordsSave(context: ReviewContext, reviewerId: string, request: SaveRequest): boolean {
-  return context.reviewer_id === reviewerId
-    && (request.reviews ?? []).every((update) => {
+/** Finds the submitted edits independently confirmed by the exact successor. */
+export function confirmedSave(
+  submitted: RouteDraft,
+  request: SaveRequest,
+  revision: string,
+  reviewerId: string,
+  context: ReviewContext | undefined,
+  views: RevisionViews | undefined,
+): RouteDraft {
+  const confirmed = new RouteDraft(submitted.threatId, submitted.routeId, submitted.baseRevision);
+  if (revision === request.expected_revision) return confirmed;
+  if (context?.model_id === request.model_id && context.revision === revision
+    && context.threat.id === request.threat_id && context.route.id === request.route_id
+    && context.reviewer_id === reviewerId) {
+    for (const update of request.reviews ?? []) {
       const review = ownReview(context, update.assertion_id);
-      return review !== undefined
+      const entry = submitted.reviews.get(update.assertion_id);
+      if (entry && review
         && (update.review_id === undefined || review.id === update.review_id)
         && review.review_status === update.verdict
         && review.justification === update.rationale
-        && (update.annotation === undefined || review.description === update.annotation);
-    })
-    && (request.feasibility ?? []).every((update) => context.attack_paths.some((path) =>
-      path.id === update.attack_path_id && path.attack_feasibility === update.rating))
-    && (request.impacts ?? []).every((update) => context.risk_scores.some((score) =>
-      score.id === update.risk_score_id && score.damage_scenario === update.damage_scenario_id
-      && score.for_stakeholder === update.stakeholder_id
-      && IMPACT_CATEGORIES.every((category) => !(category in update.values)
-        || (score.impact[category] ?? null) === update.values[category])));
+        && (update.annotation === undefined || review.description === update.annotation)) {
+        confirmed.reviews.set(update.assertion_id, entry);
+      }
+    }
+    for (const update of request.impacts ?? []) {
+      const score = context.risk_scores.find((score) =>
+        score.id === update.risk_score_id && score.damage_scenario === update.damage_scenario_id
+        && score.for_stakeholder === update.stakeholder_id);
+      if (!score) continue;
+      const values = new Map<ImpactCategory, SeverityValue | null>();
+      for (const [category, value] of submitted.impacts.get(score.id) ?? []) {
+        if ((score.impact[category] ?? null) === value) values.set(category, value);
+      }
+      if (values.size > 0) confirmed.impacts.set(score.id, values);
+    }
+  }
+  if (views?.model_id === request.model_id && views.revision === revision
+    && views.reviewTargets.routes.some(({ threat_id, route }) => threat_id === request.threat_id && route.id === request.route_id)) {
+    for (const [id, rating] of submitted.feasibility) {
+      // The graph contains authored AttackPath properties even when rejection
+      // removes the path from the route's effective feasibility owners.
+      const paths = views.graph.nodes.filter((node) => node.id === id);
+      if (paths.length === 1 && paths[0].domain_type === "AttackPath"
+        && paths[0].properties?.attack_feasibility === rating) confirmed.feasibility.set(id, rating);
+    }
+  }
+  return confirmed;
 }

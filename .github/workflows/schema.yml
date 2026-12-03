@@ -1,7 +1,8 @@
 name: schema
 # The LinkML object model and its example vectors (#64; ADR-0007, ADR-0010).
 # 1. The generated JSON Schema, SHACL and Python types match the LinkML file.
-# 2. Every example vector validates against its container.
+# 2. Every example vector validates against its container: mvp- the core one,
+#    tv- the full one and pv- the proposed one (#281).
 # 3. Every id-reference in the MVP core vectors resolves (linkml-validate does
 #    not check references between objects; DL-0021).
 # 4. Every requirement extraction file (research/0017-requirements-extraction,
@@ -10,6 +11,8 @@ name: schema
 # 5. The SDL example (sdl-*.yaml, DL-0040) validates against the SDL proposal
 #    container. render_sdl.py --check resolves its references, applies the PROC-0002
 #    review rules (DL-0042) and fails if docs/sdl/ is stale.
+# 6. The app's schema check (engine/engine/schema_check.py, used where LinkML is not
+#    installed) gives linkml-validate's verdict (#288, DL-0081).
 # GitHub runners only, no cloud services (APP-0001 A-043).
 
 on:
@@ -25,6 +28,9 @@ on:
       - "docs/publishing/test_render_sdl.py"
       - "docs/publishing/sdl.yaml"
       - "docs/sdl/**"
+      - "engine/engine/schema_check.py"
+      - "engine/tests/fixtures/schema-check-cases.yaml"
+      - "spec/schema/compare_schema_check.py"
       - ".github/workflows/schema.yml"
   push:
     branches: [main]
@@ -39,6 +45,9 @@ on:
       - "docs/publishing/test_render_sdl.py"
       - "docs/publishing/sdl.yaml"
       - "docs/sdl/**"
+      - "engine/engine/schema_check.py"
+      - "engine/tests/fixtures/schema-check-cases.yaml"
+      - "spec/schema/compare_schema_check.py"
       - ".github/workflows/schema.yml"
 
 concurrency:
@@ -62,6 +71,16 @@ jobs:
           python-version: "3.13"
       - name: Install pinned tools
         run: python -m pip install -r spec/schema/requirements.txt
+      - name: Every vector and extraction file holds a model (#281)
+        # linkml-validate answers "No issues found" for an empty or comments-only file
+        run: |
+          shopt -s nullglob
+          files=()
+          for f in spec/vectors/*.yaml research/0017-requirements-extraction/*.yaml; do
+            case "$f" in *.linkml.yaml) ;; *) files+=("$f") ;; esac
+          done
+          python3 spec/schema/check_model_content.py "${files[@]}"
+          python3 -B spec/schema/test_check_model_content.py
       - name: Generated files are up to date
         run: bin/gen-schema --check
       - name: MVP core vectors validate (core container)
@@ -76,12 +95,20 @@ jobs:
             echo "== $v"
             linkml-validate -s spec/vectors/example-container.linkml.yaml -C ExampleModel "$v"
           done
+      - name: Proposal vectors validate (proposed container, DL-0024, #281)
+        run: |
+          for v in spec/vectors/pv-*.yaml; do
+            echo "== $v"
+            linkml-validate -s spec/vectors/example-container-proposed.linkml.yaml -C ExampleModelProposed "$v"
+          done
       - name: SDL example validates (SDL proposal container, DL-0040)
         run: |
           for v in spec/vectors/sdl-*.yaml; do
             echo "== $v"
             linkml-validate -s spec/vectors/example-container-sdl.linkml.yaml -C ExampleModelSdl "$v"
           done
+      - name: The app's schema check gives LinkML's verdict (#288, DL-0081)
+        run: python3 -B spec/schema/compare_schema_check.py
       - name: SDL page is fresh and the review rules hold (PROC-0002, DL-0042)
         run: |
           python3 docs/publishing/render_sdl.py --check

@@ -1,11 +1,10 @@
-"""The #290 review screens' fixture: the review service's own answers for #289's example.
+"""Generate engine responses used by the desktop review screens.
 
-`engine/examples/human-review/contract.json` holds the context at r1 and the save that
-makes r2. The screens also show a version before and after a save, so
-`apps/desktop/src/fixtures/human-review-revisions.json` holds the refresh at r1 and the
-context at r2, from the same model, workspace double, principal and save request. It must
-equal the service's answers; TMODEL_UPDATE_FIXTURES=1 rewrites it after a contract change
-agreed on #289 and #290. The Review id is fixed to the contract's, as the contract fixes it.
+The shared example uses the same model, workspace double, principal and save as
+the executable review contract. A second model links a path to its threat only
+through a canonical Assertion, so an actual rejection removes its effective
+route and a correction restores it. The rejection also stores a path rating.
+Refresh an empty workspace model as well.
 """
 
 import json
@@ -41,10 +40,17 @@ def test_gui_fixture_is_the_review_services_answer(monkeypatch):
     }
     saved = service.save_model_changes(contract["save"]["request"], PRINCIPAL)
     assert saved == contract["save"]["response"]
+    payload["save_r2"] = {"request": contract["save"]["request"], "response": saved}
     context = {**contract["context"]["request"], "revision": "r2"}
     payload["context_r2"] = {
         "request": context,
         "response": service.get_review_context(context, PRINCIPAL),
+    }
+    payload["assertion_only"] = assertion_only_revisions(contract)
+    empty_model = {"products": [{"id": "product:imported", "name": "Imported product"}]}
+    payload["empty"] = {
+        "request": refresh,
+        "response": ReviewService(MemoryWorkspace(empty_model)).refresh_model(refresh, PRINCIPAL),
     }
     if os.environ.get("TMODEL_UPDATE_FIXTURES") == "1":
         text = json.dumps(payload, indent=1, ensure_ascii=False) + "\n"
@@ -53,3 +59,52 @@ def test_gui_fixture_is_the_review_services_answer(monkeypatch):
         "the review answers changed: agree the new shape on #289 and #290, then regenerate "
         "the fixture with TMODEL_UPDATE_FIXTURES=1 pytest tests/test_review_frontend_fixture.py"
     )
+
+
+def assertion_only_revisions(contract):
+    document = yaml.safe_load((EXAMPLES / "model.yaml").read_text(encoding="utf-8"))
+    del document["attack_paths"][0]["realizes_threat"]
+    document["assertions"][0]["assertion_status"] = "accepted"
+    review = {
+        "id": "review:initial",
+        "reviews": "assertion:path",
+        "reviewer": PRINCIPAL.party_id,
+        "review_status": "accepted",
+        "justification": "Synthetic acceptance for the review workflow.",
+    }
+    document["reviews"] = [review]
+    workspace = MemoryWorkspace(document)
+    service = ReviewService(workspace)
+    context_request = contract["context"]["request"]
+    accepted = service.refresh_model(context_request, PRINCIPAL)
+    snapshots = {
+        "accepted": {
+            "views": accepted,
+            "context": service.get_review_context(context_request, PRINCIPAL),
+        },
+    }
+    for key, verdict, rationale in [
+        ("rejected", "rejected", "Synthetic rejection for the review workflow."),
+        ("corrected", "accepted", review["justification"]),
+    ]:
+        save = {
+            **{field: value for field, value in context_request.items() if field != "revision"},
+            "expected_revision": workspace.current,
+            "reviews": [
+                {
+                    "assertion_id": review["reviews"],
+                    "review_id": review["id"],
+                    "verdict": verdict,
+                    "rationale": rationale,
+                }
+            ],
+        }
+        if verdict == "rejected":
+            save["feasibility"] = [{"attack_path_id": "path:a", "rating": "high"}]
+        views = service.save_model_changes(save, PRINCIPAL)
+        revision = {**context_request, "revision": views["revision"]}
+        snapshots[key] = {
+            "views": views,
+            "context": service.get_review_context(revision, PRINCIPAL),
+        }
+    return snapshots

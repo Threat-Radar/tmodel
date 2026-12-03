@@ -27,10 +27,7 @@ export interface ReviewSessionSource {
   current(): ReviewSession | undefined;
 }
 
-/**
- * The host does not deliver a review session yet (HUMAN_REVIEW.md, integration
- * step 2), so the normal desktop launch has none and shows no review controls.
- */
+/** Outside a verified desktop session, review stays unavailable. */
 export const NO_REVIEW_SESSION: ReviewSessionSource = { current: () => undefined };
 
 export class ReviewApiClient {

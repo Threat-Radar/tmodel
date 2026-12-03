@@ -1,12 +1,12 @@
+import revisions from "./fixtures/human-review-revisions.json";
 import { describe, expect, it, vi } from "vitest";
-import contract from "../../../engine/examples/human-review/contract.json";
 import { FakeDocument, target, type FakeElement } from "./fake-dom.test-support";
 import { buildModelReport } from "./model-report";
 import { formatVersionDate, ProjectChrome, renderVersionHistory } from "./project-view";
 import { riskSummaryOf, type ProjectVersions } from "./project-workspace";
 import { parseRevisionViews } from "./review-contract";
 
-const views = parseRevisionViews(contract.save.response, { model_id: "local:one" });
+const views = parseRevisionViews(revisions.save_r2.response, { model_id: "local:one" });
 const summary = riskSummaryOf(views.risk);
 const versions: ProjectVersions = {
   project: { id: "p", name: "Brake ECU review", kind: "project", editable: true },
