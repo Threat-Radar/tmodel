@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import contract from "../../../engine/examples/human-review/contract.json";
 import revisions from "./fixtures/human-review-revisions.json";
 import firstScore from "../../../engine/examples/human-review/first-risk-score-contract.json";
+import impactOnly from "../../../engine/examples/human-review/first-risk-score-impact-only-contract.json";
 import { buildModelReport } from "./model-report";
 import {
   parseReviewContext,
@@ -52,6 +53,19 @@ describe("review contract (#289 examples)", () => {
     const after = parseReviewContext(firstScore.context_after.response, firstScore.context_after.request);
     expect(after.permitted_actions.save_impacts).toBe(true);
     expect(after.risk_scores[0].id).toBe(firstScore.save.response.created_risk_score_id);
+  });
+
+  it("refreshes impact-only saved views without inventing a route or calculated risk", () => {
+    // The old route context parser is unchanged; #305 adopts the new null
+    // selection separately. Its existing view parser can still render the save.
+    const views = parseRevisionViews(impactOnly.create.response, { model_id: "local:one", notRevision: "r1" });
+    expect(views.reviewTargets.routes).toEqual([]);
+    expect(views.attackPaths).toEqual([]);
+    expect(views.risk.assessments[0]).toMatchObject({
+      id: impactOnly.create.response.created_risk_score_id,
+      impact: { safety: "severe" },
+      derived_risk: { safety: null, financial: null, operational: null, privacy: null },
+    });
   });
 
   it("refuses a context for another revision, route or threat, or without permitted actions", () => {

@@ -186,10 +186,6 @@
           {
             "id": "party:other",
             "party_kind": "person"
-          },
-          {
-            "id": "party:agent",
-            "party_kind": "software_agent"
           }
         ],
         "stakeholder_optional": true,
@@ -500,6 +496,12 @@
             "assertion_ids": [
               "assertion:path"
             ]
+          }
+        ],
+        "threats": [
+          {
+            "threat_id": "threat:t",
+            "route_id": null
           }
         ]
       },

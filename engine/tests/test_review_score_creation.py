@@ -9,6 +9,7 @@ from test_review_service import request, review
 
 from engine.review_service import ReviewService
 from engine.review_workspace import ReviewError
+from engine.risk import MATRIX_ID
 
 
 def unrated():
@@ -377,3 +378,207 @@ def test_creation_cannot_be_mixed_with_updates_to_existing_impacts():
             PRINCIPAL,
         )
     assert ws.current == "r1"
+
+
+def threat_selection(ws, saving=False, **overrides):
+    return {
+        "model_id": "local:one",
+        "expected_revision" if saving else "revision": ws.current,
+        "matrix": MATRIX_ID,
+        "threat_id": "threat:t",
+        "route_id": None,
+        **overrides,
+    }
+
+
+def threat_only():
+    doc = unrated()
+    del doc["attack_paths"]
+    del doc["attack_steps"]
+    del doc["assertions"]
+    return doc
+
+
+def assertion_damage():
+    doc = unrated()
+    del doc["threat_instances"][0]["realizes_damage"]
+    doc["assertions"].append(
+        {
+            "id": "assertion:damage",
+            "subject": "threat:t",
+            "predicate": "realizes_damage",
+            "object": "damage:d",
+            "assertion_status": "accepted",
+        }
+    )
+    doc["reviews"] = [
+        {
+            "id": "review:damage",
+            "reviews": "assertion:damage",
+            "reviewer": PRINCIPAL.party_id,
+            "review_status": "accepted",
+            "justification": "Synthetic input for the original damage scope.",
+        }
+    ]
+    return doc
+
+
+@pytest.mark.parametrize("direct_link_remains", [False, True])
+def test_creation_revalidates_damage_after_combined_review_changes(direct_link_remains):
+    doc = assertion_damage()
+    if direct_link_remains:
+        doc["threat_instances"][0]["realizes_damage"] = "damage:d"
+    ws = MemoryWorkspace(doc)
+    before = deepcopy(ws.versions)
+    payload = {
+        **request(ws, True),
+        "create_risk_score": creation(),
+        "reviews": [review("rejected", assertion_id="assertion:damage", review_id="review:damage")],
+        "feasibility": [{"attack_path_id": "path:a", "rating": "high"}],
+    }
+    if direct_link_remains:
+        saved = ReviewService(ws).save_model_changes(payload, PRINCIPAL)
+        assert saved["created_risk_score_id"]
+        assert saved["risk"]["assessments"][0]["derived_risk"]["safety"] == 5
+    else:
+        with pytest.raises(ReviewError) as error:
+            ReviewService(ws).save_model_changes(payload, PRINCIPAL)
+        assert error.value.code == "validation_error"
+        assert error.value.field == "damage_scenario_id"
+        assert ws.versions == before and ws.current == "r1"
+
+
+def test_threat_only_target_is_discoverable_and_supports_first_and_exact_id_updates():
+    ws = MemoryWorkspace(threat_only())
+    service = ReviewService(ws)
+    views = service.refresh_model(threat_selection(ws), PRINCIPAL)
+    assert views["review_targets"]["routes"] == []
+    assert views["review_targets"]["threats"] == [{"threat_id": "threat:t", "route_id": None}]
+    context = service.get_review_context(threat_selection(ws), PRINCIPAL)
+    assert context["route"] is None
+    assert context["assertions"] == context["attack_paths"] == []
+    assert context["permitted_actions"]["create_risk_score"]
+    assert not context["permitted_actions"]["submit_review"]
+    assert not context["permitted_actions"]["save_feasibility"]
+    saved = service.save_ratings(
+        {**threat_selection(ws, True), "create_risk_score": creation()}, PRINCIPAL
+    )
+    score_id = saved["created_risk_score_id"]
+    assert saved["risk"]["assessments"][0]["derived_risk"] == dict.fromkeys(
+        ("safety", "financial", "operational", "privacy")
+    )
+    assert ws.versions["r2"]["risk_scores"][0]["impact"] == {"safety": "severe"}
+    after = service.get_review_context(threat_selection(ws), PRINCIPAL)
+    assert after["permitted_actions"]["save_impacts"]
+    assert not after["permitted_actions"]["create_risk_score"]
+    service.save_ratings(
+        {
+            **threat_selection(ws, True),
+            "impacts": [
+                {
+                    "risk_score_id": score_id,
+                    "damage_scenario_id": "damage:d",
+                    "stakeholder_id": None,
+                    "values": {"privacy": "major"},
+                }
+            ],
+        },
+        PRINCIPAL,
+    )
+    assert ws.versions["r3"]["risk_scores"][0]["impact"] == {"safety": "severe", "privacy": "major"}
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"feasibility": [{"attack_path_id": "path:a", "rating": "high"}]},
+        {"reviews": [review()]},
+    ],
+)
+def test_threat_target_never_grants_path_review_or_feasibility_writes(update):
+    ws = MemoryWorkspace(unrated())  # Even if a real route exists elsewhere in this model.
+    before = deepcopy(ws.versions)
+    with pytest.raises(ReviewError):
+        ReviewService(ws).save_model_changes(
+            {**threat_selection(ws, True), "create_risk_score": creation(), **update}, PRINCIPAL
+        )
+    assert ws.versions == before
+
+
+@pytest.mark.parametrize("route_id", ["route:forged", "", False, []])
+def test_invalid_route_cannot_fall_back_to_threat_scope(route_id):
+    ws = MemoryWorkspace(threat_only())
+    with pytest.raises(ReviewError):
+        ReviewService(ws).save_ratings(
+            {**threat_selection(ws, True, route_id=route_id), "create_risk_score": creation()},
+            PRINCIPAL,
+        )
+    assert ws.current == "r1"
+
+
+def test_threat_scope_requires_explicit_null_and_an_existing_threat():
+    ws = MemoryWorkspace(threat_only())
+    payload = {**threat_selection(ws, True), "create_risk_score": creation()}
+    del payload["route_id"]
+    with pytest.raises(ReviewError):
+        ReviewService(ws).save_ratings(payload, PRINCIPAL)
+    with pytest.raises(ReviewError):
+        ReviewService(ws).save_ratings(
+            {**payload, "route_id": None, "threat_id": "threat:missing"}, PRINCIPAL
+        )
+    assert ws.current == "r1"
+
+
+@pytest.mark.parametrize(
+    "kind,eligible",
+    [("person", True), ("organization", True), ("software_agent", False), (None, False)],
+)
+def test_stakeholder_eligibility_is_engine_owned(kind, eligible):
+    doc = unrated()
+    party = {"id": "party:candidate", **({"party_kind": kind} if kind else {})}
+    doc["parties"].append(party)
+    ws = MemoryWorkspace(doc)
+    service = ReviewService(ws)
+    context = service.get_review_context(request(ws), PRINCIPAL)
+    choices = {p["id"] for p in context["risk_score_creation"]["stakeholders"]}
+    assert (party["id"] in choices) is eligible
+    assert "party:agent" not in choices
+    if eligible:
+        service.save_ratings(
+            {**request(ws, True), "create_risk_score": creation(stakeholder_id=party["id"])},
+            PRINCIPAL,
+        )
+        assert ws.versions["r2"]["risk_scores"][0]["for_stakeholder"] == party["id"]
+    else:
+        with pytest.raises(ReviewError) as error:
+            service.save_ratings(
+                {**request(ws, True), "create_risk_score": creation(stakeholder_id=party["id"])},
+                PRINCIPAL,
+            )
+        assert error.value.field == "stakeholder_id" and ws.current == "r1"
+
+
+def test_legacy_software_stakeholder_score_is_preserved_and_can_be_updated():
+    doc = review_model()
+    doc["risk_scores"][0]["for_stakeholder"] = "party:agent"
+    ws = MemoryWorkspace(doc)
+    service = ReviewService(ws)
+    context = service.get_review_context(threat_selection(ws), PRINCIPAL)
+    assert context["risk_scores"][0]["for_stakeholder"] == "party:agent"
+    service.save_ratings(
+        {
+            **threat_selection(ws, True),
+            "impacts": [
+                {
+                    "risk_score_id": "risk:r",
+                    "damage_scenario_id": "damage:d",
+                    "stakeholder_id": "party:agent",
+                    "values": {"safety": "major"},
+                }
+            ],
+        },
+        PRINCIPAL,
+    )
+    score = ws.versions["r2"]["risk_scores"][0]
+    assert score["id"] == "risk:r" and score["for_stakeholder"] == "party:agent"
+    assert score["impact"]["safety"] == "major"

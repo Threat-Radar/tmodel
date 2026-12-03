@@ -37,8 +37,10 @@ PINNED_CWE = {
 }
 
 
-@pytest.mark.parametrize("create_first", [False, True])
-def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path, create_first):
+@pytest.mark.parametrize("mode", ["existing", "first", "impact_only"])
+def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path, mode):
+    create_first = mode != "existing"
+    impact_only = mode == "impact_only"
     # The packaging runner has only pytest. Keep this black-box client independent
     # of the engine, YAML, LinkML and source-suite helpers, just like its other tests.
     token = "test-only-packaged-review-token-" + "x" * 32
@@ -54,6 +56,13 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path, cre
         text = source.read_text()
         assert text.count("\nrisk_scores:\n") == 1
         source.write_text(text.split("\nrisk_scores:\n", 1)[0] + "\n")
+    if impact_only:
+        # Keep the AI provenance Assertion, but leave no reviewable route to the
+        # threat. This save must not invent an attack path or a feasibility input.
+        text = source.read_text()
+        marker = "    realizes_threat: threat-instance:example\n"
+        assert text.count(marker) == 1
+        source.write_text(text.replace(marker, ""))
     folder = tmp_path / "Packaged review project"
 
     def post(url, path, body):
@@ -202,7 +211,7 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path, cre
             "expected_revision": "v001",
             "matrix": selected["matrix"],
             "threat_id": assessment["threat"],
-            "route_id": assessment["routes"][0]["id"],
+            "route_id": None if impact_only else assessment["routes"][0]["id"],
             "description": "Synthetic packaged review test",
             "reviews": [
                 {
@@ -221,6 +230,12 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path, cre
                 }
             ],
         }
+        if impact_only:
+            assert views["review_targets"]["routes"] == []
+            assert views["review_targets"]["threats"] == [
+                {"threat_id": assessment["threat"], "route_id": None}
+            ]
+            del payload["reviews"], payload["feasibility"]
         if create_first:
             del payload["impacts"]
             payload["create_risk_score"] = {
@@ -243,7 +258,7 @@ def test_packaged_reviews_save_and_reopen_without_python_or_linkml(tmp_path, cre
         if create_first:
             assert saved["created_risk_score_id"].startswith("risk-score:")
             assert saved["risk"]["assessments"][0]["derived_risk"] == {
-                "safety": 5,
+                "safety": None if impact_only else 5,
                 "financial": None,
                 "operational": None,
                 "privacy": None,

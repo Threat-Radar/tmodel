@@ -187,6 +187,18 @@ class ReviewService:
 
     def _selection(self, doc: Mapping[str, Any], request: Mapping[str, Any]) -> dict[str, Any]:
         threat = _text(request.get("threat_id"), "threat_id", 256)
+        if threat not in _records(doc, "threat_instances"):
+            _invalid("threat_id", "Select an existing threat in this model and revision.")
+        # Explicit null selects impact-only threat scope. Omission or a forged
+        # route must never silently fall back to a broader assessment context.
+        if "route_id" in request and request["route_id"] is None:
+            return {
+                "threat": threat,
+                "route": None,
+                "owners": set(),
+                "assertions": [],
+                "effective": False,
+            }
         route_id = _text(request.get("route_id"), "route_id", 256)
         inventory = self._review_routes(doc)
         if not any(target["threat_id"] == threat for target in inventory):
@@ -223,7 +235,13 @@ class ReviewService:
         return {
             "graph": project_model_graph(doc).to_dict(),
             "attack_paths": paths,
-            "review_targets": {"routes": self._review_routes(doc)},
+            "review_targets": {
+                "routes": self._review_routes(doc),
+                "threats": [
+                    {"threat_id": threat, "route_id": None}
+                    for threat in sorted(_records(doc, "threat_instances"))
+                ],
+            },
             "risk": risk,
             "model": model_summary(
                 doc,
@@ -279,15 +297,20 @@ class ReviewService:
         }
 
     @staticmethod
-    def _score_creation_context(doc: Mapping[str, Any], threat: str) -> dict[str, Any]:
+    def _linked_damage_ids(doc: Mapping[str, Any], threat: str) -> set[str]:
         damages = _records(doc, "damage_scenarios")
-        linked = {
+        return {
             edge.target
             for edge in effective_edges(doc, project_model_graph(doc))
             if edge.source == threat
             and edge.relationship_type == "realizes_damage"
             and edge.target in damages
         }
+
+    @classmethod
+    def _score_creation_context(cls, doc: Mapping[str, Any], threat: str) -> dict[str, Any]:
+        damages = _records(doc, "damage_scenarios")
+        linked = cls._linked_damage_ids(doc, threat)
         problems = []
         if any(score.get("threat") == threat for score in doc.get("risk_scores") or []):
             problems.append("risk_score_already_exists")
@@ -295,10 +318,12 @@ class ReviewService:
             problems.append("damage_scenario_required")
         return {
             "damage_scenarios": [deepcopy(damages[key]) for key in sorted(linked)],
-            # Parties are explicit reporting-context choices, not inferred owners.
+            # Human/organization reporting choices, never provenance agents or
+            # inferred owners. Legacy scores keep their original stakeholder.
             "stakeholders": [
                 {key: party[key] for key in ("id", "name", "party_kind") if key in party}
                 for party in doc.get("parties") or []
+                if party.get("party_kind") in ("person", "organization")
             ],
             "stakeholder_optional": True,
             "problems": problems,
@@ -338,6 +363,12 @@ class ReviewService:
         owners = selected["owners"]
         actions = principal.actions if snapshot.editable else frozenset({"read"})
         creation = self._score_creation_context(doc, selected["threat"])
+        problems = []
+        if selected["route"] is not None:
+            if selected["effective"] and not owners:
+                problems.append("route_specific_path_required")
+            if not selected["effective"]:
+                problems.append("review_target_not_effective")
         return _json_safe(
             {
                 "model_id": snapshot.model_id,
@@ -372,10 +403,7 @@ class ReviewService:
                     and any(review.get("reviewer") == principal.party_id for review in reviews),
                     "accept_proposal": False,
                 },
-                "problems": (
-                    ["route_specific_path_required"] if selected["effective"] and not owners else []
-                )
-                + ([] if selected["effective"] else ["review_target_not_effective"]),
+                "problems": problems,
             }
         )
 
@@ -431,6 +459,16 @@ class ReviewService:
                 self._review_updates(doc, selected, updates["reviews"], principal)
             if updates["feasibility"] or updates["impacts"]:
                 self._rating_updates(doc, selected, updates, principal)
+            if created_score_id:
+                # A review in this same transaction may reject/conflict with
+                # the Assertion that made the initially selected damage valid.
+                # Schema validation alone does not enforce effective scope.
+                damage = request["create_risk_score"]["damage_scenario_id"]
+                if damage not in self._linked_damage_ids(doc, selected["threat"]):
+                    _invalid(
+                        "damage_scenario_id",
+                        "The damage scenario must remain linked to this threat after all changes.",
+                    )
             self.workspace.validate(doc)
             # Analysis failure must happen before any write. commit is a CAS,
             # so a concurrent writer cannot make this response describe their model.
@@ -556,14 +594,18 @@ class ReviewService:
             _invalid("damage_scenario_id", "Select a damage scenario linked to this threat.")
         if "stakeholder_id" not in update:
             _invalid(
-                "stakeholder_id", "Choose a model Party explicitly, or null for no stakeholder."
+                "stakeholder_id",
+                "Choose an eligible person or organization explicitly, or null for no stakeholder.",
             )
         stakeholder = update["stakeholder_id"]
         if stakeholder is not None and (
             not isinstance(stakeholder, str)
             or stakeholder not in {record["id"] for record in context["stakeholders"]}
         ):
-            _invalid("stakeholder_id", "Select a Party in this model, or null for no stakeholder.")
+            _invalid(
+                "stakeholder_id",
+                "Select an eligible person or organization in this model, or null.",
+            )
         values = cls._impact_values(update.get("values"))
         if not any(value is not None for value in values.values()):
             _invalid("values", "Provide at least one human impact rating to create a RiskScore.")

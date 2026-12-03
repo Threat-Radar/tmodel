@@ -44,8 +44,8 @@ worktree, user file or library pin was repaired or changed.
 
 ## Human review and integration status
 
-The user authorized starting #310. No implementation approval, frontend contract
-agreement, human research sign-off or proposal acceptance is claimed. Synthetic
+At the initial implementation, the user authorized starting #310. No implementation
+approval, frontend contract agreement, human research sign-off or proposal acceptance is claimed. Synthetic
 ratings/reviews are test inputs only. The contract and mocks are prepared for
 review with @kriishnaa-18; no message was posted on another person's behalf.
 
@@ -87,3 +87,63 @@ opening a PR require the user's separate confirmation under the saved workflow.
 The new API documentation and mocks are proposed, ready to share for frontend
 review. Fresh hosted CI and a teammate's implementation/contract review are
 required after an authorized push; local checks do not substitute for either.
+
+## Review follow-up — 2026-12-03
+
+@Clovier approved the original implementation on `42d70a4`. @kriishnaa-18
+verified matrix behavior, persistence and the #305/#309 integration and agreed
+with the additive request/response direction, but requested changes before final
+contract sign-off. The user authorized addressing these findings locally.
+
+- **Final candidate scope:** the original pre-save check could be invalidated by
+  a review in that same transaction. A new score's damage is now checked against
+  the final candidate's effective relationships after all review/rating updates,
+  before validation, view calculation or commit. Losing the only effective link
+  rejects the whole save; an independent surviving authored link remains valid.
+- **Impact-only threat target:** refresh exposes existing threats separately as
+  `review_targets.threats`. Explicit `route_id: null` selects only impact context,
+  including creation and subsequent exact-ID updates. It grants no Assertions
+  or feasibility owners. Missing/forged route IDs never become threat selections.
+  No synthetic attack path, feasibility default or alternate risk rule is added.
+- **Stakeholder policy:** the engine offers and accepts only existing people or
+  organizations for new scores, plus explicit null. Software agents remain
+  provenance authors, not new stakeholder choices. Existing scores retain their
+  original scope and remain editable by exact ID, even with a legacy agent scope.
+- **Handoff:** the contract documents null selection, final-candidate errors and
+  impact-plus-feasibility saves. A new executable impact-only fixture includes
+  discovery, creation, exact-ID updates, permissions and invalid scope cases;
+  the existing route mocks stay compatible. Production form adoption stays #305.
+
+Rejected approaches: require a fake path to rate impact; silently fall back from
+invalid route IDs; rely only on schema validation for effective damage scope;
+filter stakeholders in the UI alone; rewrite legacy scores to satisfy a policy
+for new choices. Each either broadens permissions, loses valid input or changes
+existing evidence. Research acceptance and sponsor approval are unaffected.
+
+Regression checks reproduce the original defects (seven selected cases fail on
+the original implementation) and pass after the fixes. Real HTTP tests exercise
+schema-valid impact-only save/restart/exact-ID update and verify all workspace
+files remain unchanged when a combined save invalidates its damage scope.
+Final frontend contract sign-off and a fresh implementation review remain pending;
+the earlier approval covers only the original head.
+
+### Follow-up validation
+
+- Full engine suite: **2,061 passed, 24 skipped**. The 62 first-score tests now
+  include 15 additional service regressions, two additional real-project HTTP
+  cases and the new executable impact-only contract case.
+- Pinned LinkML 1.12.1 integration/contract checks: **7 passed**, including
+  impact-only project save/restart/update and atomic invalid-scope rejection.
+- Rebuilt standalone engine and its smoke checks pass. All **11 packaged tests
+  pass**, including the added impact-only save/reopen case with no system Python
+  or LinkML in the launched process's environment.
+- Frontend typecheck/build and the **929-test frontend suite** pass. The updated
+  contract file's **14 tests** pass with the additional impact-only saved-view
+  compatibility case. The route context parser remains unchanged; #305 adopts
+  null selection and creation controls separately.
+- **40 publishing tests**, preview freshness, identity/link guards, architecture
+  validation (30 documents, zero errors), full-engine Ruff lint/format and
+  whitespace checks pass. The unchanged library pin validates with 686 records,
+  zero errors and the existing 99 warnings.
+- Hosted CI must run on the follow-up commit after an authorized push. No native
+  UI creation-form rehearsal or completed #305 integration is claimed here.

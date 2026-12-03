@@ -1,0 +1,1957 @@
+{
+  "note": "Synthetic #310 review-fix examples, not human sign-offs. Explicit route_id:null is impact-only; route reviews/feasibility still require an exact route.",
+  "source_model": {
+    "parties": [
+      {
+        "id": "party:reviewer",
+        "party_kind": "person"
+      },
+      {
+        "id": "party:other",
+        "party_kind": "person"
+      },
+      {
+        "id": "party:agent",
+        "party_kind": "software_agent"
+      }
+    ],
+    "threat_instances": [
+      {
+        "id": "threat:t",
+        "realizes_damage": "damage:d"
+      }
+    ],
+    "damage_scenarios": [
+      {
+        "id": "damage:d"
+      }
+    ]
+  },
+  "refresh_before": {
+    "request": {
+      "model_id": "local:one",
+      "revision": "r1",
+      "matrix": "annex-h-table-h8",
+      "threat_id": "threat:t",
+      "route_id": null
+    },
+    "response": {
+      "model_id": "local:one",
+      "revision": "r1",
+      "graph": {
+        "model_id": "local:one",
+        "revision": "r1",
+        "nodes": [
+          {
+            "id": "party:reviewer",
+            "domain_type": "Party",
+            "label": "party:reviewer",
+            "properties": {
+              "party_kind": "person"
+            }
+          },
+          {
+            "id": "party:other",
+            "domain_type": "Party",
+            "label": "party:other",
+            "properties": {
+              "party_kind": "person"
+            }
+          },
+          {
+            "id": "party:agent",
+            "domain_type": "Party",
+            "label": "party:agent",
+            "properties": {
+              "party_kind": "software_agent"
+            }
+          },
+          {
+            "id": "threat:t",
+            "domain_type": "ThreatInstance",
+            "label": "threat:t",
+            "properties": {}
+          },
+          {
+            "id": "damage:d",
+            "domain_type": "DamageScenario",
+            "label": "damage:d",
+            "properties": {}
+          }
+        ],
+        "edges": [
+          {
+            "id": "relationship:threat:t|realizes_damage|damage:d",
+            "source": "threat:t",
+            "target": "damage:d",
+            "relationship_type": "realizes_damage",
+            "authored": true,
+            "assertions": [],
+            "properties": {}
+          }
+        ],
+        "file": "local:one"
+      },
+      "review_targets": {
+        "model_id": "local:one",
+        "revision": "r1",
+        "routes": [],
+        "threats": [
+          {
+            "threat_id": "threat:t",
+            "route_id": null
+          }
+        ]
+      },
+      "risk": {
+        "model_id": "local:one",
+        "revision": "r1",
+        "matrix": "annex-h-table-h8",
+        "count": 1,
+        "assessments": [
+          {
+            "id": null,
+            "threat": "threat:t",
+            "damage_scenario": null,
+            "threat_damage_scenario": "damage:d",
+            "threat_damage_scenarios": [
+              "damage:d"
+            ],
+            "path_reviewed": false,
+            "for_stakeholder": null,
+            "feasibility": null,
+            "impact": {
+              "safety": null,
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "mitigation_status": null,
+            "derived_risk": {
+              "safety": null,
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "recorded": {
+              "feasibility": null,
+              "risk": null
+            },
+            "paths": [],
+            "routes": [],
+            "complete": false,
+            "problems": [
+              "damage_scenario_missing",
+              "impact_missing:safety",
+              "impact_missing:financial",
+              "impact_missing:operational",
+              "impact_missing:privacy",
+              "mitigation_status_missing",
+              "attack_paths_missing"
+            ]
+          }
+        ]
+      },
+      "attack_paths": {
+        "model_id": "local:one",
+        "revision": "r1",
+        "responses": []
+      },
+      "report_data": {
+        "model_id": "local:one",
+        "revision": "r1",
+        "graph": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "nodes": [
+            {
+              "id": "party:reviewer",
+              "domain_type": "Party",
+              "label": "party:reviewer",
+              "properties": {
+                "party_kind": "person"
+              }
+            },
+            {
+              "id": "party:other",
+              "domain_type": "Party",
+              "label": "party:other",
+              "properties": {
+                "party_kind": "person"
+              }
+            },
+            {
+              "id": "party:agent",
+              "domain_type": "Party",
+              "label": "party:agent",
+              "properties": {
+                "party_kind": "software_agent"
+              }
+            },
+            {
+              "id": "threat:t",
+              "domain_type": "ThreatInstance",
+              "label": "threat:t",
+              "properties": {}
+            },
+            {
+              "id": "damage:d",
+              "domain_type": "DamageScenario",
+              "label": "damage:d",
+              "properties": {}
+            }
+          ],
+          "edges": [
+            {
+              "id": "relationship:threat:t|realizes_damage|damage:d",
+              "source": "threat:t",
+              "target": "damage:d",
+              "relationship_type": "realizes_damage",
+              "authored": true,
+              "assertions": [],
+              "properties": {}
+            }
+          ],
+          "file": "local:one"
+        },
+        "model": {
+          "id": "local:one",
+          "file": "local:one",
+          "title": "local:one",
+          "description": null,
+          "kind": "local",
+          "kind_label": "Editable local model",
+          "counts": {
+            "assets": 0,
+            "components": 0,
+            "damage_scenarios": 1,
+            "threats": 1,
+            "attack_paths": 0,
+            "mitigations": 0,
+            "risk_scores": 0,
+            "requirements": 0
+          },
+          "reviewed_threats": 0
+        },
+        "attackPaths": []
+      }
+    }
+  },
+  "context_before": {
+    "request": {
+      "model_id": "local:one",
+      "revision": "r1",
+      "matrix": "annex-h-table-h8",
+      "threat_id": "threat:t",
+      "route_id": null
+    },
+    "response": {
+      "model_id": "local:one",
+      "revision": "r1",
+      "reviewer_id": "party:reviewer",
+      "route": null,
+      "threat": {
+        "id": "threat:t",
+        "realizes_damage": "damage:d"
+      },
+      "attack_paths": [],
+      "assertions": [],
+      "reviews": [],
+      "history": [],
+      "review_states": [],
+      "risk_scores": [],
+      "calculated_risk": {
+        "matrix": "annex-h-table-h8",
+        "count": 1,
+        "assessments": [
+          {
+            "id": null,
+            "threat": "threat:t",
+            "damage_scenario": null,
+            "threat_damage_scenario": "damage:d",
+            "threat_damage_scenarios": [
+              "damage:d"
+            ],
+            "path_reviewed": false,
+            "for_stakeholder": null,
+            "feasibility": null,
+            "impact": {
+              "safety": null,
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "mitigation_status": null,
+            "derived_risk": {
+              "safety": null,
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "recorded": {
+              "feasibility": null,
+              "risk": null
+            },
+            "paths": [],
+            "routes": [],
+            "complete": false,
+            "problems": [
+              "damage_scenario_missing",
+              "impact_missing:safety",
+              "impact_missing:financial",
+              "impact_missing:operational",
+              "impact_missing:privacy",
+              "mitigation_status_missing",
+              "attack_paths_missing"
+            ]
+          }
+        ]
+      },
+      "risk_score_creation": {
+        "damage_scenarios": [
+          {
+            "id": "damage:d"
+          }
+        ],
+        "stakeholders": [
+          {
+            "id": "party:reviewer",
+            "party_kind": "person"
+          },
+          {
+            "id": "party:other",
+            "party_kind": "person"
+          }
+        ],
+        "stakeholder_optional": true,
+        "problems": []
+      },
+      "permitted_actions": {
+        "create_risk_score": true,
+        "submit_review": false,
+        "save_feasibility": false,
+        "save_impacts": false,
+        "correct_own_review": false,
+        "accept_proposal": false
+      },
+      "problems": []
+    }
+  },
+  "create": {
+    "request": {
+      "model_id": "local:one",
+      "expected_revision": "r1",
+      "matrix": "annex-h-table-h8",
+      "threat_id": "threat:t",
+      "route_id": null,
+      "create_risk_score": {
+        "damage_scenario_id": "damage:d",
+        "stakeholder_id": null,
+        "values": {
+          "safety": "severe"
+        }
+      }
+    },
+    "response": {
+      "model_id": "local:one",
+      "revision": "r2",
+      "created_risk_score_id": "risk-score:fixture-impact-only",
+      "graph": {
+        "model_id": "local:one",
+        "revision": "r2",
+        "nodes": [
+          {
+            "id": "party:reviewer",
+            "domain_type": "Party",
+            "label": "party:reviewer",
+            "properties": {
+              "party_kind": "person"
+            }
+          },
+          {
+            "id": "party:other",
+            "domain_type": "Party",
+            "label": "party:other",
+            "properties": {
+              "party_kind": "person"
+            }
+          },
+          {
+            "id": "party:agent",
+            "domain_type": "Party",
+            "label": "party:agent",
+            "properties": {
+              "party_kind": "software_agent"
+            }
+          },
+          {
+            "id": "threat:t",
+            "domain_type": "ThreatInstance",
+            "label": "threat:t",
+            "properties": {}
+          },
+          {
+            "id": "damage:d",
+            "domain_type": "DamageScenario",
+            "label": "damage:d",
+            "properties": {}
+          },
+          {
+            "id": "risk-score:fixture-impact-only",
+            "domain_type": "RiskScore",
+            "label": "risk-score:fixture-impact-only",
+            "properties": {
+              "impact": "{\"safety\": \"severe\"}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "relationship:threat:t|realizes_damage|damage:d",
+            "source": "threat:t",
+            "target": "damage:d",
+            "relationship_type": "realizes_damage",
+            "authored": true,
+            "assertions": [],
+            "properties": {}
+          },
+          {
+            "id": "relationship:risk-score:fixture-impact-only|damage_scenario|damage:d",
+            "source": "risk-score:fixture-impact-only",
+            "target": "damage:d",
+            "relationship_type": "damage_scenario",
+            "authored": true,
+            "assertions": [],
+            "properties": {}
+          },
+          {
+            "id": "relationship:risk-score:fixture-impact-only|threat|threat:t",
+            "source": "risk-score:fixture-impact-only",
+            "target": "threat:t",
+            "relationship_type": "threat",
+            "authored": true,
+            "assertions": [],
+            "properties": {}
+          }
+        ],
+        "file": "local:one"
+      },
+      "review_targets": {
+        "model_id": "local:one",
+        "revision": "r2",
+        "routes": [],
+        "threats": [
+          {
+            "threat_id": "threat:t",
+            "route_id": null
+          }
+        ]
+      },
+      "risk": {
+        "model_id": "local:one",
+        "revision": "r2",
+        "matrix": "annex-h-table-h8",
+        "count": 1,
+        "assessments": [
+          {
+            "id": "risk-score:fixture-impact-only",
+            "threat": "threat:t",
+            "damage_scenario": "damage:d",
+            "threat_damage_scenario": "damage:d",
+            "threat_damage_scenarios": [
+              "damage:d"
+            ],
+            "path_reviewed": false,
+            "for_stakeholder": null,
+            "feasibility": null,
+            "impact": {
+              "safety": "severe",
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "mitigation_status": null,
+            "derived_risk": {
+              "safety": null,
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "recorded": {
+              "feasibility": null,
+              "risk": null
+            },
+            "paths": [],
+            "routes": [],
+            "complete": false,
+            "problems": [
+              "impact_missing:financial",
+              "impact_missing:operational",
+              "impact_missing:privacy",
+              "mitigation_status_missing",
+              "attack_paths_missing"
+            ]
+          }
+        ]
+      },
+      "attack_paths": {
+        "model_id": "local:one",
+        "revision": "r2",
+        "responses": []
+      },
+      "report_data": {
+        "model_id": "local:one",
+        "revision": "r2",
+        "graph": {
+          "model_id": "local:one",
+          "revision": "r2",
+          "nodes": [
+            {
+              "id": "party:reviewer",
+              "domain_type": "Party",
+              "label": "party:reviewer",
+              "properties": {
+                "party_kind": "person"
+              }
+            },
+            {
+              "id": "party:other",
+              "domain_type": "Party",
+              "label": "party:other",
+              "properties": {
+                "party_kind": "person"
+              }
+            },
+            {
+              "id": "party:agent",
+              "domain_type": "Party",
+              "label": "party:agent",
+              "properties": {
+                "party_kind": "software_agent"
+              }
+            },
+            {
+              "id": "threat:t",
+              "domain_type": "ThreatInstance",
+              "label": "threat:t",
+              "properties": {}
+            },
+            {
+              "id": "damage:d",
+              "domain_type": "DamageScenario",
+              "label": "damage:d",
+              "properties": {}
+            },
+            {
+              "id": "risk-score:fixture-impact-only",
+              "domain_type": "RiskScore",
+              "label": "risk-score:fixture-impact-only",
+              "properties": {
+                "impact": "{\"safety\": \"severe\"}"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "relationship:threat:t|realizes_damage|damage:d",
+              "source": "threat:t",
+              "target": "damage:d",
+              "relationship_type": "realizes_damage",
+              "authored": true,
+              "assertions": [],
+              "properties": {}
+            },
+            {
+              "id": "relationship:risk-score:fixture-impact-only|damage_scenario|damage:d",
+              "source": "risk-score:fixture-impact-only",
+              "target": "damage:d",
+              "relationship_type": "damage_scenario",
+              "authored": true,
+              "assertions": [],
+              "properties": {}
+            },
+            {
+              "id": "relationship:risk-score:fixture-impact-only|threat|threat:t",
+              "source": "risk-score:fixture-impact-only",
+              "target": "threat:t",
+              "relationship_type": "threat",
+              "authored": true,
+              "assertions": [],
+              "properties": {}
+            }
+          ],
+          "file": "local:one"
+        },
+        "model": {
+          "id": "local:one",
+          "file": "local:one",
+          "title": "local:one",
+          "description": null,
+          "kind": "local",
+          "kind_label": "Editable local model",
+          "counts": {
+            "assets": 0,
+            "components": 0,
+            "damage_scenarios": 1,
+            "threats": 1,
+            "attack_paths": 0,
+            "mitigations": 0,
+            "risk_scores": 1,
+            "requirements": 0
+          },
+          "reviewed_threats": 0
+        },
+        "attackPaths": []
+      }
+    }
+  },
+  "context_after": {
+    "request": {
+      "model_id": "local:one",
+      "revision": "r2",
+      "matrix": "annex-h-table-h8",
+      "threat_id": "threat:t",
+      "route_id": null
+    },
+    "response": {
+      "model_id": "local:one",
+      "revision": "r2",
+      "reviewer_id": "party:reviewer",
+      "route": null,
+      "threat": {
+        "id": "threat:t",
+        "realizes_damage": "damage:d"
+      },
+      "attack_paths": [],
+      "assertions": [],
+      "reviews": [],
+      "history": [],
+      "review_states": [],
+      "risk_scores": [
+        {
+          "id": "risk-score:fixture-impact-only",
+          "threat": "threat:t",
+          "damage_scenario": "damage:d",
+          "impact": {
+            "safety": "severe"
+          }
+        }
+      ],
+      "calculated_risk": {
+        "matrix": "annex-h-table-h8",
+        "count": 1,
+        "assessments": [
+          {
+            "id": "risk-score:fixture-impact-only",
+            "threat": "threat:t",
+            "damage_scenario": "damage:d",
+            "threat_damage_scenario": "damage:d",
+            "threat_damage_scenarios": [
+              "damage:d"
+            ],
+            "path_reviewed": false,
+            "for_stakeholder": null,
+            "feasibility": null,
+            "impact": {
+              "safety": "severe",
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "mitigation_status": null,
+            "derived_risk": {
+              "safety": null,
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "recorded": {
+              "feasibility": null,
+              "risk": null
+            },
+            "paths": [],
+            "routes": [],
+            "complete": false,
+            "problems": [
+              "impact_missing:financial",
+              "impact_missing:operational",
+              "impact_missing:privacy",
+              "mitigation_status_missing",
+              "attack_paths_missing"
+            ]
+          }
+        ]
+      },
+      "risk_score_creation": {
+        "damage_scenarios": [
+          {
+            "id": "damage:d"
+          }
+        ],
+        "stakeholders": [
+          {
+            "id": "party:reviewer",
+            "party_kind": "person"
+          },
+          {
+            "id": "party:other",
+            "party_kind": "person"
+          }
+        ],
+        "stakeholder_optional": true,
+        "problems": [
+          "risk_score_already_exists"
+        ]
+      },
+      "permitted_actions": {
+        "create_risk_score": false,
+        "submit_review": false,
+        "save_feasibility": false,
+        "save_impacts": true,
+        "correct_own_review": false,
+        "accept_proposal": false
+      },
+      "problems": []
+    }
+  },
+  "exact_id_update": {
+    "request": {
+      "model_id": "local:one",
+      "expected_revision": "r2",
+      "matrix": "annex-h-table-h8",
+      "threat_id": "threat:t",
+      "route_id": null,
+      "impacts": [
+        {
+          "risk_score_id": "risk-score:fixture-impact-only",
+          "damage_scenario_id": "damage:d",
+          "stakeholder_id": null,
+          "values": {
+            "privacy": "major"
+          }
+        }
+      ]
+    },
+    "response": {
+      "model_id": "local:one",
+      "revision": "r3",
+      "graph": {
+        "model_id": "local:one",
+        "revision": "r3",
+        "nodes": [
+          {
+            "id": "party:reviewer",
+            "domain_type": "Party",
+            "label": "party:reviewer",
+            "properties": {
+              "party_kind": "person"
+            }
+          },
+          {
+            "id": "party:other",
+            "domain_type": "Party",
+            "label": "party:other",
+            "properties": {
+              "party_kind": "person"
+            }
+          },
+          {
+            "id": "party:agent",
+            "domain_type": "Party",
+            "label": "party:agent",
+            "properties": {
+              "party_kind": "software_agent"
+            }
+          },
+          {
+            "id": "threat:t",
+            "domain_type": "ThreatInstance",
+            "label": "threat:t",
+            "properties": {}
+          },
+          {
+            "id": "damage:d",
+            "domain_type": "DamageScenario",
+            "label": "damage:d",
+            "properties": {}
+          },
+          {
+            "id": "risk-score:fixture-impact-only",
+            "domain_type": "RiskScore",
+            "label": "risk-score:fixture-impact-only",
+            "properties": {
+              "impact": "{\"privacy\": \"major\", \"safety\": \"severe\"}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "relationship:threat:t|realizes_damage|damage:d",
+            "source": "threat:t",
+            "target": "damage:d",
+            "relationship_type": "realizes_damage",
+            "authored": true,
+            "assertions": [],
+            "properties": {}
+          },
+          {
+            "id": "relationship:risk-score:fixture-impact-only|damage_scenario|damage:d",
+            "source": "risk-score:fixture-impact-only",
+            "target": "damage:d",
+            "relationship_type": "damage_scenario",
+            "authored": true,
+            "assertions": [],
+            "properties": {}
+          },
+          {
+            "id": "relationship:risk-score:fixture-impact-only|threat|threat:t",
+            "source": "risk-score:fixture-impact-only",
+            "target": "threat:t",
+            "relationship_type": "threat",
+            "authored": true,
+            "assertions": [],
+            "properties": {}
+          }
+        ],
+        "file": "local:one"
+      },
+      "review_targets": {
+        "model_id": "local:one",
+        "revision": "r3",
+        "routes": [],
+        "threats": [
+          {
+            "threat_id": "threat:t",
+            "route_id": null
+          }
+        ]
+      },
+      "risk": {
+        "model_id": "local:one",
+        "revision": "r3",
+        "matrix": "annex-h-table-h8",
+        "count": 1,
+        "assessments": [
+          {
+            "id": "risk-score:fixture-impact-only",
+            "threat": "threat:t",
+            "damage_scenario": "damage:d",
+            "threat_damage_scenario": "damage:d",
+            "threat_damage_scenarios": [
+              "damage:d"
+            ],
+            "path_reviewed": false,
+            "for_stakeholder": null,
+            "feasibility": null,
+            "impact": {
+              "safety": "severe",
+              "financial": null,
+              "operational": null,
+              "privacy": "major"
+            },
+            "mitigation_status": null,
+            "derived_risk": {
+              "safety": null,
+              "financial": null,
+              "operational": null,
+              "privacy": null
+            },
+            "recorded": {
+              "feasibility": null,
+              "risk": null
+            },
+            "paths": [],
+            "routes": [],
+            "complete": false,
+            "problems": [
+              "impact_missing:financial",
+              "impact_missing:operational",
+              "mitigation_status_missing",
+              "attack_paths_missing"
+            ]
+          }
+        ]
+      },
+      "attack_paths": {
+        "model_id": "local:one",
+        "revision": "r3",
+        "responses": []
+      },
+      "report_data": {
+        "model_id": "local:one",
+        "revision": "r3",
+        "graph": {
+          "model_id": "local:one",
+          "revision": "r3",
+          "nodes": [
+            {
+              "id": "party:reviewer",
+              "domain_type": "Party",
+              "label": "party:reviewer",
+              "properties": {
+                "party_kind": "person"
+              }
+            },
+            {
+              "id": "party:other",
+              "domain_type": "Party",
+              "label": "party:other",
+              "properties": {
+                "party_kind": "person"
+              }
+            },
+            {
+              "id": "party:agent",
+              "domain_type": "Party",
+              "label": "party:agent",
+              "properties": {
+                "party_kind": "software_agent"
+              }
+            },
+            {
+              "id": "threat:t",
+              "domain_type": "ThreatInstance",
+              "label": "threat:t",
+              "properties": {}
+            },
+            {
+              "id": "damage:d",
+              "domain_type": "DamageScenario",
+              "label": "damage:d",
+              "properties": {}
+            },
+            {
+              "id": "risk-score:fixture-impact-only",
+              "domain_type": "RiskScore",
+              "label": "risk-score:fixture-impact-only",
+              "properties": {
+                "impact": "{\"privacy\": \"major\", \"safety\": \"severe\"}"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "relationship:threat:t|realizes_damage|damage:d",
+              "source": "threat:t",
+              "target": "damage:d",
+              "relationship_type": "realizes_damage",
+              "authored": true,
+              "assertions": [],
+              "properties": {}
+            },
+            {
+              "id": "relationship:risk-score:fixture-impact-only|damage_scenario|damage:d",
+              "source": "risk-score:fixture-impact-only",
+              "target": "damage:d",
+              "relationship_type": "damage_scenario",
+              "authored": true,
+              "assertions": [],
+              "properties": {}
+            },
+            {
+              "id": "relationship:risk-score:fixture-impact-only|threat|threat:t",
+              "source": "risk-score:fixture-impact-only",
+              "target": "threat:t",
+              "relationship_type": "threat",
+              "authored": true,
+              "assertions": [],
+              "properties": {}
+            }
+          ],
+          "file": "local:one"
+        },
+        "model": {
+          "id": "local:one",
+          "file": "local:one",
+          "title": "local:one",
+          "description": null,
+          "kind": "local",
+          "kind_label": "Editable local model",
+          "counts": {
+            "assets": 0,
+            "components": 0,
+            "damage_scenarios": 1,
+            "threats": 1,
+            "attack_paths": 0,
+            "mitigations": 0,
+            "risk_scores": 1,
+            "requirements": 0
+          },
+          "reviewed_threats": 0
+        },
+        "attackPaths": []
+      }
+    }
+  },
+  "blocked": {
+    "permission": {
+      "context": {
+        "request": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "matrix": "annex-h-table-h8",
+          "threat_id": "threat:t",
+          "route_id": null
+        },
+        "response": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "reviewer_id": "party:reviewer",
+          "route": null,
+          "threat": {
+            "id": "threat:t",
+            "realizes_damage": "damage:d"
+          },
+          "attack_paths": [],
+          "assertions": [],
+          "reviews": [],
+          "history": [],
+          "review_states": [],
+          "risk_scores": [],
+          "calculated_risk": {
+            "matrix": "annex-h-table-h8",
+            "count": 1,
+            "assessments": [
+              {
+                "id": null,
+                "threat": "threat:t",
+                "damage_scenario": null,
+                "threat_damage_scenario": "damage:d",
+                "threat_damage_scenarios": [
+                  "damage:d"
+                ],
+                "path_reviewed": false,
+                "for_stakeholder": null,
+                "feasibility": null,
+                "impact": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "mitigation_status": null,
+                "derived_risk": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "recorded": {
+                  "feasibility": null,
+                  "risk": null
+                },
+                "paths": [],
+                "routes": [],
+                "complete": false,
+                "problems": [
+                  "damage_scenario_missing",
+                  "impact_missing:safety",
+                  "impact_missing:financial",
+                  "impact_missing:operational",
+                  "impact_missing:privacy",
+                  "mitigation_status_missing",
+                  "attack_paths_missing"
+                ]
+              }
+            ]
+          },
+          "risk_score_creation": {
+            "damage_scenarios": [
+              {
+                "id": "damage:d"
+              }
+            ],
+            "stakeholders": [
+              {
+                "id": "party:reviewer",
+                "party_kind": "person"
+              },
+              {
+                "id": "party:other",
+                "party_kind": "person"
+              }
+            ],
+            "stakeholder_optional": true,
+            "problems": []
+          },
+          "permitted_actions": {
+            "create_risk_score": false,
+            "submit_review": false,
+            "save_feasibility": false,
+            "save_impacts": false,
+            "correct_own_review": false,
+            "accept_proposal": false
+          },
+          "problems": []
+        }
+      },
+      "request": {
+        "model_id": "local:one",
+        "expected_revision": "r1",
+        "matrix": "annex-h-table-h8",
+        "threat_id": "threat:t",
+        "route_id": null,
+        "create_risk_score": {
+          "damage_scenario_id": "damage:d",
+          "stakeholder_id": null,
+          "values": {
+            "safety": "severe"
+          }
+        }
+      },
+      "status": 403,
+      "response": {
+        "error": {
+          "code": "permission_denied",
+          "message": "This session cannot create risk assessments."
+        }
+      }
+    },
+    "readonly": {
+      "context": {
+        "request": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "matrix": "annex-h-table-h8",
+          "threat_id": "threat:t",
+          "route_id": null
+        },
+        "response": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "reviewer_id": "party:reviewer",
+          "route": null,
+          "threat": {
+            "id": "threat:t",
+            "realizes_damage": "damage:d"
+          },
+          "attack_paths": [],
+          "assertions": [],
+          "reviews": [],
+          "history": [],
+          "review_states": [],
+          "risk_scores": [],
+          "calculated_risk": {
+            "matrix": "annex-h-table-h8",
+            "count": 1,
+            "assessments": [
+              {
+                "id": null,
+                "threat": "threat:t",
+                "damage_scenario": null,
+                "threat_damage_scenario": "damage:d",
+                "threat_damage_scenarios": [
+                  "damage:d"
+                ],
+                "path_reviewed": false,
+                "for_stakeholder": null,
+                "feasibility": null,
+                "impact": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "mitigation_status": null,
+                "derived_risk": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "recorded": {
+                  "feasibility": null,
+                  "risk": null
+                },
+                "paths": [],
+                "routes": [],
+                "complete": false,
+                "problems": [
+                  "damage_scenario_missing",
+                  "impact_missing:safety",
+                  "impact_missing:financial",
+                  "impact_missing:operational",
+                  "impact_missing:privacy",
+                  "mitigation_status_missing",
+                  "attack_paths_missing"
+                ]
+              }
+            ]
+          },
+          "risk_score_creation": {
+            "damage_scenarios": [
+              {
+                "id": "damage:d"
+              }
+            ],
+            "stakeholders": [
+              {
+                "id": "party:reviewer",
+                "party_kind": "person"
+              },
+              {
+                "id": "party:other",
+                "party_kind": "person"
+              }
+            ],
+            "stakeholder_optional": true,
+            "problems": []
+          },
+          "permitted_actions": {
+            "create_risk_score": false,
+            "submit_review": false,
+            "save_feasibility": false,
+            "save_impacts": false,
+            "correct_own_review": false,
+            "accept_proposal": false
+          },
+          "problems": []
+        }
+      },
+      "request": {
+        "model_id": "local:one",
+        "expected_revision": "r1",
+        "matrix": "annex-h-table-h8",
+        "threat_id": "threat:t",
+        "route_id": null,
+        "create_risk_score": {
+          "damage_scenario_id": "damage:d",
+          "stakeholder_id": null,
+          "values": {
+            "safety": "severe"
+          }
+        }
+      },
+      "status": 403,
+      "response": {
+        "error": {
+          "code": "permission_denied",
+          "message": "Create an editable copy before saving."
+        }
+      }
+    },
+    "damage_scope": {
+      "context": {
+        "request": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "matrix": "annex-h-table-h8",
+          "threat_id": "threat:t",
+          "route_id": null
+        },
+        "response": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "reviewer_id": "party:reviewer",
+          "route": null,
+          "threat": {
+            "id": "threat:t"
+          },
+          "attack_paths": [],
+          "assertions": [],
+          "reviews": [],
+          "history": [],
+          "review_states": [],
+          "risk_scores": [],
+          "calculated_risk": {
+            "matrix": "annex-h-table-h8",
+            "count": 1,
+            "assessments": [
+              {
+                "id": null,
+                "threat": "threat:t",
+                "damage_scenario": null,
+                "threat_damage_scenario": null,
+                "threat_damage_scenarios": [],
+                "path_reviewed": false,
+                "for_stakeholder": null,
+                "feasibility": null,
+                "impact": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "mitigation_status": null,
+                "derived_risk": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "recorded": {
+                  "feasibility": null,
+                  "risk": null
+                },
+                "paths": [],
+                "routes": [],
+                "complete": false,
+                "problems": [
+                  "damage_scenario_missing",
+                  "impact_missing:safety",
+                  "impact_missing:financial",
+                  "impact_missing:operational",
+                  "impact_missing:privacy",
+                  "mitigation_status_missing",
+                  "attack_paths_missing"
+                ]
+              }
+            ]
+          },
+          "risk_score_creation": {
+            "damage_scenarios": [],
+            "stakeholders": [
+              {
+                "id": "party:reviewer",
+                "party_kind": "person"
+              },
+              {
+                "id": "party:other",
+                "party_kind": "person"
+              }
+            ],
+            "stakeholder_optional": true,
+            "problems": [
+              "damage_scenario_required"
+            ]
+          },
+          "permitted_actions": {
+            "create_risk_score": false,
+            "submit_review": false,
+            "save_feasibility": false,
+            "save_impacts": false,
+            "correct_own_review": false,
+            "accept_proposal": false
+          },
+          "problems": []
+        }
+      },
+      "request": {
+        "model_id": "local:one",
+        "expected_revision": "r1",
+        "matrix": "annex-h-table-h8",
+        "threat_id": "threat:t",
+        "route_id": null,
+        "create_risk_score": {
+          "damage_scenario_id": "damage:d",
+          "stakeholder_id": null,
+          "values": {
+            "safety": "severe"
+          }
+        }
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "validation_error",
+          "message": "Select a damage scenario linked to this threat.",
+          "fields": [
+            {
+              "field": "damage_scenario_id",
+              "message": "Select a damage scenario linked to this threat."
+            }
+          ]
+        }
+      }
+    },
+    "software_stakeholder": {
+      "context": {
+        "request": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "matrix": "annex-h-table-h8",
+          "threat_id": "threat:t",
+          "route_id": null
+        },
+        "response": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "reviewer_id": "party:reviewer",
+          "route": null,
+          "threat": {
+            "id": "threat:t",
+            "realizes_damage": "damage:d"
+          },
+          "attack_paths": [],
+          "assertions": [],
+          "reviews": [],
+          "history": [],
+          "review_states": [],
+          "risk_scores": [],
+          "calculated_risk": {
+            "matrix": "annex-h-table-h8",
+            "count": 1,
+            "assessments": [
+              {
+                "id": null,
+                "threat": "threat:t",
+                "damage_scenario": null,
+                "threat_damage_scenario": "damage:d",
+                "threat_damage_scenarios": [
+                  "damage:d"
+                ],
+                "path_reviewed": false,
+                "for_stakeholder": null,
+                "feasibility": null,
+                "impact": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "mitigation_status": null,
+                "derived_risk": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "recorded": {
+                  "feasibility": null,
+                  "risk": null
+                },
+                "paths": [],
+                "routes": [],
+                "complete": false,
+                "problems": [
+                  "damage_scenario_missing",
+                  "impact_missing:safety",
+                  "impact_missing:financial",
+                  "impact_missing:operational",
+                  "impact_missing:privacy",
+                  "mitigation_status_missing",
+                  "attack_paths_missing"
+                ]
+              }
+            ]
+          },
+          "risk_score_creation": {
+            "damage_scenarios": [
+              {
+                "id": "damage:d"
+              }
+            ],
+            "stakeholders": [
+              {
+                "id": "party:reviewer",
+                "party_kind": "person"
+              },
+              {
+                "id": "party:other",
+                "party_kind": "person"
+              }
+            ],
+            "stakeholder_optional": true,
+            "problems": []
+          },
+          "permitted_actions": {
+            "create_risk_score": true,
+            "submit_review": false,
+            "save_feasibility": false,
+            "save_impacts": false,
+            "correct_own_review": false,
+            "accept_proposal": false
+          },
+          "problems": []
+        }
+      },
+      "request": {
+        "model_id": "local:one",
+        "expected_revision": "r1",
+        "matrix": "annex-h-table-h8",
+        "threat_id": "threat:t",
+        "route_id": null,
+        "create_risk_score": {
+          "damage_scenario_id": "damage:d",
+          "stakeholder_id": "party:agent",
+          "values": {
+            "safety": "severe"
+          }
+        }
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "validation_error",
+          "message": "Select an eligible person or organization in this model, or null.",
+          "fields": [
+            {
+              "field": "stakeholder_id",
+              "message": "Select an eligible person or organization in this model, or null."
+            }
+          ]
+        }
+      }
+    },
+    "route_required": {
+      "context": {
+        "request": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "matrix": "annex-h-table-h8",
+          "threat_id": "threat:t",
+          "route_id": null
+        },
+        "response": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "reviewer_id": "party:reviewer",
+          "route": null,
+          "threat": {
+            "id": "threat:t",
+            "realizes_damage": "damage:d"
+          },
+          "attack_paths": [],
+          "assertions": [],
+          "reviews": [],
+          "history": [],
+          "review_states": [],
+          "risk_scores": [],
+          "calculated_risk": {
+            "matrix": "annex-h-table-h8",
+            "count": 1,
+            "assessments": [
+              {
+                "id": null,
+                "threat": "threat:t",
+                "damage_scenario": null,
+                "threat_damage_scenario": "damage:d",
+                "threat_damage_scenarios": [
+                  "damage:d"
+                ],
+                "path_reviewed": false,
+                "for_stakeholder": null,
+                "feasibility": null,
+                "impact": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "mitigation_status": null,
+                "derived_risk": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "recorded": {
+                  "feasibility": null,
+                  "risk": null
+                },
+                "paths": [],
+                "routes": [],
+                "complete": false,
+                "problems": [
+                  "damage_scenario_missing",
+                  "impact_missing:safety",
+                  "impact_missing:financial",
+                  "impact_missing:operational",
+                  "impact_missing:privacy",
+                  "mitigation_status_missing",
+                  "attack_paths_missing"
+                ]
+              }
+            ]
+          },
+          "risk_score_creation": {
+            "damage_scenarios": [
+              {
+                "id": "damage:d"
+              }
+            ],
+            "stakeholders": [
+              {
+                "id": "party:reviewer",
+                "party_kind": "person"
+              },
+              {
+                "id": "party:other",
+                "party_kind": "person"
+              }
+            ],
+            "stakeholder_optional": true,
+            "problems": []
+          },
+          "permitted_actions": {
+            "create_risk_score": true,
+            "submit_review": false,
+            "save_feasibility": false,
+            "save_impacts": false,
+            "correct_own_review": false,
+            "accept_proposal": false
+          },
+          "problems": []
+        }
+      },
+      "request": {
+        "model_id": "local:one",
+        "expected_revision": "r1",
+        "matrix": "annex-h-table-h8",
+        "threat_id": "threat:t",
+        "route_id": null,
+        "create_risk_score": {
+          "damage_scenario_id": "damage:d",
+          "stakeholder_id": null,
+          "values": {
+            "safety": "severe"
+          }
+        },
+        "feasibility": [
+          {
+            "attack_path_id": "path:a",
+            "rating": "high"
+          }
+        ]
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "validation_error",
+          "message": "Select one unambiguous authored path for this route once.",
+          "fields": [
+            {
+              "field": "attack_path_id",
+              "message": "Select one unambiguous authored path for this route once."
+            }
+          ]
+        }
+      }
+    },
+    "final_candidate_scope": {
+      "source_model": {
+        "parties": [
+          {
+            "id": "party:reviewer",
+            "party_kind": "person"
+          },
+          {
+            "id": "party:other",
+            "party_kind": "person"
+          },
+          {
+            "id": "party:agent",
+            "party_kind": "software_agent"
+          }
+        ],
+        "threat_instances": [
+          {
+            "id": "threat:t"
+          }
+        ],
+        "damage_scenarios": [
+          {
+            "id": "damage:d"
+          }
+        ],
+        "attack_steps": [
+          {
+            "id": "step:a"
+          }
+        ],
+        "attack_paths": [
+          {
+            "id": "path:a",
+            "steps": [
+              "step:a"
+            ],
+            "realizes_threat": "threat:t",
+            "attack_feasibility": "low"
+          }
+        ],
+        "assertions": [
+          {
+            "id": "assertion:path",
+            "subject": "path:a",
+            "predicate": "realizes_threat",
+            "object": "threat:t",
+            "assertion_status": "proposed",
+            "asserted_by": "party:agent",
+            "generated_by": "test fixture",
+            "confidence": "medium"
+          },
+          {
+            "id": "assertion:damage",
+            "subject": "threat:t",
+            "predicate": "realizes_damage",
+            "object": "damage:d",
+            "assertion_status": "accepted"
+          }
+        ],
+        "reviews": [
+          {
+            "id": "review:damage",
+            "reviews": "assertion:damage",
+            "reviewer": "party:reviewer",
+            "review_status": "accepted",
+            "justification": "Synthetic input for the original damage scope."
+          }
+        ]
+      },
+      "context_before": {
+        "request": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "matrix": "annex-h-table-h8",
+          "threat_id": "threat:t",
+          "route_id": "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf"
+        },
+        "response": {
+          "model_id": "local:one",
+          "revision": "r1",
+          "reviewer_id": "party:reviewer",
+          "route": {
+            "id": "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf",
+            "steps": [
+              "step:a"
+            ],
+            "goal_step": "step:a",
+            "authored_path": "path:a",
+            "rating_paths": [
+              "path:a"
+            ],
+            "feasibility": "low",
+            "problems": []
+          },
+          "threat": {
+            "id": "threat:t"
+          },
+          "attack_paths": [
+            {
+              "id": "path:a",
+              "steps": [
+                "step:a"
+              ],
+              "realizes_threat": "threat:t",
+              "attack_feasibility": "low"
+            }
+          ],
+          "assertions": [
+            {
+              "id": "assertion:path",
+              "subject": "path:a",
+              "predicate": "realizes_threat",
+              "object": "threat:t",
+              "assertion_status": "proposed",
+              "asserted_by": "party:agent",
+              "generated_by": "test fixture",
+              "confidence": "medium"
+            },
+            {
+              "id": "assertion:damage",
+              "subject": "threat:t",
+              "predicate": "realizes_damage",
+              "object": "damage:d",
+              "assertion_status": "accepted"
+            }
+          ],
+          "reviews": [
+            {
+              "id": "review:damage",
+              "reviews": "assertion:damage",
+              "reviewer": "party:reviewer",
+              "review_status": "accepted",
+              "justification": "Synthetic input for the original damage scope."
+            }
+          ],
+          "history": [
+            {
+              "revision": "r1",
+              "review": {
+                "id": "review:damage",
+                "reviews": "assertion:damage",
+                "reviewer": "party:reviewer",
+                "review_status": "accepted",
+                "justification": "Synthetic input for the original damage scope."
+              }
+            }
+          ],
+          "review_states": [
+            {
+              "id": "assertion:path",
+              "assertion_status": "proposed",
+              "status": "proposed",
+              "reviewed": false,
+              "review_ids": [],
+              "human_review_ids": []
+            },
+            {
+              "id": "assertion:damage",
+              "assertion_status": "accepted",
+              "status": "accepted",
+              "reviewed": true,
+              "review_ids": [
+                "review:damage"
+              ],
+              "human_review_ids": [
+                "review:damage"
+              ]
+            }
+          ],
+          "risk_scores": [],
+          "calculated_risk": {
+            "matrix": "annex-h-table-h8",
+            "count": 1,
+            "assessments": [
+              {
+                "id": null,
+                "threat": "threat:t",
+                "damage_scenario": null,
+                "threat_damage_scenario": "damage:d",
+                "threat_damage_scenarios": [
+                  "damage:d"
+                ],
+                "path_reviewed": false,
+                "for_stakeholder": null,
+                "feasibility": "low",
+                "impact": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "mitigation_status": null,
+                "derived_risk": {
+                  "safety": null,
+                  "financial": null,
+                  "operational": null,
+                  "privacy": null
+                },
+                "recorded": {
+                  "feasibility": null,
+                  "risk": null
+                },
+                "paths": [
+                  {
+                    "id": "path:a",
+                    "feasibility": "low",
+                    "rating_source": "AttackPath.attack_feasibility",
+                    "used_for_ratings": true,
+                    "route_ids": [
+                      "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf"
+                    ],
+                    "alternatives": [
+                      [
+                        "step:a"
+                      ]
+                    ],
+                    "derived_risk": {
+                      "safety": null,
+                      "financial": null,
+                      "operational": null,
+                      "privacy": null
+                    },
+                    "review_records": {
+                      "assertions": [
+                        {
+                          "id": "assertion:path",
+                          "assertion_status": "proposed",
+                          "asserted_by": "party:agent"
+                        }
+                      ],
+                      "reviews": []
+                    },
+                    "problems": []
+                  }
+                ],
+                "routes": [
+                  {
+                    "id": "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf",
+                    "steps": [
+                      "step:a"
+                    ],
+                    "goal_step": "step:a",
+                    "authored_path": "path:a",
+                    "rating_paths": [
+                      "path:a"
+                    ],
+                    "feasibility": "low",
+                    "problems": [],
+                    "derived_risk": {
+                      "safety": null,
+                      "financial": null,
+                      "operational": null,
+                      "privacy": null
+                    }
+                  }
+                ],
+                "complete": false,
+                "problems": [
+                  "damage_scenario_missing",
+                  "impact_missing:safety",
+                  "impact_missing:financial",
+                  "impact_missing:operational",
+                  "impact_missing:privacy",
+                  "mitigation_status_missing"
+                ]
+              }
+            ]
+          },
+          "risk_score_creation": {
+            "damage_scenarios": [
+              {
+                "id": "damage:d"
+              }
+            ],
+            "stakeholders": [
+              {
+                "id": "party:reviewer",
+                "party_kind": "person"
+              },
+              {
+                "id": "party:other",
+                "party_kind": "person"
+              }
+            ],
+            "stakeholder_optional": true,
+            "problems": []
+          },
+          "permitted_actions": {
+            "create_risk_score": true,
+            "submit_review": true,
+            "save_feasibility": true,
+            "save_impacts": false,
+            "correct_own_review": true,
+            "accept_proposal": false
+          },
+          "problems": []
+        }
+      },
+      "request": {
+        "model_id": "local:one",
+        "expected_revision": "r1",
+        "matrix": "annex-h-table-h8",
+        "threat_id": "threat:t",
+        "route_id": "route:7890519f47b26b95758afe64edec616d4baf426e4c91b9b0e03609ea4d992eaf",
+        "create_risk_score": {
+          "damage_scenario_id": "damage:d",
+          "stakeholder_id": null,
+          "values": {
+            "safety": "severe"
+          }
+        },
+        "reviews": [
+          {
+            "assertion_id": "assertion:damage",
+            "verdict": "rejected",
+            "rationale": "Test-only human input supplied by the test client.",
+            "review_id": "review:damage"
+          }
+        ]
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "validation_error",
+          "message": "The damage scenario must remain linked to this threat after all changes.",
+          "fields": [
+            {
+              "field": "damage_scenario_id",
+              "message": "The damage scenario must remain linked to this threat after all changes."
+            }
+          ]
+        }
+      }
+    }
+  }
+}

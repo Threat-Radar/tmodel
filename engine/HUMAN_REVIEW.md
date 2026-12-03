@@ -116,6 +116,8 @@ the revision-tagged `review_targets.routes` inventory (the same content IDs as
 #63's calculated routes); do not construct them from display labels. The frontend
 must retain this inventory independently of effective risk routes so a rejected
 Assertion-only relationship remains available for correction.
+For an impact-only assessment, use a `review_targets.threats` entry and explicit
+`route_id: null`; this grants no route review or feasibility access. See #310 below.
 `refreshModel` needs only model_id, revision and matrix; it accepts the selection
 fields as well. No operation accepts a filename, path, claimed reviewer identity,
 role, Assertion status change or arbitrary document patch. Unknown fields fail
@@ -325,9 +327,11 @@ proposed frontend handoff for #305; it does not implement its creation form.
   effectively linked to this threat. Direct authored links follow the existing
   engine rules; an Assertion-only link must satisfy the same review rules used
   by the risk engine. An unrelated model damage record is not a valid choice.
-- `risk_score_creation.stakeholders`: existing model Parties, with their `id`,
-  optional `name` and `party_kind`. These are reporting-context choices for the
-  human, not a claim that every Party owns the damaged assets.
+- `risk_score_creation.stakeholders`: eligible existing model Parties whose
+  `party_kind` is `person` or `organization`, with their `id`, optional `name` and
+  `party_kind`. The engine owns and enforces this eligibility on both reads and
+  saves; software agents and unclassified Parties are excluded. These are
+  reporting-context choices, not a claim that every Party owns the damaged assets.
 - `risk_score_creation.stakeholder_optional`: true. The request must explicitly
   name one of those Parties or send null. The reviewer is never selected by
   default; a native Party provisioned by this same save is not yet an option.
@@ -336,11 +340,24 @@ proposed frontend handoff for #305; it does not implement its creation form.
   models and principals without rating permission cannot create even when this
   list is empty.
 
+Refresh responses also expose `review_targets.threats`, a revision-tagged list
+of `{ "threat_id": "<existing threat>", "route_id": null }` selections, including
+threats with no authored/reviewable path. Pass that exact threat and explicit null
+to `/reviews/context` for an impact-only assessment. Its `route` is null and its
+`attack_paths`, `assertions`, review history and review states are empty;
+`save_feasibility`, `submit_review` and `correct_own_review` are false. Rating
+permissions and damage eligibility otherwise follow the same rules above.
+No fake route is created. Omitted or invalid non-null route IDs are errors and
+never silently select threat scope. Ordinary route selections remain unchanged.
+
 Existing `save_impacts` remains false until a score exists. Existing clients
 continue parsing their known fields; the frontend must explicitly read the new
 permission and context before offering creation. A rejected review-only route
 can still receive threat-scoped human impact input; it gains no feasibility
 owners or effective attack paths, and absent routes keep calculated risk unknown.
+Existing RiskScores keep their saved stakeholder, including a legacy software
+agent reference; this new-choice policy does not rewrite or block exact-ID
+impact updates to those scores.
 
 ### Request and result
 
@@ -361,6 +378,11 @@ Use the ordinary selection, explicit matrix and expected revision:
 }
 ```
 
+For impact-only creation, replace `route_id` with explicit null using the threat
+inventory above. The same selection supports later exact-ID impact updates.
+Reviews and feasibility changes still require an exact route selection; sending
+either in threat-only scope fails atomically, even when the model has other paths.
+
 The creation object accepts only those three fields. At least one supported
 category must have a non-null human rating. Other categories may be omitted or
 explicitly null and remain unresolved. Values use the existing severity enum.
@@ -378,6 +400,18 @@ in one `/reviews/changes` request. Do not combine it with `impacts` updates;
 put the initial values in the creation object. `/reviews/submit` does not accept
 creation. For later edits, use the existing `impacts` array with the returned
 score ID and exact saved damage/stakeholder scope.
+If a route has no feasibility rating, the form should ask the human for both
+impact and route feasibility in that same save when a calculated risk is wanted.
+Impact alone can be saved; risk stays unresolved while feasibility or a route is
+missing. The backend never substitutes an automatic feasibility value.
+
+The chosen damage must be effective both in the initial context and in the final
+candidate after all combined reviews/ratings have been applied. A rejection or
+conflicting review that removes its only effective `realizes_damage` link returns
+`validation_error` (HTTP 422, field `damage_scenario_id`) before any commit. The
+whole save, including reviews, provisioned reviewer and feasibility, is discarded.
+If another effective link remains, the scope is still valid. The existing
+schema checker and all refreshed views then use that same final candidate.
 
 This endpoint creates only the first assessment for a threat. If any RiskScore
 already exists for that threat, creation fails with `validation_error`; it does
@@ -399,5 +433,10 @@ Executable synthetic handoff:
 from [`first-risk-score.yaml`](examples/human-review/first-risk-score.yaml).
 The examples show initial permission/context, a combined save, the new ID,
 partial S/F/O/P results, subsequent update permissions and a stale retry.
+[`first-risk-score-impact-only-contract.json`](examples/human-review/first-risk-score-impact-only-contract.json)
+adds a synthetic source model, discoverable threat-only selection, impact-only
+creation and exact-ID update, eligible stakeholders, read-only/permission/scope
+failures and rejection of a combined save that invalidates damage scope. Both
+files are generated and checked by executable tests, not manually invented responses.
 Coordinate this additive contract with the frontend owner before integrating
 production controls; no external agreement is inferred by generating these mocks.
