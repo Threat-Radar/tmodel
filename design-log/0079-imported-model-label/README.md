@@ -4,9 +4,9 @@ id: DL-0079
 title: "Imported models: their own kind and label, by the im- prefix (#281)"
 type: process
 status: draft
-version: "0.6.0"
+version: "0.7.0"
 date: "2026-11-27"
-updated: "2026-12-03"
+updated: "2026-12-04"
 record: DL-0079
 human_owner: Clovier
 bears_on: [R-018]
@@ -560,6 +560,85 @@ engine suite also passes with an `im-` model `tmodel import-sbom` made in `spec/
 and merged with main and with #309; and `ruff check`, `ruff format --check` (0.17.6),
 `bin/validate-archdoc` and `git diff --check` pass.
 
+## kriishnaa-18's re-review of `8cf6495` (2026-12-04)
+
+kriishnaa-18 found the schema validation, review integrity, imported workspace coverage
+and concurrent decision fixes passed, with the integrated application workflow and the
+packaged macOS checks, and one P1 left:
+
+1. **P1, a forced import over an acceptance.** `tmodel import-sbom --force` that waited
+   for `tmodel accept` on the model's folder then wrote over the change just accepted,
+   while the decision log still recorded the acceptance, and both commands reported
+   success. The import built its model before it took the lock and, once it held it,
+   replaced whatever was there. Now the import notes the files it is to replace, the
+   model and the report, as they are when it starts (nothing, a link as written, or a
+   file's SHA-256) and, holding the lock, compares: a file that changed meanwhile (by a
+   decision the import waited for, another import or an edit; taken away, put where
+   there was none, or a link pointed elsewhere) is not replaced, and the import refuses,
+   writing nothing. A file the import cannot read is compared by its size and time
+   instead, so `--force` still replaces it when nothing changes, as before. `tmodel
+   import-sbom --help` and the module's docstring say so.
+
+The lock's timeout was the only case tested. The handoff now is too: with a real `tmodel
+accept` (an acceptance makes the waiting import refuse; a rejection, which leaves the
+model alone, lets it write), with a bare holder of the lock (no change, an edit of the
+same size, the model taken away, a file put there, a link pointed at a copy with the same
+text, a link whose file a decision edited), and with an edit saved while the import
+builds the new model.
+
+## The review of the re-review fix (2026-12-04)
+
+One review agent read the fix and swept `import_sbom.py`, `propose.py` and `accept.py`
+for its siblings, with two real CLI processes: a slowed `tmodel accept`, and a forced
+import started meanwhile. On `8cf6495` both report success and the model loses the
+accepted edit; with the fix the import refuses, and the model keeps it (run again for
+this section, as was a slowed `tmodel propose`, which the import waits for and then
+writes after, as a proposal leaves the model alone). It found no P1 or P2, and these:
+
+1. **A decision that did not finish.** `tmodel propose` and `tmodel accept` stop while a
+   decision that did not finish has left its working files beside the model, its
+   proposals or its decision log (a copy there may hold a file's only earlier text), but
+   a forced import went ahead (on `8cf6495` too); the sponsor, doing as `tmodel accept`
+   then advises, would put the old text back over the import. Now a forced import stops
+   too, under the lock, with the same advice.
+2. **The report.** `--help` said the model or the report is replaced only as it was when
+   the import started, but only the model was compared: a report edited meanwhile was
+   replaced. Now the report is compared too.
+3. **Words that said more than the code.** The module's docstring gave the comparison
+   with no exception, and `model_lock`'s said each command holds the lock from its first
+   read of a model, which a forced import no longer does, by design: it notes the files
+   before it builds. Both now say what the code does, and the limit below names an
+   import without `--force` as well as an editor.
+4. **Parts without a test.** Five ways of breaking `_as_found` failed no test. Two
+   matter and have tests now: a link is compared as written (pointed at a copy with the
+   same text, it is refused; with its file edited by a decision, the link is replaced and
+   the file kept), and a file the import cannot read is compared by its size and time
+   (touched while the import runs, it is refused). Three guards stay untested: something
+   other than a file or a link at the path, a path whose details cannot be read, and the
+   open that does not wait on a FIFO. The test of a file the import cannot read is now
+   skipped on Windows and as root, as its sibling is.
+5. **Wording.** The refusal blamed "a decision it waited for, or an edit" when another
+   forced import had changed the file; it names another import now.
+
+Left as it was: `tmodel accept` checks the git branch before it takes the lock, as on
+main, so a checkout of `main` in the up to 10 seconds it may now wait for the lock would
+have the decision written there (found by reading only).
+
+Left as a limit: an editor, or an import without `--force`, takes no lock, so a change
+saved in the instant between the import's comparison and its write is still replaced.
+`tmodel propose`, `tmodel accept` and another forced import cannot land there: they wait
+for the lock the import holds.
+
+How it was checked: of the 15 test cases added, 10 fail on `8cf6495`, run in a copy of
+it, each because the import wrote over the change or went ahead past a decision's working
+files. The other five pass there, as they should: a handoff where nothing changed (after
+a rejection, and from a bare holder), a link whose file was edited, and a file the import
+cannot read or a report, left alone, each replaced as before. On the fix's first draft,
+three fail: an edited report, and a decision's working files beside the model or its log.
+Each of 14 parts of the fix was broken on purpose in a copy, one at a time, and each break
+failed a test. The engine suite, `ruff check`, `ruff format --check` (0.17.6),
+`bin/validate-archdoc` and `git diff --check` pass.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-27: chose the `im-` prefix ("im- prefix (Recommended)", over `sbom-` and over
@@ -579,3 +658,5 @@ and merged with main and with #309; and `ruff check`, `ruff format --check` (0.1
 - @Clovier, 2026-12-03: "fix 293", choosing to close the two limits the first draft of the
   fifth review's section left open. Claude Code's draft until the pull request review
   accepts it.
+- @Clovier, 2026-12-04: "yes fix both", after kriishnaa-18's re-review of `8cf6495`.
+  Claude Code's draft until the pull request review accepts it.

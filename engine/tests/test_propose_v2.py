@@ -2476,6 +2476,317 @@ def _imported_by_tmodel(vectors, name="im-03-alpine.yaml"):
     return name
 
 
+# kriishnaa-18's re-review of #293: a forced import handed the lock, not only timed out
+
+
+def _forced_import(vectors, name):
+    """`tmodel import-sbom --force` of the alpine SBOM over `name`, without the scan, so
+    the model it writes is not the one _imported_by_tmodel made."""
+    return import_sbom.run(
+        FIXTURES / "sbom-import" / "alpine-3.24.2.cdx.json",
+        platform="linux/arm64/v8",
+        output=vectors / name,
+        force=True,
+    )
+
+
+def _importing(monkeypatch, vectors, name):
+    """A forced import over `name` in a thread, not started yet; the dict that gets what
+    it returned or raised, under "import"; and an event set once it is about to wait for
+    the folder's lock."""
+    waiting, results = threading.Event(), {}
+    lock = import_sbom._models_lock
+
+    def waits(model):
+        waiting.set()
+        return lock(model)
+
+    monkeypatch.setattr(import_sbom, "_models_lock", waits)
+
+    def run():
+        try:
+            results["import"] = _forced_import(vectors, name)
+        except Exception as exc:  # the test shows it
+            results["import"] = exc
+
+    return threading.Thread(target=run, name="import"), results, waiting
+
+
+@pytest.mark.skipif(NO_FLOCK, reason="no flock: on Windows, run one at a time")
+@pytest.mark.parametrize("verdict", ["accepted", "rejected"])
+def test_a_forced_import_waiting_for_a_decision_replaces_only_the_model_it_found(
+    vectors, monkeypatch, verdict
+):
+    # kriishnaa-18's re-review of #293: a forced import that waited for `tmodel accept`
+    # then wrote over the change just accepted, which the decision log still recorded,
+    # and both reported success; only the lock's timeout had a test. Handed the lock, the
+    # import now refuses, writing nothing, if the decision changed the model, and writes
+    # if the decision left it alone (a rejection).
+    name = _imported_by_tmodel(vectors)
+    doc = yaml.safe_load((vectors / name).read_text())
+
+    def clarify(index, text):
+        component = doc["components"][index]["id"]
+        return {"collection": "components", "id": component, "set": {"description": text}}
+
+    first = patch(target=name, add={"parties": PATCH["add"]["parties"]}, assertions=[])
+    first = core.propose(dict(first, edit=[clarify(0, "Clarified.")]))["proposal"]["id"]
+    decide(vectors, name, first, declare_sponsor="nymble")  # the sponsor is declared now
+    second = patch(target=name, assertions=[], edit=[clarify(1, "Clarified again.")])
+    del second["add"]
+    pid = core.propose(second)["proposal"]["id"]
+    deciding, go_on, decisions = threading.Event(), threading.Event(), {}
+    real = A._decide
+
+    def held(*args, **kwargs):  # under the folder's lock, before the decision reads
+        deciding.set()
+        assert go_on.wait(30)
+        return real(*args, **kwargs)
+
+    def deciding_on():
+        try:
+            decisions["decision"] = decide(vectors, name, pid, verdict=verdict)
+        except Exception as exc:  # the test shows it
+            decisions["decision"] = exc
+
+    monkeypatch.setattr(A, "_decide", held)
+    importing, results, waiting = _importing(monkeypatch, vectors, name)
+    decision = threading.Thread(target=deciding_on, name="decision")
+    decision.start()
+    assert deciding.wait(30)
+    importing.start()
+    assert waiting.wait(30)
+    importing.join(0.5)
+    waited = importing.is_alive()
+    go_on.set()
+    decision.join(30)
+    importing.join(30)
+    assert waited and isinstance(decisions["decision"], dict), decisions
+    log = yaml.safe_load(A.decided_path(vectors / name).read_text())
+    assert [(d["proposal"], d["verdict"]) for d in log["decisions"]] == [
+        (first, "accepted"),
+        (pid, verdict),
+    ]
+    outcome = results["import"]
+    if verdict == "accepted":
+        assert isinstance(outcome, import_sbom.SbomImportError), outcome
+        assert "changed after this import started" in str(outcome)
+        model = yaml.safe_load((vectors / name).read_text())
+        assert model["components"][1]["description"] == "Clarified again."  # it stands
+    else:
+        assert isinstance(outcome, import_sbom.ImportResult), outcome
+        assert (vectors / name).read_text(encoding="utf-8") == outcome.model_text
+    assert sorted(p.name for p in vectors.iterdir() if p.name.startswith(".")) == []
+
+
+@pytest.mark.skipif(NO_FLOCK, reason="no flock: on Windows, run one at a time")
+@pytest.mark.parametrize("change", ["none", "edited", "taken away", "put there"])
+def test_a_forced_import_handed_the_lock_writes_only_over_the_model_it_found(
+    vectors, monkeypatch, change
+):
+    # The lock's holder lets go once the import waits for it: the import then writes,
+    # unless the model changed meanwhile: an edit of the same size, the model taken away,
+    # or a file put where there was none when the import started.
+    import fcntl
+
+    name = "im-04-new.yaml" if change == "put there" else _imported_by_tmodel(vectors)
+    path = vectors / name
+    left = path.read_bytes() if path.exists() else None  # what the holder leaves there
+    importing, results, waiting = _importing(monkeypatch, vectors, name)
+    holder = os.open(vectors, os.O_RDONLY)  # another `tmodel accept` on the folder
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        importing.start()
+        assert waiting.wait(30)
+        importing.join(0.5)
+        assert importing.is_alive()  # waiting for the lock
+        if change == "edited":
+            edited = left.replace(b"alpine", b"Alpine", 1)
+            assert len(edited) == len(left) and edited != left
+            path.write_bytes(left := edited)
+        elif change == "taken away":
+            path.unlink()
+            left = None
+        elif change == "put there":
+            path.write_bytes(left := b"a person's model\n")
+    finally:
+        os.close(holder)  # lets go: the import takes the lock
+    importing.join(30)
+    outcome = results["import"]
+    if change == "none":
+        assert isinstance(outcome, import_sbom.ImportResult), outcome
+        assert path.read_text(encoding="utf-8") == outcome.model_text
+    else:
+        assert isinstance(outcome, import_sbom.SbomImportError), outcome
+        assert "changed after this import started" in str(outcome)
+        assert (path.read_bytes() if path.exists() else None) == left
+    assert sorted(p.name for p in vectors.iterdir() if p.name.startswith(".")) == []
+
+
+def test_a_forced_import_never_replaces_a_model_edited_while_it_built_the_new_one(
+    vectors, monkeypatch
+):
+    # The model as it was when the import started, not when it took the lock: an edit
+    # saved while the new model was being built is kept too.
+    name = _imported_by_tmodel(vectors)
+    path = vectors / name
+    edited = path.read_bytes().replace(b"alpine", b"Alpine", 1)
+    build = import_sbom.build
+
+    def edited_meanwhile(*args, **kwargs):
+        made = build(*args, **kwargs)
+        path.write_bytes(edited)  # saved in an editor while the import ran
+        return made
+
+    monkeypatch.setattr(import_sbom, "build", edited_meanwhile)
+    with pytest.raises(import_sbom.SbomImportError, match="changed after this import started"):
+        _forced_import(vectors, name)
+    assert path.read_bytes() == edited
+    assert sorted(p.name for p in vectors.iterdir() if p.name.startswith(".")) == []
+
+
+@pytest.mark.skipif(NO_FLOCK, reason="no flock: on Windows, run one at a time")
+@pytest.mark.parametrize("change", ["pointed elsewhere", "its file edited"])
+def test_a_forced_import_over_a_link_compares_the_link_as_written(vectors, monkeypatch, change):
+    # --force replaces the link itself, never the file it points to, so the link is what
+    # must stay as it was found: one pointed at another file (with the same text, even)
+    # is refused, and one whose file a decision changed is replaced, the file kept.
+    import fcntl
+
+    _imported_by_tmodel(vectors)
+    target, copy = vectors / "im-03-alpine.yaml", vectors / "im-01-elsewhere.yaml"
+    copy.write_bytes(target.read_bytes())  # the same text under another name
+    path = vectors / "im-05-link.yaml"
+    path.symlink_to(target.name)
+    importing, results, waiting = _importing(monkeypatch, vectors, path.name)
+    holder = os.open(vectors, os.O_RDONLY)  # another `tmodel accept` on the folder
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        importing.start()
+        assert waiting.wait(30)
+        importing.join(0.5)
+        assert importing.is_alive()  # waiting for the lock
+        if change == "pointed elsewhere":
+            path.unlink()
+            path.symlink_to(copy.name)
+        else:
+            edited = target.read_bytes().replace(b"alpine", b"Alpine", 1)
+            target.write_bytes(edited)
+    finally:
+        os.close(holder)  # lets go: the import takes the lock
+    importing.join(30)
+    outcome = results["import"]
+    if change == "pointed elsewhere":
+        assert isinstance(outcome, import_sbom.SbomImportError), outcome
+        assert os.readlink(path) == copy.name
+    else:
+        assert isinstance(outcome, import_sbom.ImportResult), outcome
+        assert not path.is_symlink() and path.read_text(encoding="utf-8") == outcome.model_text
+        assert target.read_bytes() == edited  # the decision's file stands
+    assert sorted(p.name for p in vectors.iterdir() if p.name.startswith(".")) == []
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="a file its owner cannot read"
+)
+@pytest.mark.parametrize("change", ["none", "touched"])
+def test_a_forced_import_compares_a_model_it_cannot_read_by_size_and_time(
+    vectors, monkeypatch, change
+):
+    # A model the import cannot read is compared by its size and time instead, so --force
+    # replaces it, as before, when nothing changes while the import runs, and refuses
+    # when its time changes.
+    name = _imported_by_tmodel(vectors)
+    path = vectors / name
+    build = import_sbom.build
+
+    def touched_meanwhile(*args, **kwargs):
+        made = build(*args, **kwargs)
+        if change == "touched":
+            later = path.stat().st_mtime_ns + 10**9
+            os.utime(path, ns=(later, later))  # saved again, with the same size
+        return made
+
+    monkeypatch.setattr(import_sbom, "build", touched_meanwhile)
+    before = path.read_bytes()
+    path.chmod(0)
+    try:
+        if change == "none":
+            result = _forced_import(vectors, name)
+        else:
+            with pytest.raises(
+                import_sbom.SbomImportError, match="changed after this import started"
+            ):
+                _forced_import(vectors, name)
+    finally:
+        path.chmod(0o644)  # the new model keeps the old one's mode (_take_mode)
+    if change == "none":
+        assert path.read_text(encoding="utf-8") == result.model_text
+    else:
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("change", ["none", "edited"])
+def test_a_forced_import_never_replaces_a_report_edited_while_it_ran(vectors, monkeypatch, change):
+    # The review of the fix: the report --force replaces is compared too, as `tmodel
+    # import-sbom --help` says; an edit to it keeps both files as they were.
+    name = _imported_by_tmodel(vectors)
+    model, report = vectors / name, vectors / "alpine-report.md"
+    report.write_bytes(b"The report, with a person's notes.\n")
+    was = model.read_bytes()
+    build = import_sbom.build
+
+    def edited_meanwhile(*args, **kwargs):
+        made = build(*args, **kwargs)
+        if change == "edited":
+            report.write_bytes(b"The report, with a person's notes, and more.\n")
+        return made
+
+    monkeypatch.setattr(import_sbom, "build", edited_meanwhile)
+
+    def run():
+        return import_sbom.run(
+            FIXTURES / "sbom-import" / "alpine-3.24.2.cdx.json",
+            platform="linux/arm64/v8",
+            output=model,
+            report=report,
+            force=True,
+        )
+
+    if change == "none":
+        result = run()
+        assert model.read_text(encoding="utf-8") == result.model_text
+        assert report.read_text(encoding="utf-8") == result.report_text
+    else:
+        with pytest.raises(
+            import_sbom.SbomImportError, match="alpine-report.md: changed after this import"
+        ):
+            run()
+        assert report.read_bytes() == b"The report, with a person's notes, and more.\n"
+        assert model.read_bytes() == was
+    assert sorted(p.name for p in vectors.iterdir() if p.name.startswith(".")) == []
+
+
+@pytest.mark.parametrize("beside", ["model", "decision log"])
+def test_a_forced_import_waits_for_a_decision_that_did_not_finish_to_be_dealt_with(vectors, beside):
+    # The review of the fix: as `tmodel propose` and `tmodel accept` do, a forced import
+    # stops while a decision on the model left its working files: a copy there may hold
+    # the model's only earlier text, which the sponsor, following `tmodel accept`'s
+    # advice, would then put back over the import.
+    name = _imported_by_tmodel(vectors)
+    path = vectors / name
+    was = path.read_bytes()
+    next_to = path if beside == "model" else P.decided_path(path)  # in proposals/
+    next_to.parent.mkdir(exist_ok=True)
+    left = next_to.parent / f".{next_to.name}.accept-old-1"
+    left.write_bytes(b"the text from before that decision\n")
+    with pytest.raises(import_sbom.SbomImportError, match="did not finish") as refused:
+        _forced_import(vectors, name)
+    assert left.name in str(refused.value)
+    assert str(refused.value).endswith("then run the import again; nothing was written")
+    assert path.read_bytes() == was and left.exists()
+
+
 def test_an_imported_model_is_checked_against_the_container_ci_uses(vectors, tmp_path):
     # ExampleModelProposed, as .github/workflows/schema.yml checks im- models, never a
     # wider container that would also take environments.

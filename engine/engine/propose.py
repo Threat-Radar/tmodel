@@ -202,8 +202,10 @@ def what_to_do(model: Path, path: Path, left: Path) -> str:
 @contextmanager
 def model_lock(model: Path, error: type[ValueError] = ProposalError) -> Iterator[None]:
     """One `tmodel propose`, `tmodel accept` or `tmodel import-sbom --force` at a time on
-    the models in `model`'s folder: an exclusive flock on the folder, which each holds
-    from its first read of a model, its proposals or its decision log to its last write.
+    the models in `model`'s folder: an exclusive flock on the folder, which a proposal
+    or a decision holds from its first read of a model, its proposals or its decision log
+    to its last write, and a forced import from its last look at the files it replaces
+    (it noted them before it built the new model) to its write.
     Two at once could both report success while one's change and its decision were lost
     (kriishnaa-18's review of d883408). Waits up to LOCK_TIMEOUT_S for the other to end,
     then raises `error`. Without fcntl (Windows) it locks nothing: there, run one at a
