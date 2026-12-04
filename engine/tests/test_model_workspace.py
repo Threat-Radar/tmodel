@@ -34,14 +34,20 @@ from workspace_support import (
     use_examples,
 )
 
-from engine import core, model_workspace
+from engine import core, import_sbom, model_workspace
 from engine.model_workspace import CONTAINER_FILES, ProjectWorkspace, linkml_available
 from engine.review_workspace import ModelRevision, ProjectReviewWorkspace, ReviewError
 
 needs_linkml = pytest.mark.skipif(
     not linkml_available(), reason="LinkML is not installed (the engine CI job has none)"
 )
-FAMILY = {"mvp-": "ExampleModelCore", "tv-": "ExampleModel", "pv-": "ExampleModelProposed"}
+FAMILY = {
+    "mvp-": "ExampleModelCore",
+    "tv-": "ExampleModel",
+    "pv-": "ExampleModelProposed",
+    "im-": "ExampleModelProposed",  # `tmodel import-sbom`'s (#281), as CI checks them
+}
+SBOM_IMPORT = Path(__file__).parent / "fixtures" / "sbom-import"
 
 
 @pytest.fixture
@@ -233,6 +239,16 @@ def test_a_link_to_an_empty_folder_makes_the_project_in_that_folder(ws, monkeypa
     assert ws.open_project(real)["model_id"] == created["model_id"]
 
 
+def example_change(document):
+    """A change every example takes: the first attack path's rating, or in a model with
+    none, as `tmodel import-sbom` makes them, the first component's description."""
+    if document.get("attack_paths"):
+        return rating_change(document)
+    changed = deepcopy(document)
+    changed["components"][0]["description"] = "Changed by the test."
+    return changed
+
+
 def test_projects_from_every_example_leave_the_examples_unchanged(ws, tmp_path):
     before = snapshot(VECTORS)
     for model in core.list_models()["models"]:
@@ -241,8 +257,39 @@ def test_projects_from_every_example_leave_the_examples_unchanged(ws, tmp_path):
         assert created["container"] == FAMILY[model["file"][: model["file"].index("-") + 1]]
         assert (folder / "original.yaml").read_bytes() == (VECTORS / model["file"]).read_bytes()
         document = ws.read(created["model_id"], "v001").document
-        assert ws.save_version(created["model_id"], "v001", rating_change(document)) == "v002"
+        assert ws.save_version(created["model_id"], "v001", example_change(document)) == "v002"
     assert snapshot(VECTORS) == before
+
+
+def test_a_project_from_an_imported_model_uses_the_container_ci_checks_it_against(
+    ws, monkeypatch, tmp_path
+):
+    # kriishnaa-18's review of d883408: an im- example as `tmodel import-sbom` makes it,
+    # with no attack paths, opens and saves; its container is ExampleModelProposed, as
+    # .github/workflows/schema.yml checks it, never a wider one it would also fit.
+    examples = use_examples(monkeypatch, tmp_path)
+    imported = examples / "im-01-alpine.yaml"
+    import_sbom.run(
+        SBOM_IMPORT / "alpine-3.24.2.cdx.json",
+        scan=SBOM_IMPORT / "alpine-3.24.2.grype.json",
+        platform="linux/arm64/v8",
+        output=imported,
+    )
+    created = ws.create_project(projects(tmp_path) / "Alpine", source_file=imported.name)
+    assert created["container"] == "ExampleModelProposed"
+    document = ws.read(created["model_id"], "v001").document
+    assert not document.get("attack_paths")
+    assert ws.save_version(created["model_id"], "v001", example_change(document)) == "v002"
+    wider = yaml.safe_load(imported.read_text(encoding="utf-8"))
+    wider["environments"] = [{"id": "environment:lab", "name": "Lab"}]  # ExampleModel's
+    (examples / "im-02-wider.yaml").write_text(yaml.safe_dump(wider), encoding="utf-8")
+    refused = raises(
+        "validation_error",
+        ws.create_project,
+        projects(tmp_path) / "Wider",
+        source_file="im-02-wider.yaml",
+    )
+    assert refused.field == "environments"
 
 
 def test_a_read_only_examples_folder_is_enough(ws, monkeypatch, tmp_path):

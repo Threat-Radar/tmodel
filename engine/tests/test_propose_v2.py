@@ -1,8 +1,10 @@
 """Hook v2 (DL-0046): proposals for threat models, SDL models and saved KG views,
 the read-only GET /proposals route, and `tmodel accept`, the sponsor's decision."""
 
+import ast
 import copy
 import errno
+import importlib.util
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import threading
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -19,7 +22,7 @@ import pytest
 import yaml
 
 from engine import accept as A
-from engine import cli, core
+from engine import cli, core, import_sbom, model_workspace
 from engine import propose as P
 from engine.api import server
 
@@ -28,6 +31,7 @@ VECTORS = ROOT / "spec" / "vectors"
 THREAT = "mvp-01-software-doc-service.yaml"
 SDL = "sdl-01-tmodel-desktop.yaml"
 FIXTURES = Path(__file__).parent / "fixtures"
+NO_FLOCK = importlib.util.find_spec("fcntl") is None  # Windows
 PATCH = yaml.safe_load((FIXTURES / "threat-patch-example.yaml").read_text())
 SDL_PATCH = yaml.safe_load((FIXTURES / "sdl-patch-example.yaml").read_text())
 XWALK = yaml.safe_load((ROOT / "spec" / "MAP-0001.yaml").read_text())
@@ -36,9 +40,13 @@ TODAY = date(2026, 11, 7)
 
 @pytest.fixture
 def vectors(tmp_path, monkeypatch):
-    """A copy of the approved model directory, so nothing in the repo is written."""
+    """A copy of the approved model directory, so nothing in the repo is written, and of
+    the object model its schema containers import, which the app's checks read
+    (kriishnaa-18's review of d883408). `model_workspace`, imported above, reads the
+    containers from the repo; a test's own engine process reads this copy."""
     d = tmp_path / "spec" / "vectors"
     shutil.copytree(VECTORS, d, ignore=shutil.ignore_patterns("proposals"))
+    shutil.copytree(ROOT / "spec" / "schema", tmp_path / "spec" / "schema")
     shutil.copy(ROOT / "spec" / "MAP-0001.yaml", tmp_path / "spec" / "MAP-0001.yaml")
     monkeypatch.setattr(core, "APPROVED_VECTOR_DIRECTORY", d)
     monkeypatch.setattr(core, "CROSSWALK_FILE", tmp_path / "spec" / "MAP-0001.yaml")
@@ -515,11 +523,15 @@ def test_an_empty_list_takes_the_files_own_layout(vectors):
     assert "\nviews:\n- id: view:xxe-focus" in after and "\n  - id: " not in after
 
 
-def test_rejecting_on_a_model_that_does_not_hold_together_blames_the_model(vectors):
+@pytest.mark.parametrize("damage", ["graph", "schema"])
+def test_rejecting_on_a_model_that_does_not_hold_together_blames_the_model(vectors, damage):
     imported = _indentless(vectors)
     pid = core.propose(patch(target=imported))["proposal"]["id"]
     doc = yaml.safe_load((vectors / imported).read_text())
-    doc["attack_paths"][0]["steps"] = ["attack-step:not-there"]
+    if damage == "graph":
+        doc["attack_paths"][0]["steps"] = ["attack-step:not-there"]
+    else:  # a field no container has, so the app refuses it (kriishnaa-18's review of d883408)
+        doc["components"][0]["colour"] = "red"
     (vectors / imported).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
     before = (vectors / imported).read_bytes()
     with pytest.raises(A.AcceptError, match=f"{imported} does not hold together") as exc:
@@ -532,6 +544,7 @@ def test_rejecting_on_a_model_that_does_not_hold_together_blames_the_model(vecto
             declare_sponsor="nymble",
         )
     assert "proposal refused" not in str(exc.value)
+    assert "as it would then be" not in str(exc.value)  # it is so already
     _untouched(vectors, imported, pid, before)
 
 
@@ -1247,6 +1260,1251 @@ def test_cli_proposals_and_accept(vectors, tmp_path, capsys):
         assert rc == 1 and "on branch" in out.err
     else:
         assert rc == 0 and "accepted by party:nymble" in out.out
+
+
+# kriishnaa-18's review of d883408: one proposal or decision at a time on a folder, the
+# app's checks before anything is written, what a reviewed assertion claims, and models
+# as `tmodel import-sbom` makes them
+
+
+def _at_once(monkeypatch, first, second):
+    """Run `first` and `second` at once, `first` held in the checks it makes after reading
+    the files, until `second` has had a second to run. Returns what each returned (or
+    raised) and whether `second` was still waiting for `first` then."""
+    held, go_on = threading.Event(), threading.Event()
+    checks = P.validate
+
+    def held_first(*args, **kwargs):
+        if threading.current_thread().name == "first":
+            held.set()
+            assert go_on.wait(30)
+        return checks(*args, **kwargs)
+
+    monkeypatch.setattr(P, "validate", held_first)
+    results = {}
+
+    def run(name, call):
+        try:
+            results[name] = call()
+        except Exception as exc:  # the test shows it
+            results[name] = exc
+
+    threads = [
+        threading.Thread(target=run, args=(name, call), name=name)
+        for name, call in (("first", first), ("second", second))
+    ]
+    threads[0].start()
+    assert held.wait(30)
+    threads[1].start()
+    threads[1].join(1)
+    waited = threads[1].is_alive()
+    go_on.set()
+    for thread in threads:
+        thread.join(30)
+    return results, waited
+
+
+@pytest.mark.skipif(NO_FLOCK, reason="no flock: on Windows, run one at a time")
+def test_two_proposals_at_once_are_both_kept(vectors, monkeypatch):
+    results, waited = _at_once(
+        monkeypatch, lambda: core.propose(PATCH), lambda: core.propose(OTHER)
+    )
+    assert all(isinstance(result, dict) for result in results.values()), results
+    made = [results[name]["proposal"]["id"] for name in ("first", "second")]
+    assert [p["id"] for p in P.load_proposals(vectors / THREAT)] == made
+    assert waited
+
+
+@pytest.mark.skipif(NO_FLOCK, reason="no flock: on Windows, run one at a time")
+def test_two_decisions_at_once_are_both_kept(vectors, monkeypatch):
+    # Both reported success, yet the decision made while the other was under way lost its
+    # change and its log entry, when the other wrote what it had read before.
+    first = core.propose(PATCH)["proposal"]["id"]
+    second = core.propose(OTHER)["proposal"]["id"]
+    results, waited = _at_once(
+        monkeypatch,
+        lambda: decide(vectors, THREAT, first, declare_sponsor="nymble"),
+        lambda: decide(vectors, THREAT, second, declare_sponsor="nymble"),
+    )
+    assert all(isinstance(result, dict) for result in results.values()), results
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    ids = {o["id"] for c in doc.values() if isinstance(c, list) for o in c}
+    assert {"mitigation:reject-doctype-uploads", "mitigation:log-parser-errors"} <= ids
+    log = yaml.safe_load(A.decided_path(vectors / THREAT).read_text())
+    assert [d["proposal"] for d in log["decisions"]] == [first, second]
+    assert P.load_proposals(vectors / THREAT) == []
+    assert waited
+
+
+@pytest.mark.parametrize("command", ["propose", "accept"])
+def test_one_that_waits_too_long_for_another_writes_nothing(vectors, monkeypatch, command):
+    fcntl = pytest.importorskip("fcntl")
+    pid = core.propose(PATCH)["proposal"]["id"]
+    before = _files(vectors / THREAT)
+    monkeypatch.setattr(P, "LOCK_TIMEOUT_S", 0.2)
+    other = os.open(vectors, os.O_RDONLY)  # another `tmodel propose` or `tmodel accept`
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        with pytest.raises(ValueError, match=r"did not end within 0\.2 seconds; try again"):
+            if command == "propose":
+                core.propose(OTHER)
+            else:
+                decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    finally:
+        os.close(other)
+    assert _files(vectors / THREAT) == before
+
+
+def test_a_proposal_the_app_would_refuse_writes_nothing(vectors):
+    # The graph checks pass a field that no container has, and the app then refused the
+    # model; now propose makes the app's checks too.
+    colour = {"collection": "components", "id": "component:render-worker", "set": {"colour": "red"}}
+    with pytest.raises(
+        ValueError,
+        match=rf"the app would refuse {THREAT} as it would then be "
+        r"\(at components\[\d+\]\.colour\)",
+    ):
+        core.propose(patch(edit=[colour]))
+    assert not (vectors / "proposals").exists()
+
+
+def test_a_decision_the_app_would_refuse_writes_nothing(vectors):
+    # A proposal made before propose made the app's checks, or changed by hand since.
+    pid = core.propose(PATCH)["proposal"]["id"]
+    path = P.proposals_path(vectors / THREAT)
+    pending = yaml.safe_load(path.read_text())
+    pending["proposals"][0]["edits"][0]["set"] = {"colour": "red"}
+    path.write_text(yaml.safe_dump(pending, sort_keys=False), encoding="utf-8")
+    before = (vectors / THREAT).read_bytes()
+    with pytest.raises(ValueError, match=rf"the app would refuse {THREAT} as it would then be"):
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    _untouched(vectors, THREAT, pid, before)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"set": {"object": "component:render-worker"}},
+        {"set": {"predicate": "instance_of"}},
+        {"set": {"subject": "vulnerability:cve-2026-30111"}},
+        {"unset": ["object"]},
+    ],
+    ids=["object", "predicate", "subject", "unset"],
+)
+def test_what_a_reviewed_assertion_claims_cannot_be_edited(vectors, change):
+    # review:vuln-prop accepts assertion:vuln-propagation; an edit to the claim would carry
+    # that acceptance to a claim nobody reviewed. A new assertion is reviewed afresh.
+    edit = {"collection": "assertions", "id": "assertion:vuln-propagation", **change}
+    key = next(iter(change.get("set") or {"object": None}))
+    with pytest.raises(
+        ValueError,
+        match=rf"subject, predicate and object cannot change \(here: {key}\).*"
+        "propose a new assertion instead",
+    ):
+        core.propose(patch(edit=[edit]))
+    assert not (vectors / "proposals").exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "The CVE does NOT propagate to the service"},
+        {"description": "Not what the reviewer read."},
+        {"confidence": "low"},
+        {"asserted_by": "party:sec-reviewer"},
+    ],
+    ids=["name", "description", "confidence", "asserted_by"],
+)
+def test_an_assertion_a_review_judged_never_changes(vectors, change):
+    # review:vuln-prop judged assertion:vuln-propagation as it is: with its name, evidence
+    # or confidence edited, the Review would vouch for what it never judged. A changed
+    # claim is a new Assertion, and the old one stays as the record (PROC-0002).
+    edit = {"collection": "assertions", "id": "assertion:vuln-propagation", "set": change}
+    with pytest.raises(ValueError, match="review:vuln-prop judged this assertion as it is"):
+        core.propose(patch(edit=[edit]))
+    assert not (vectors / "proposals").exists()
+
+
+def test_an_assertion_no_review_judged_can_still_be_edited(vectors):
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    doc["assertions"].append(
+        {
+            "id": "assertion:unjudged",
+            "name": "Not reviewed yet",
+            "subject": "vulnerability:cve-2026-30111",
+            "predicate": "propagates_to",
+            "object": "component:render-worker",
+            "confidence": "low",
+            "assertion_status": "proposed",
+        }
+    )
+    (vectors / THREAT).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    edit = {"collection": "assertions", "id": "assertion:unjudged", "set": {"name": "Clarified"}}
+    pid = core.propose(patch(edit=[edit]))["proposal"]["id"]
+    decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    assert [a["name"] for a in doc["assertions"] if a["id"] == "assertion:unjudged"] == [
+        "Clarified"
+    ]
+
+
+XXE_STEPS = [
+    "attack-step:upload-crafted-doc",
+    "attack-step:parser-resolves-entity",
+    "attack-step:coerce-file-uri",
+    "attack-step:read-internal-file",
+]
+XXE = "threat-instance:xxe-file-read"
+PHISH = {"id": "attack-step:phish-an-admin", "name": "Phish an admin for an upload account"}
+JUDGED_PATH = "attack-path:xxe-file-read: review:xxe-path judged assertion:xxe-path-realizes, so "
+ANOTHER_ROUTE = "that review cannot come to stand for another route (here: "
+NEW_PATH = "; a changed route is a new attack path, with a new assertion"
+
+
+def _route(*steps, threat=XXE):
+    return f"{' -> '.join(steps)}, for {threat})"
+
+
+def _step(oid, **sets):
+    return {"collection": "attack_steps", "id": oid, "set": sets}
+
+
+@pytest.mark.parametrize(
+    "collection, oid, change, slot",
+    [
+        (
+            "vulnerabilities",
+            "vulnerability:cve-2026-30111",
+            {"set": {"catalog_ref": "CVE-2026-39999"}},
+            "catalog_ref",
+        ),
+        (
+            "vulnerabilities",
+            "vulnerability:cve-2026-30111",
+            {"set": {"alias_ids": ["GHSA-9999-9999-9999"]}},
+            "alias_ids",
+        ),
+        ("weaknesses", "weakness:cwe-611", {"set": {"catalog_ref": "CWE-918"}}, "catalog_ref"),
+        ("attack_patterns", "attack-pattern:capec-221", {"unset": ["catalog_ref"]}, "catalog_ref"),
+        (
+            "components",
+            "component:papermill-api",
+            {"set": {"identifiers": ["pkg:oci/papermill/doc-service@sha256:ffffffff"]}},
+            "identifiers",
+        ),
+        ("components", "component:papermill-api", {"set": {"version": "9.9.9"}}, "version"),
+    ],
+    ids=["cve", "alias", "cwe", "capec-unset", "identifiers", "version"],
+)
+def test_what_says_which_thing_a_reviewed_claim_names_cannot_change(
+    vectors, collection, oid, change, slot
+):
+    # review:vuln-prop judged that CVE-2026-30111 propagates to papermill-api, and
+    # review:cve-cwe and review:cwe-capec link it on to CWE-611 and CAPEC-221. Another CVE
+    # in catalog_ref, or another build in identifiers, kept those Reviews for a claim nobody
+    # reviewed (the review of the fixes). A new object is reviewed afresh.
+    edit = {"collection": collection, "id": oid, **change}
+    with pytest.raises(
+        ValueError,
+        match=rf"{oid}: review:[a-z-]+ judged assertion:[a-z-]+, which names this object "
+        rf"as it is, so what says which one it is cannot change \(here: {slot}\)",
+    ):
+        core.propose(patch(edit=[edit]))
+    assert not (vectors / "proposals").exists()
+
+
+def test_a_slot_cannot_be_set_and_unset_at_once(vectors):
+    # The check read the value set, but `tmodel accept` takes a slot away last, so the CVE
+    # lost its catalog_ref and kept its Reviews (the review of the fixes).
+    edit = {
+        "collection": "vulnerabilities",
+        "id": "vulnerability:cve-2026-30111",
+        "set": {"catalog_ref": "CVE-2026-30111"},
+        "unset": ["catalog_ref"],
+    }
+    with pytest.raises(
+        ValueError,
+        match=r"edit vulnerability:cve-2026-30111: a slot cannot be both set and unset "
+        r"\(here: catalog_ref\)",
+    ):
+        core.propose(patch(edit=[edit]))
+    assert not (vectors / "proposals").exists()
+
+
+def test_an_object_a_reviewed_claim_names_cannot_be_taken_away(vectors):
+    # Taken away, it would leave a judged assertion naming nothing: the model checks refuse.
+    remove = [{"collection": "weaknesses", "id": "weakness:cwe-611"}]
+    with pytest.raises(
+        ValueError, match="assertion:cve-cwe-instance: object references unknown object"
+    ):
+        core.propose(patch(remove=remove))
+    assert not (vectors / "proposals").exists()
+
+
+def test_a_reviewed_claim_keeps_the_library_record_it_names():
+    # source_ref says which library record a requirement comes from, and version pins its
+    # edition (ADR-0012): a Review of a claim about one stays with that record.
+    doc = {
+        "requirement_sources": [
+            {
+                "id": "requirement-source:iso-21434",
+                "source_ref": "library:iso-sae-21434-2021",
+                "version": "2021",
+            }
+        ],
+        "requirements": [{"id": "requirement:rq-09-09"}],
+        "assertions": [
+            {
+                "id": "assertion:rq-from-iso",
+                "subject": "requirement:rq-09-09",
+                "predicate": "derived_from",
+                "object": "requirement-source:iso-21434",
+            }
+        ],
+        "reviews": [{"id": "review:rq-from-iso", "reviews": "assertion:rq-from-iso"}],
+    }
+    edit = {
+        "collection": "requirement_sources",
+        "id": "requirement-source:iso-21434",
+        "set": {"source_ref": "library:iso-sae-21434-2026", "version": "2026", "name": "21434"},
+    }
+    problems: list[str] = []
+    P._check_judged(doc, P.merged(doc, [{"edits": [edit]}]), problems)
+    assert problems == [
+        "requirement-source:iso-21434: review:rq-from-iso judged assertion:rq-from-iso, "
+        "which names this object as it is, so what says which one it is cannot change (here: "
+        "version, source_ref); propose a new one with a new assertion instead, which the "
+        "sponsor reviews afresh (PROC-0002)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"set": {"steps": XXE_STEPS[:2] + XXE_STEPS[3:]}},
+        {"set": {"steps": [*XXE_STEPS, "attack-step:dns-rebind-to-metadata"]}},
+        {"unset": ["steps"]},
+    ],
+    ids=["fewer", "more", "unset"],
+)
+def test_the_steps_a_reviewed_path_lists_cannot_change(vectors, change):
+    # review:xxe-path judged that attack-path:xxe-file-read realizes the XXE threat: with
+    # other steps, its acceptance stood for a path nobody reviewed.
+    edit = {"collection": "attack_paths", "id": "attack-path:xxe-file-read", **change}
+    with pytest.raises(
+        ValueError,
+        match="attack-path:xxe-file-read: review:xxe-path judged "
+        "assertion:xxe-path-realizes, which names this attack path as it is, so the steps it "
+        "lists cannot change",
+    ):
+        core.propose(patch(edit=[edit]))
+    assert not (vectors / "proposals").exists()
+
+
+@pytest.mark.parametrize(
+    "changes, refusal",
+    [
+        (
+            {"add": {**PATCH["add"], "attack_steps": [{**PHISH, "precedes": [XXE_STEPS[0]]}]}},
+            ANOTHER_ROUTE + _route(XXE_STEPS[2], PHISH["id"], *XXE_STEPS[:2], XXE_STEPS[3]),
+        ),
+        (
+            {"edit": [_step(XXE_STEPS[3], gate="or_gate")]},
+            ANOTHER_ROUTE + _route(XXE_STEPS[2], XXE_STEPS[3]),
+        ),
+        (
+            {"edit": [_step(XXE_STEPS[0], precedes=[XXE_STEPS[2]])]},
+            "how a route that review stands for fits together cannot change (here: which "
+            "steps precede which along " + _route(*XXE_STEPS),
+        ),
+        (
+            {"edit": [_step(XXE_STEPS[1], precedes=[XXE_STEPS[3], XXE_STEPS[2]])]},
+            "how a route that review stands for fits together cannot change (here: which "
+            "steps precede which along " + _route(*XXE_STEPS),
+        ),
+    ],
+    ids=["put-before", "gate", "rewired", "linked"],
+)
+def test_a_review_never_comes_to_stand_for_another_route(vectors, changes, refusal):
+    # The app finds a threat's routes backwards from its paths' last steps, through every
+    # step that precedes, and shows each with the review of the listed path it shares most
+    # steps with (engine/paths.py): a step put before a reviewed path's first made a route
+    # nobody reviewed show as reviewed, or_gate in place of and_gate made one of two steps
+    # enough, and the same steps could be put together another way.
+    with pytest.raises(ValueError, match=re.escape(JUDGED_PATH + refusal + NEW_PATH)):
+        core.propose(patch(**changes))
+    assert not (vectors / "proposals").exists()
+
+
+def test_a_step_put_before_a_step_no_reviewed_path_lists_is_refused(vectors):
+    # attack-path:cross-subsystem-chain lists only the fleet API call and the chain into the
+    # vehicle, but the routes the app finds for its threat start at the forged JWTs before
+    # them, with review:ai-cross-subsystem's verdict: a step put before one of those was let
+    # through (the review of the fixes).
+    steal = {
+        "id": "attack-step:steal-signing-key",
+        "name": "Steal the JWT signing key",
+        "precedes": ["attack-step:forge-jwt-weak-key"],
+    }
+    change = {
+        "schema": PATCH["schema"],
+        "target": "mvp-03-hierarchical-system.yaml",
+        "proposed_by": "party:example-agent",
+        "generated_by": "test",
+        "rationale": "A step before the forged JWT.",
+        "add": {"parties": PATCH["add"]["parties"], "attack_steps": [steal]},
+    }
+    refusal = (
+        "attack-path:cross-subsystem-chain: review:ai-cross-subsystem judged "
+        "assertion:ai-cross-subsystem, so "
+        + ANOTHER_ROUTE
+        + _route(
+            steal["id"],
+            "attack-step:forge-jwt-weak-key",
+            "attack-step:call-fleet-api",
+            "attack-step:chain-to-in-vehicle",
+            threat="threat-instance:cross-subsystem-chain",
+        )
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal + NEW_PATH)):
+        core.propose(change)
+    assert not (vectors / "proposals").exists()
+
+
+def test_taking_away_a_step_before_a_reviewed_paths_step_is_refused(vectors):
+    # A step outside the path that precedes one of its steps is on every route to it.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    doc["attack_steps"].append(
+        {"id": "attack-step:find-the-form", "name": "Find the form", "precedes": [XXE_STEPS[0]]}
+    )
+    (vectors / THREAT).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    remove = [{"collection": "attack_steps", "id": "attack-step:find-the-form"}]
+    refusal = JUDGED_PATH + ANOTHER_ROUTE + _route(*XXE_STEPS)
+    with pytest.raises(ValueError, match=re.escape(refusal + NEW_PATH)):
+        core.propose(patch(remove=remove))
+    assert not (vectors / "proposals").exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"remove": [{"collection": "attack_paths", "id": "attack-path:phish-then-xxe"}]},
+        {
+            "edit": [
+                {
+                    "collection": "attack_paths",
+                    "id": "attack-path:phish-then-xxe",
+                    "set": {"realizes_threat": "threat-instance:imds-pivot"},
+                }
+            ]
+        },
+    ],
+    ids=["taken-away", "another-threat"],
+)
+def test_a_path_that_took_a_route_from_a_reviewed_one_cannot_give_it_back(vectors, change):
+    # A path that lists a step before the reviewed path's steps takes the route that step
+    # makes, unreviewed, as the advice says. Taken away, or set on another threat, it gave
+    # the route to the reviewed path and its review (the review of the fixes).
+    longer = {
+        "id": "attack-path:phish-then-xxe",
+        "name": "Phish, then XXE",
+        "steps": [PHISH["id"], *XXE_STEPS],
+        "realizes_threat": XXE,
+    }
+    add = {
+        **PATCH["add"],
+        "attack_steps": [{**PHISH, "precedes": [XXE_STEPS[0]]}],
+        "attack_paths": [longer],
+    }
+    pid = core.propose(patch(add=add))["proposal"]["id"]
+    decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    refusal = (
+        JUDGED_PATH
+        + ANOTHER_ROUTE
+        + _route(XXE_STEPS[2], PHISH["id"], *XXE_STEPS[:2], XXE_STEPS[3])
+        + NEW_PATH
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        core.propose(patch(add={}, assertions=[], **change))
+    assert P.load_proposals(vectors / THREAT) == []
+
+
+def test_a_proposal_that_builds_on_a_pending_one_is_checked_with_it(vectors):
+    # Without the step a pending proposal adds, the model a proposal builds on has no attack
+    # graph, so its step before the reviewed path's first would wait for `tmodel accept`
+    # to be refused; it is checked with those pending too, and each refusal named once.
+    lone = {"id": "attack-step:lone", "name": "A step on its own"}
+    core.propose(patch(add={**PATCH["add"], "attack_steps": [lone]}))
+    before_lone = {"id": "attack-step:before-lone", "name": "Before it", "precedes": [lone["id"]]}
+    phish = {**PHISH, "precedes": [XXE_STEPS[0]]}
+    refusal = (
+        JUDGED_PATH
+        + ANOTHER_ROUTE
+        + _route(XXE_STEPS[2], PHISH["id"], *XXE_STEPS[:2], XXE_STEPS[3])
+        + NEW_PATH
+    )
+    for steps in ([before_lone, phish], [phish]):
+        with pytest.raises(ValueError, match=re.escape(refusal)) as exc:
+            core.propose(patch(add={"attack_steps": steps}, edit=[], assertions=[]))
+        assert str(exc.value).count(PHISH["id"]) == 1
+    assert len(P.load_proposals(vectors / THREAT)) == 1
+
+
+def test_routes_the_model_cannot_list_as_it_is_wait_for_the_sponsor(vectors):
+    # With a cycle put in by hand, the app cannot list a reviewed threat's routes, so a
+    # change that lists them again has nothing to compare with; the app's checks refuse
+    # every other change while the cycle stays.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    fetch = next(s for s in doc["attack_steps"] if s["id"].endswith("fetch-instance-credentials"))
+    fetch["precedes"] = ["attack-step:point-entity-at-metadata"]
+    (vectors / THREAT).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    unset = {"collection": "attack_steps", "id": fetch["id"], "unset": ["precedes"]}
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "threat-instance:imds-pivot: its routes cannot be listed in the model as it is "
+            "(attack-path:imds-pivot: no final step; its steps form a cycle in precedes), so "
+            "whether this proposal makes a route show a Review's verdict it was not given "
+            "cannot be told; the sponsor fixes the model first (PROC-0002)"
+        ),
+    ):
+        core.propose(patch(edit=[unset]))
+    with pytest.raises(ValueError, match="cycle in precedes"):
+        core.propose(PATCH)
+    assert not (vectors / "proposals").exists()
+
+
+def test_a_model_with_no_attack_graph_as_it_is_is_not_compared():
+    doc = yaml.safe_load((VECTORS / THREAT).read_text())
+    broken = copy.deepcopy(doc)
+    broken["attack_steps"].append(copy.deepcopy(broken["attack_steps"][0]))  # an id twice
+    problems: list[str] = []
+    P._check_judged(broken, doc, problems)
+    assert problems == [
+        "the model as it is has no attack graph the app can read, so whether this proposal "
+        "makes a route show a Review's verdict it was not given cannot be told; the sponsor "
+        "fixes the model first (PROC-0002)"
+    ]
+
+
+def test_only_a_party_proposes(vectors):
+    # Any id in the model passed as the proposer, a component's say (the review of the
+    # fixes); an assertion's asserted_by is a Party.
+    with pytest.raises(
+        ValueError,
+        match="proposed_by component:render-worker: not a Party in the model or the patch",
+    ):
+        core.propose(patch(proposed_by="component:render-worker"))
+    assert not (vectors / "proposals").exists()
+
+
+@pytest.mark.parametrize(
+    "changes, refusal",
+    [
+        ({"add": {**PATCH["add"], "parties": ["party:example-agent"]}}, "add.parties: a list"),
+        ({"add": {**PATCH["add"], "views": ["view:xxe-focus"]}}, "add.views: a list"),
+        (
+            {"add": {**PATCH["add"], "mitigations": [{"id": ["mitigation:x"], "name": "x"}]}},
+            "add.mitigations: a list of objects, each with an id",
+        ),
+        (
+            {
+                "edit": [
+                    {
+                        "collection": "components",
+                        "id": "component:render-worker",
+                        "unset": [{"description": None}],
+                    }
+                ]
+            },
+            "edit component:render-worker: give `set` (a mapping) and/or `unset` (a list)",
+        ),
+        (
+            {
+                "edit": [
+                    {
+                        "collection": "components",
+                        "id": "component:render-worker",
+                        "unset": [["description"]],
+                    }
+                ]
+            },
+            "edit component:render-worker: give `set` (a mapping) and/or `unset` (a list)",
+        ),
+        (
+            {"edit": [{"collection": "components", "id": "component:render-worker", "unset": [5]}]},
+            "edit component:render-worker: give `set` (a mapping) and/or `unset` (a list)",
+        ),
+    ],
+    ids=["party", "view", "list-id", "unset-mapping", "unset-list", "unset-number"],
+)
+def test_a_patch_of_the_wrong_shape_is_refused_without_a_traceback(vectors, changes, refusal):
+    # A party or a view that is not a mapping, an id that is a list, or an unset that lists
+    # a mapping or a list, ended in a traceback; an unset that lists a number was written
+    # (the review of the fixes).
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        core.propose(patch(**changes))
+    assert not (vectors / "proposals").exists()
+
+
+def test_what_a_review_did_not_judge_can_still_change(vectors):
+    # A step's words, a step after a reviewed path's last one, the order a path lists its
+    # steps in (the order is `precedes`), the gate of a step with one step before it, a
+    # restated threat and catalog_ref, the identifiers of a named component in another
+    # order, and the identifiers of a component no judged assertion names: none of them is
+    # what a Review judged.
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    api = next(c for c in doc["components"] if c["id"] == "component:papermill-api")
+    builds = [*api["identifiers"], "pkg:oci/papermill/doc-service@sha256:4c0ffee0"]
+    api["identifiers"] = builds
+    (vectors / THREAT).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    after = {"id": "attack-step:send-the-file-out", "name": "Send the file out"}
+    edits = [
+        {"collection": "attack_steps", "id": XXE_STEPS[3], "set": {"precedes": [after["id"]]}},
+        {"collection": "attack_steps", "id": XXE_STEPS[0], "set": {"description": "A DOCX."}},
+        _step(XXE_STEPS[1], gate="or_gate"),
+        {
+            "collection": "attack_paths",
+            "id": "attack-path:xxe-file-read",
+            "set": {"steps": XXE_STEPS[::-1], "name": "XXE read", "realizes_threat": XXE},
+        },
+        {
+            "collection": "vulnerabilities",
+            "id": "vulnerability:cve-2026-30111",
+            "set": {"catalog_ref": "CVE-2026-30111", "description": "Restated."},
+        },
+        {"collection": "components", "id": api["id"], "set": {"identifiers": builds[::-1]}},
+        {
+            "collection": "components",
+            "id": "component:render-worker",
+            "set": {"identifiers": ["pkg:github/papermill/doc-service@3.1.1#render"]},
+        },
+    ]
+    changes = {"add": {**PATCH["add"], "attack_steps": [after]}, "edit": edits}
+    pid = core.propose(patch(**changes))["proposal"]["id"]
+    decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    doc = yaml.safe_load((vectors / THREAT).read_text())
+    by_id = {o["id"]: o for items in doc.values() if isinstance(items, list) for o in items}
+    assert by_id[XXE_STEPS[3]]["precedes"] == [after["id"]]
+    assert by_id[XXE_STEPS[0]]["description"] == "A DOCX."
+    assert by_id[XXE_STEPS[1]]["gate"] == "or_gate"
+    assert by_id["attack-path:xxe-file-read"]["steps"] == XXE_STEPS[::-1]
+    assert by_id["vulnerability:cve-2026-30111"]["description"] == "Restated."
+    assert by_id[api["id"]]["identifiers"] == builds[::-1]
+    assert by_id["component:render-worker"]["identifiers"] == [
+        "pkg:github/papermill/doc-service@3.1.1#render"
+    ]
+
+
+def _by_hand(vectors, change, name=THREAT):
+    """A change made to the model by hand, as a person may make one."""
+    doc = yaml.safe_load((vectors / name).read_text())
+    change(doc)
+    (vectors / name).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+
+
+def _second_look(doc, by="party:reporter-01", status="rejected", of="assertion:xxe-path-realizes"):
+    doc["reviews"].append(
+        {
+            "id": "review:second-look",
+            "name": "A second look",
+            "reviews": of,
+            "reviewer": by,
+            "review_status": status,
+            "justification": "Entity resolution is off in production.",
+        }
+    )
+
+
+def _party(pid, **sets):
+    return {"collection": "parties", "id": pid, "set": sets}
+
+
+def _reviewer(pid, review, what):
+    return (
+        f"{pid}: {review} names it as the reviewer, so whether it is a party, and of what "
+        f"kind, cannot change (here: {what}): the app counts a review as a person's by it; "
+        "who reviewed is the sponsor's to record, not a proposal's (PROC-0002)"
+    )
+
+
+GHOST = {"id": "party:ghost", "name": "Someone", "party_kind": "person"}
+
+
+@pytest.mark.parametrize(
+    "by_hand, changes, refusal",
+    [
+        (
+            _second_look,
+            {"edit": [_party("party:reporter-01", party_kind="organization")]},
+            _reviewer(
+                "party:reporter-01",
+                "review:second-look",
+                "its party_kind would change from 'person' to 'organization'",
+            ),
+        ),
+        (
+            lambda doc: _second_look(
+                doc, by="party:cna-mitre", status="accepted", of="assertion:ai-imds-pivot-realizes"
+            ),
+            {"edit": [_party("party:cna-mitre", party_kind="person")]},
+            _reviewer(
+                "party:cna-mitre",
+                "review:second-look",
+                "its party_kind would change from 'organization' to 'person'",
+            ),
+        ),
+        (
+            None,
+            {"remove": [{"collection": "parties", "id": "party:sec-reviewer"}]},
+            _reviewer("party:sec-reviewer", "review:vuln-prop", "it would be taken away"),
+        ),
+        (
+            lambda doc: _second_look(doc, by=GHOST["id"]),
+            {"add": {**PATCH["add"], "parties": [*PATCH["add"]["parties"], GHOST]}},
+            _reviewer(
+                GHOST["id"], "review:second-look", "it would be added, though no party had the id"
+            ),
+        ),
+    ],
+    ids=["demoted", "promoted", "taken-away", "added"],
+)
+def test_a_reviewer_stays_the_party_it_reviewed_as(vectors, by_hand, changes, refusal):
+    # The app counts a review as a person's by its reviewer's party_kind: with a second
+    # person's rejection on the XXE path, that person made an organization turned the route
+    # from rejected to reviewed and accepted (the third review agent's finding). An
+    # organization made a person would count, and a reviewer taken away, or added under
+    # the id a review names, changes which reviews count too.
+    if by_hand:
+        _by_hand(vectors, by_hand)
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        core.propose(patch(**changes))
+    assert not (vectors / "proposals").exists()
+
+
+def test_the_verdict_a_route_shows_cannot_change():
+    # The rule for reviewers stops the ways found to change a verdict; the routes are
+    # compared with their verdicts too, so any other way is refused as well.
+    doc = yaml.safe_load((VECTORS / THREAT).read_text())
+    _second_look(doc)
+    after = copy.deepcopy(doc)
+    next(p for p in after["parties"] if p["id"] == "party:reporter-01")["party_kind"] = (
+        "organization"
+    )
+    problems: list[str] = []
+    P._check_routes(doc, after, P.judged(doc), problems)
+    assert problems == [
+        JUDGED_PATH + "the verdict its route shows cannot change (here: not reviewed: rejected "
+        "would become reviewed: accepted, along " + _route(*XXE_STEPS)[:-1] + "); what a "
+        "Review decided stays as it decided (PROC-0002)"
+    ]
+
+
+def test_a_route_may_lose_the_review_it_shows():
+    # The route rule refuses only a verdict a route did not show: a route that loses its
+    # verdict, or a threat that loses its routes, is not refused by it (the other rules
+    # keep Reviews and what they judged, and a new path that takes a route is the advice).
+    for name, change in (
+        (
+            THREAT,
+            lambda d: d.update(reviews=[r for r in d["reviews"] if r["id"] != "review:xxe-path"]),
+        ),
+        (
+            "mvp-03-hierarchical-system.yaml",
+            lambda d: d.update(
+                attack_paths=[
+                    p for p in d["attack_paths"] if p["id"] != "attack-path:cloud-jwt-forgery"
+                ]
+            ),
+        ),
+    ):
+        doc = yaml.safe_load((VECTORS / name).read_text())
+        after = copy.deepcopy(doc)
+        change(after)
+        problems: list[str] = []
+        P._check_routes(doc, after, P.judged(doc), problems)
+        assert problems == [], name
+
+
+def _early_review(doc):
+    doc["reviews"].append(
+        {
+            "id": "review:early",
+            "name": "A review before its assertion",
+            "reviews": "assertion:not-yet",
+            "reviewer": "party:sec-reviewer",
+            "review_status": "accepted",
+            "justification": "Seen.",
+        }
+    )
+
+
+def _early_claim(doc):
+    doc["assertions"].append(
+        {
+            "id": "assertion:early-claim",
+            "name": "The CVE is an instance of a weakness not in the model",
+            "subject": "vulnerability:cve-2026-30111",
+            "predicate": "instance_of",
+            "object": "weakness:cwe-999",
+            "assertion_status": "accepted",
+        }
+    )
+    doc["reviews"].append(
+        {**doc["reviews"][0], "id": "review:early-claim", "reviews": "assertion:early-claim"}
+    )
+
+
+@pytest.mark.parametrize(
+    "by_hand, changes, refusal",
+    [
+        (
+            _early_review,
+            {"assertions": [{**PATCH["assertions"][0], "id": "assertion:not-yet"}]},
+            "assertion:not-yet: review:early judges this id, which nothing in the model as it "
+            "is has, so nothing can be added under it, or that review would judge what it "
+            "never saw; give it another id (PROC-0002)",
+        ),
+        (
+            _early_claim,
+            {
+                "add": {
+                    **PATCH["add"],
+                    "weaknesses": [{"id": "weakness:cwe-999", "name": "A weakness"}],
+                }
+            },
+            "weakness:cwe-999: review:early-claim judged assertion:early-claim, which names "
+            "this id, though nothing in the model as it is has it, so nothing can be added "
+            "under it, or that review would stand for what it never saw; give it another id "
+            "(PROC-0002)",
+        ),
+    ],
+    ids=["assertion", "object"],
+)
+def test_an_id_a_review_names_gets_nothing_new(vectors, by_hand, changes, refusal):
+    # A review, or a judged assertion, that names an id nothing has fails the model checks,
+    # so only a hand edit leaves one; a proposal that added something under the id passed
+    # them, and the review came to judge what it never saw.
+    _by_hand(vectors, by_hand)
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        core.propose(patch(**changes))
+    assert not (vectors / "proposals").exists()
+
+
+@pytest.mark.parametrize(
+    "path, judged_by, threat",
+    [
+        (
+            "attack-path:imds-pivot",
+            "review:ai-triage judged assertion:ai-imds-pivot-realizes",
+            XXE,
+        ),
+        (
+            "attack-path:xxe-file-read",
+            "review:xxe-path judged assertion:xxe-path-realizes",
+            "threat-instance:imds-pivot",
+        ),
+    ],
+    ids=["changes-requested", "accepted"],
+)
+def test_a_reviewed_path_keeps_the_threat_it_realizes(vectors, path, judged_by, threat):
+    # Set on the XXE threat, the IMDS path a reviewer asked changes on was listed for its
+    # threat no longer, and its verdict showed on no route (the third review agent's
+    # finding). A path's realizes_threat says what the assertion a Review judged claims.
+    edit = {"collection": "attack_paths", "id": path, "set": {"realizes_threat": threat}}
+    refusal = (
+        f"{path}: {judged_by}, which names this attack path as it is, so the threat it "
+        "realizes cannot change; propose a new attack path with a new assertion instead"
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        core.propose(patch(edit=[edit]))
+    assert not (vectors / "proposals").exists()
+
+
+def test_values_are_the_same_whatever_their_order_or_keys():
+    # A list holding a mapping with keys of two types, or a date as a key, ended in a
+    # traceback (the third review agent's finding). Order says nothing in a list of
+    # identifiers, a mapping or a set; a list inside one keeps its order.
+    assert P._same([{"b": 1, "a": [2, 3]}, "x"], ["x", {"a": [2, 3], "b": 1}])
+    assert not P._same([{"a": [2, 3]}], [{"a": [3, 2]}])
+    assert P._same([{1: "a", "b": "c"}], [{"b": "c", 1: "a"}])
+    assert not P._same([{1: "a"}], [{"1": "a"}])
+    assert P._same([{date(2026, 1, 1): "a"}], [{date(2026, 1, 1): "a"}])
+    assert not P._same([{date(2026, 1, 1): "a"}], [{"2026-01-01": "a"}])
+    assert P._same([{"a", "b"}], [{"b", "a"}])
+    assert not P._same([1], [True]) and not P._same(["1"], [1])
+
+
+def _not_in_core(doc):
+    doc["mitigations"][0]["conformance_status"] = "conformant"  # by hand: CI refuses it
+
+
+def test_a_model_that_fails_its_checks_as_it_is_is_named(vectors):
+    # A proposal to a model that already failed the app's checks was refused as if the
+    # model it would make were at fault (the third review agent's finding), and so was a
+    # decision to accept one.
+    pid = core.propose(PATCH)["proposal"]["id"]
+    _by_hand(vectors, _not_in_core)
+    fails = f"the app would refuse {THREAT} (at mitigations[0].conformance_status)"
+    with pytest.raises(
+        ValueError,
+        match=re.escape(f"proposal refused: {THREAT} as it is fails its checks ({fails}")
+        + ".*"
+        + re.escape("; the sponsor fixes it first, then propose again"),
+    ):
+        core.propose(_extra(1))
+    before = (vectors / THREAT).read_bytes()
+    with pytest.raises(
+        A.AcceptError,
+        match=re.escape(f"{THREAT} does not hold together as it is ({fails}")
+        + ".*"
+        + re.escape("so no proposal can be accepted into it; nothing was written. Fix the model"),
+    ):
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    _untouched(vectors, THREAT, pid, before)
+
+
+def _odd_keys(record):
+    # by hand: identifiers that hold a mapping with keys of two types
+    record["edits"] = [
+        {
+            "collection": "components",
+            "id": "component:papermill-api",
+            "set": {"identifiers": [{1: "a", "b": "c"}]},
+        }
+    ]
+
+
+def test_a_pending_proposal_with_odd_keys_is_blamed_without_a_traceback(vectors):
+    # With such a proposal pending, each later proposal ended in a traceback (the third
+    # review agent's finding).
+    pid = core.propose(PATCH)["proposal"]["id"]
+    path = P.proposals_path(vectors / THREAT)
+    pending = yaml.safe_load(path.read_text())
+    _odd_keys(pending["proposals"][0])
+    path.write_text(yaml.safe_dump(pending, sort_keys=False), encoding="utf-8")
+    with pytest.raises(
+        ValueError, match=rf"the proposals already pending for {THREAT} break its checks"
+    ):
+        core.propose(_extra(1))
+    assert [p["id"] for p in P.load_proposals(vectors / THREAT)] == [pid]
+
+
+def _claim(record):
+    record["edits"] = [
+        {
+            "collection": "assertions",
+            "id": "assertion:vuln-propagation",
+            "set": {"object": "component:render-worker"},
+        }
+    ]
+
+
+def _judged(record):
+    record["edits"] = [
+        {
+            "collection": "assertions",
+            "id": "assertion:vuln-propagation",
+            "set": {"name": "The CVE does NOT propagate to the service"},
+        }
+    ]
+
+
+def _forged_review(record):
+    record["edits"] = [
+        {
+            "collection": "assertions",
+            "id": "assertion:ai-imds-pivot-realizes",
+            "set": {"assertion_status": "accepted"},
+        }
+    ]
+    record["objects"]["reviews"] = [
+        {
+            "id": "review:forged",
+            "name": "Review in another person's name",
+            "reviews": "assertion:ai-imds-pivot-realizes",
+            "reviewer": "party:sec-reviewer",
+            "review_status": "accepted",
+            "justification": "Never written by them.",
+        }
+    ]
+
+
+def _unknown_proposer(record):
+    record["proposed_by"] = "party:nobody"
+
+
+def _identity(record):
+    record["edits"] = [
+        {
+            "collection": "vulnerabilities",
+            "id": "vulnerability:cve-2026-30111",
+            "set": {"catalog_ref": "CVE-2026-39999"},
+        }
+    ]
+
+
+def _into_path(record):
+    record["objects"]["attack_steps"] = [{**PHISH, "precedes": [XXE_STEPS[0]]}]
+
+
+def _set_and_unset(record):
+    record["edits"] = [
+        {
+            "collection": "vulnerabilities",
+            "id": "vulnerability:cve-2026-30111",
+            "set": {"catalog_ref": "CVE-2026-30111"},
+            "unset": ["catalog_ref"],
+        }
+    ]
+
+
+def _readded(record):
+    # taken away and added again, as another CVE: accept adds first, then takes away the
+    # first of the two
+    record["removals"] = [{"collection": "vulnerabilities", "id": "vulnerability:cve-2026-30111"}]
+    record["objects"]["vulnerabilities"] = [
+        {
+            "id": "vulnerability:cve-2026-30111",
+            "name": "Another CVE",
+            "catalog_ref": "CVE-2026-39999",
+        }
+    ]
+
+
+def _component_proposer(record):
+    record["proposed_by"] = "component:render-worker"
+
+
+def _reviewer_kind(record):
+    record["edits"] = [_party("party:sec-reviewer", party_kind="organization")]
+
+
+def _retarget(record):
+    record["edits"] = [
+        {
+            "collection": "attack_paths",
+            "id": "attack-path:imds-pivot",
+            "set": {"realizes_threat": XXE},
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "hand_edit, problem",
+    [
+        (_claim, r"subject, predicate and object cannot change \(here: object\)"),
+        (_judged, "review:vuln-prop judged this assertion as it is"),
+        (
+            _forged_review,
+            r"add\.reviews: not a collection a proposal may add to(.|\n)*"
+            r"'assertion_status' records a decision",
+        ),
+        (_unknown_proposer, "proposed_by party:nobody: not a Party in the model or the proposal"),
+        (_identity, r"what says which one it is cannot change \(here: catalog_ref\)"),
+        (_into_path, re.escape(JUDGED_PATH + ANOTHER_ROUTE) + ".*" + PHISH["id"]),
+        (_set_and_unset, r"a slot cannot be both set and unset \(here: catalog_ref\)"),
+        (_readded, "vulnerability:cve-2026-30111: id already exists"),
+        (
+            _component_proposer,
+            "proposed_by component:render-worker: not a Party in the model or the proposal",
+        ),
+        (_reviewer_kind, "party:sec-reviewer: review:vuln-prop names it as the reviewer"),
+        (_retarget, "attack-path:imds-pivot: .* so the threat it realizes cannot change"),
+        (_odd_keys, r"what says which one it is cannot change \(here: identifiers\)"),
+    ],
+    ids=[
+        "claim",
+        "judged",
+        "forged-review",
+        "unknown-proposer",
+        "identity",
+        "into-path",
+        "set-and-unset",
+        "readded",
+        "component-proposer",
+        "reviewer-kind",
+        "retarget",
+        "odd-keys",
+    ],
+)
+def test_a_proposal_that_breaks_the_rules_is_never_accepted(vectors, hand_edit, problem):
+    # The rules were checked only by `tmodel propose`: a record an older engine wrote, or one
+    # changed by hand since, was accepted as it was (the review of kriishnaa-18's fixes).
+    pid = core.propose(PATCH)["proposal"]["id"]
+    path = P.proposals_path(vectors / THREAT)
+    pending = yaml.safe_load(path.read_text())
+    hand_edit(pending["proposals"][0])  # by hand, or by an older engine
+    path.write_text(yaml.safe_dump(pending, sort_keys=False), encoding="utf-8")
+    before = (vectors / THREAT).read_bytes()
+    with pytest.raises(A.AcceptError, match=r"breaks a rule `tmodel propose` checks") as exc:
+        decide(vectors, THREAT, pid, declare_sponsor="nymble")
+    assert re.search(problem, str(exc.value)), str(exc.value)
+    assert str(exc.value).endswith("Reject it instead; nothing was changed")
+    _untouched(vectors, THREAT, pid, before)
+    out = decide(
+        vectors,
+        THREAT,
+        pid,
+        verdict="rejected",
+        justification="Breaks the rules.",
+        declare_sponsor="nymble",
+    )
+    assert out["verdict"] == "rejected" and P.load_proposals(vectors / THREAT) == []
+
+
+def test_proposals_already_pending_that_break_the_checks_are_blamed(vectors):
+    # A proposal that builds on another (its assertion is asserted by the Party the other
+    # adds), left pending once the other is rejected: each new proposal was refused as if
+    # it were the one at fault (the review of kriishnaa-18's fixes).
+    first = core.propose(PATCH)["proposal"]["id"]
+    builds_on = patch(
+        add={
+            "mitigations": [
+                {
+                    "id": "mitigation:log-parser-errors",
+                    "name": "Log XML parser errors",
+                    "description": "Keep the parser's errors for review.",
+                    "mitigation_status": "planned",
+                }
+            ]
+        },
+        edit=[],
+        assertions=[
+            {
+                "id": "assertion:logging-mitigates-xxe",
+                "name": "Logging the parser's errors mitigates the XXE threat",
+                "subject": "mitigation:log-parser-errors",
+                "predicate": "mitigates",
+                "object": "threat-instance:xxe-file-read",
+                "confidence": "low",
+            }
+        ],
+        rationale="Builds on the first: the Party it adds asserts this.",
+    )
+    second = core.propose(builds_on)["proposal"]["id"]
+    decide(
+        vectors, THREAT, first, verdict="rejected", justification="No.", declare_sponsor="nymble"
+    )
+    pending = P.proposals_path(vectors / THREAT).read_bytes()
+    with pytest.raises(
+        ValueError,
+        match=rf"the proposals already pending for {THREAT} break its checks "
+        r"\(.*party:example-agent.*\); the sponsor decides those first",
+    ):
+        core.propose(_extra(1))
+    assert P.proposals_path(vectors / THREAT).read_bytes() == pending
+    assert [p["id"] for p in P.load_proposals(vectors / THREAT)] == [second]
+
+
+CORE = "mvp-02-automotive-ecu.yaml"
+GOVERNED = {
+    "collection": "requirements",
+    "id": "requirement:iso21434-rq-09-09",
+    "set": {"conformance_status": "conformant"},
+}
+
+
+def _on_core(edit):
+    return patch(target=CORE, add={"parties": PATCH["add"]["parties"]}, edit=[edit], assertions=[])
+
+
+def test_a_core_model_never_takes_a_slot_ci_refuses_there(vectors):
+    # CI's check of mvp- models (DL-0021's check-edges.py) refuses conformance_status, a
+    # DEC-001b slot, which neither the graph nor the app's schema refuses.
+    refused = rf"CI would refuse {CORE} as it would then be: requirement:iso21434-rq-09-09 sets "
+    with pytest.raises(ValueError, match=refused + "conformance_status"):
+        core.propose(_on_core(GOVERNED))
+    assert not (vectors / "proposals").exists()
+    clarify = {**GOVERNED, "set": {"text_origin": "paraphrase"}}
+    pid = core.propose(_on_core(clarify))["proposal"]["id"]
+    path = P.proposals_path(vectors / CORE)
+    pending = yaml.safe_load(path.read_text())
+    pending["proposals"][0]["edits"] = [GOVERNED]  # by hand, or by an older engine
+    path.write_text(yaml.safe_dump(pending, sort_keys=False), encoding="utf-8")
+    before = (vectors / CORE).read_bytes()
+    with pytest.raises(ValueError, match=refused + "conformance_status"):
+        decide(vectors, CORE, pid, declare_sponsor="nymble")
+    _untouched(vectors, CORE, pid, before)
+
+
+def test_the_slots_a_core_model_may_not_set_are_the_ones_ci_refuses():
+    script = ROOT / "design-log" / "0021-mvp-core-attack-path-vectors" / "check-edges.py"
+    [governed] = [
+        node.value
+        for node in ast.parse(script.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "GOVERNED_SLOTS" for t in node.targets)
+    ]
+    assert ast.literal_eval(governed) == set(P.GOVERNED_SLOTS)
+
+
+@pytest.mark.skipif(NO_FLOCK, reason="no flock: on Windows, run one at a time")
+def test_a_forced_import_waits_for_a_proposal_or_decision_on_its_folder(vectors, monkeypatch):
+    # A re-import over a model while the sponsor decided on it: both reported success, and
+    # the decision's file replaced the import's (the review of kriishnaa-18's fixes).
+    import fcntl
+
+    name = _imported_by_tmodel(vectors)
+    before = (vectors / name).read_bytes()
+    monkeypatch.setattr(P, "LOCK_TIMEOUT_S", 0.2)
+    other = os.open(vectors, os.O_RDONLY)  # a `tmodel accept` deciding on a model there
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        with pytest.raises(import_sbom.SbomImportError, match=r"did not end within 0\.2 seconds"):
+            import_sbom.run(
+                FIXTURES / "sbom-import" / "alpine-3.24.2.cdx.json",
+                platform="linux/arm64/v8",
+                output=vectors / name,
+                force=True,
+            )
+    finally:
+        os.close(other)
+    assert (vectors / name).read_bytes() == before
+    assert sorted(p.name for p in vectors.iterdir() if p.name.startswith(".")) == []
+
+
+def _imported_by_tmodel(vectors, name="im-03-alpine.yaml"):
+    """What `tmodel import-sbom` makes of the alpine SBOM and its scan: no attack paths."""
+    sbom = FIXTURES / "sbom-import"
+    import_sbom.run(
+        sbom / "alpine-3.24.2.cdx.json",
+        scan=sbom / "alpine-3.24.2.grype.json",
+        platform="linux/arm64/v8",
+        output=vectors / name,
+    )
+    return name
+
+
+def test_an_imported_model_is_checked_against_the_container_ci_uses(vectors, tmp_path):
+    # ExampleModelProposed, as .github/workflows/schema.yml checks im- models, never a
+    # wider container that would also take environments.
+    name = _imported_by_tmodel(vectors)
+    doc = yaml.safe_load((vectors / name).read_text())
+    assert not doc.get("attack_paths")
+    clarified = {
+        "collection": "components",
+        "id": doc["components"][0]["id"],
+        "set": {"description": "Clarified."},
+    }
+    pid = core.propose(
+        patch(
+            target=name, add={"parties": PATCH["add"]["parties"]}, assertions=[], edit=[clarified]
+        )
+    )["proposal"]["id"]
+    assert decide(vectors, name, pid, declare_sponsor="nymble")["model_changed"]
+    app = model_workspace.ProjectWorkspace(schema_check=False)
+    assert app.create_project(tmp_path / "Alpine", source_file=name)["container"] == (
+        "ExampleModelProposed"
+    )
+    lab = {"id": "environment:lab", "name": "Lab"}
+    with pytest.raises(
+        ValueError,
+        match=rf"the app would refuse {name} as it would then be \(at environments\): "
+        r"ExampleModelProposed has no collection with this name",
+    ):
+        core.propose(patch(target=name, add={"environments": [lab]}, assertions=[], edit=[]))
+    assert [p["id"] for p in P.load_proposals(vectors / name)] == []
 
 
 GUI_FIXTURE = ROOT / "apps" / "desktop" / "src" / "fixtures" / "proposals-mvp-01.json"

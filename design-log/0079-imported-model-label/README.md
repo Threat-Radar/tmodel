@@ -4,7 +4,7 @@ id: DL-0079
 title: "Imported models: their own kind and label, by the im- prefix (#281)"
 type: process
 status: draft
-version: "0.5.0"
+version: "0.6.0"
 date: "2026-11-27"
 updated: "2026-12-03"
 record: DL-0079
@@ -318,6 +318,248 @@ power cut, or a second Ctrl-C while files are put back leaves them out of step. 
 copies stay beside them, and the next decision or proposal refuses to start until each
 is dealt with as its refusal says.
 
+## kriishnaa-18's fifth review, of `d883408` (2026-12-03)
+
+kriishnaa-18 found the YAML and rollback fixes resolved, the branch merging cleanly with
+main, and imported models opening in the macOS app and starting projects, and four
+problems left. All four are fixed:
+
+1. **P1, decisions at once.** Two `tmodel accept` runs at once could both report success
+   while one's accepted change and its decision log entry were lost: each wrote what it
+   had read before the other wrote. Now `tmodel propose` and `tmodel accept` take an
+   exclusive lock on the model's folder (`flock`, `model_lock`) from their first read of
+   the model, its proposals or its decision log to their last write, so they run one at
+   a time. One that waits more than 10 seconds for another refuses and changes nothing.
+2. **P1, schema validation.** `tmodel accept` could write a model the app then refused
+   to open (a field no container has, say). Now `tmodel propose`, and `tmodel accept`
+   under either verdict whenever it changes the model's text, also make the app's checks
+   before anything is written (`check_schema`, through the workspace's own
+   `validate_example`): the schema of the container CI checks the model's family against
+   (ExampleModelProposed for `pv-` and `im-`, ExampleModelCore for `mvp-`, ExampleModel for
+   `tv-`), the graph and the risk calculation.
+3. **P2, review integrity.** An edit could change what a reviewed assertion claims, and
+   its acceptance then stood for a relationship nobody reviewed. Now a proposal may not
+   set or unset an assertion's subject, predicate or object: a changed relationship is a
+   new assertion, which the sponsor reviews afresh.
+4. **P2, workspace coverage.** With an `im-` model in `spec/vectors`, two tests failed:
+   their lists of model families had no `im-`. And the app gave an `im-` model the first
+   container that fit it, so one with a collection ExampleModelProposed lacks opened as
+   ExampleModel, which CI would refuse. Now `im-` models are ExampleModelProposed's family
+   in the app (`FAMILY_CONTAINERS`) and in both tests, and the test that starts a project
+   from every example changes a description where a model has no attack paths to rate.
+
+One review agent then read the whole module for siblings of these four, with the real
+CLI, two processes at once and hand-edited proposals files. What it found is fixed here:
+
+- **`tmodel accept` never checked the rules again.** They were checked only when a
+  proposal was made, so a proposal an older engine wrote, or one changed by hand since,
+  was accepted as it was: an edit to a reviewed assertion's object, or one that set an
+  assertion `accepted` and added a Review in another person's name. Now `tmodel accept`
+  checks a proposal against every rule `tmodel propose` checks, on the model as it is
+  then, before it accepts it (`check_record`), and refuses one that breaks any, saying to
+  reject it instead. A rejection still goes through, so such a proposal can be cleared.
+- **A reviewed assertion's other fields could change.** Its name, description, confidence
+  or `asserted_by` could be edited (its name to "The CVE does NOT propagate to the
+  service", say) while its Review still said accepted. Now an assertion a Review judges
+  cannot change at all: as PROC-0002 says, a changed claim is a new assertion, which the
+  sponsor reviews afresh, and the old one stays as the record. An assertion no Review
+  judges can still be edited, except for its subject, predicate and object.
+- **A forced import did not wait for them.** `tmodel import-sbom --force` over a model the
+  sponsor was deciding on reported success, and then the decision's write replaced the
+  imported model. Now a forced import takes the same lock.
+- **A decision could write a core model CI refuses.** CI checks `mvp-` models with
+  DL-0021's `check-edges.py`, which refuses `conformance_status` there (a DEC-001b slot);
+  neither the graph nor the schema refused it. Now `tmodel propose` and `tmodel accept`
+  refuse it too, and a test keeps their list of such slots the same as the script's.
+- **A pending proposal that broke the checks was blamed on the next one.** One left
+  pending when the proposal it built on was rejected (its assertion asserted by a Party
+  only that one added), or one an older engine let through, made every new proposal fail
+  with an error that blamed the new one. Now the error says that the proposals already
+  pending break the model's checks and that the sponsor decides those first.
+- **Wording.** The refusal of an edit to an assertion's relationship said to remove the
+  assertion and propose a new one, but a reviewed assertion cannot be removed (its Review
+  names it): it now says to propose a new assertion, once for all the fields named. A
+  rejection on a model that already fails the app's checks no longer says "as it would
+  then be". `tmodel accept`'s docstring names the error an accepted proposal that fails
+  the checks raises, and MODEL_WORKSPACE.md names the `im-` family.
+- **Windows.** Without `fcntl` the lock does nothing, so the two tests of runs at once
+  are skipped there, and the lock's docstring says to run one at a time. No Windows
+  installer is provided (README.md).
+
+The agent also found three problems older than this pull request. Two are left as they
+were: `tmodel propose` ends in a traceback for an unquoted date in a patch, and
+`--declare-sponsor` adds a second sponsor to a model that has one. The third, a traceback
+for a mapping in `unset`, is gone with the shape checks below.
+
+The first draft of this section left two more of the agent's findings open, as limits. On
+@Clovier's word they are closed too, by three rules (a second review agent, below, showed
+the third was needed):
+
+- **What a reviewed claim names could change under it.** An edit to the `catalog_ref` of
+  the vulnerability a reviewed assertion names made it another CVE, and the Review stayed.
+  Now an object a judged assertion names, as its subject or object, keeps what says which
+  thing it is (`IDENTITY_SLOTS`, from the schema's own descriptions of them): its id in an
+  outside catalog (`catalog_ref`: a CVE, CWE or CAPEC), a vulnerability's other ids
+  (`alias_ids`), a product's or component's instance identity (`identifiers`, ADR-0002)
+  and `version`, and the library record a requirement comes from (`source_ref`,
+  ADR-0012). The same value set again, or a list in another order, is still allowed.
+  Taking such an object away leaves the assertion naming nothing, which the model checks
+  already refuse.
+- **A reviewed attack path could change under its Review.** An edit to its `steps` kept
+  the Review for a path nobody reviewed. Now a path a judged assertion names keeps the
+  steps it lists (the list's order may change: as the schema says, a path's order is its
+  steps' `precedes`) and the threat it realizes (its `realizes_threat`, which says what
+  the judged assertion claims; a third review agent, below, showed it was needed).
+- **A Review could come to stand for another route.** The app finds a threat's routes
+  backwards from its paths' last steps, through every step that precedes, listed or not,
+  and shows each with the review of the listed path it shares most steps with, the first
+  in the file on a tie (`engine/paths.py`). So a step put before a reviewed path's steps,
+  or before a step its routes pass through, a `precedes` or a `gate` changed, or another
+  path for the threat taken away or set on another threat, could each make a route nobody
+  reviewed show the review. Now no route the app lists comes to show a Review's verdict
+  it did not show before, nor another verdict: the routes of the model as it is and of
+  the model the proposal would make are found as the app finds them and compared, each
+  as its path, its steps, the `precedes` among them and the verdict it shows. A route can
+  still lose the review it shows: a new attack path that lists more of its steps than the
+  reviewed path takes it, with that path's review (none yet), so a reviewed route is
+  extended with a new path and a new assertion, which the sponsor reviews afresh. When
+  the model as it is has routes the app cannot list (a cycle in `precedes` on a threat's
+  routes, which the app's checks refuse, so only a hand edit leaves one), a proposal that
+  would list them with a verdict is refused until the sponsor fixes the model, as there is
+  nothing to compare it with.
+
+The rules compare the model as it is with the model the proposal would make, folded in as
+`tmodel accept` folds it, so no way of writing a change gets around them. `tmodel propose`
+checks them on the model with and without the proposals already pending, and `tmodel
+accept` again on the model as it is then.
+
+A second review agent read the first draft of these rules, with patches and proposals
+changed by hand, and found ways around them and refusals with no reason. All are fixed,
+above or here:
+
+- The first draft read each edit, not the model it made. A slot both set and unset passed
+  with the value set, while `tmodel accept` takes the slot away last, so a CVE could lose
+  its `catalog_ref` under its Reviews; and a proposal changed by hand could take a CVE
+  away and add it again as another (`tmodel accept` adds first). Now a slot cannot be both
+  set and unset, and `tmodel accept` checks ids as `tmodel propose` does: an id already
+  there or given twice, an object that is not there, one changed twice.
+- It checked only what precedes a reviewed path's listed steps, and their gates, but
+  routes pass through steps a path does not list: in `mvp-03`,
+  `attack-path:cross-subsystem-chain` lists the fleet API call and the chain into the
+  vehicle, while the routes for its threat start at the forged JWTs before them and show
+  its review, so a step put before a forged JWT went through. Nor did it see a path that
+  had taken a route from a reviewed one taken away. The route rule replaces that check.
+- It refused changes that change no route and no identity: a `gate` on a step with one
+  step before it, `identifiers` listed in another order, and a new path that lists a step
+  before a reviewed path's steps, which its own refusal advised.
+- `proposed_by` could be any id in the model, a component's say. It must now be a Party,
+  in the model or added by the proposal, in `tmodel accept` too.
+- A party or a view that is not a mapping, an id that is a list, or an `unset` that lists
+  a list or a mapping, ended in a traceback, and an `unset` that lists a number was
+  written. Each is now refused, as is an added object's id, or an assertion's id,
+  subject, predicate or object, that is not a string.
+- A proposal that builds on a pending one met the route rule only at `tmodel accept`:
+  without the steps the pending one adds, the model it would make has no attack graph. It
+  is now checked on the model with those pending too.
+
+A third review agent read the rules as they stood then, ran each case through `tmodel
+propose` and `tmodel accept` (the first through the CLI too), and found:
+
+- **A reviewer could change kind.** The app counts a review as a person's by its
+  reviewer's `party_kind` (an assertion's and a route's verdict in `engine/review.py`, the
+  release gate's in `engine/tara_gate.py`), and a proposal could edit any Party: with a
+  second person's rejection on the XXE path, that person made an organization turned the
+  route from rejected to reviewed and accepted. Now a Party a Review names as its reviewer
+  stays, as the kind of Party it is: it cannot be taken away (the model checks refused
+  that already, in other words), made another kind, or added under the id when no Party
+  had it. The routes are compared with the verdict each shows too, so a verdict changed
+  some other way is refused as well.
+- **An id a Review names could take something new.** A Review, or a judged assertion,
+  that names an id nothing has fails the model checks, but after such a hand edit a
+  proposal that added something under the id passed them, and the review came to judge
+  what it never saw. Now nothing can be added under such an id.
+- **A reviewed path could be set on another threat.** Set on the XXE threat, the IMDS
+  path a reviewer asked changes on was listed for its own threat no longer, so its
+  `changes_requested` showed on no route. Now a reviewed path keeps its `realizes_threat`
+  (above).
+- **A traceback the rules brought.** `identifiers` that hold a mapping with keys of two
+  types, or a date as a key, ended the comparison in a traceback, in `tmodel accept` and
+  in each later `tmodel propose` while such a proposal was pending. Such values are now
+  compared without one.
+- **A refusal that blamed the proposal.** A proposal to a model that already failed the
+  app's checks was refused as if the model it would make were at fault. It now says the
+  model as it is fails them and the sponsor fixes it first, and so does `tmodel accept`
+  (found with it).
+- **Words that said more than the code did.** That a route keeps the review it shows
+  (a new path that lists more of its steps takes it, as above), that the app's checks
+  refuse any change that makes a cycle (they refuse one on a threat's routes; a cycle no
+  threat's routes reach is accepted by them, older than this pull request), and that a
+  route a new path lists takes its review (only when the new path lists more of it than
+  the reviewed one; on a tie, the path first in the file keeps it). The words above now
+  say what the code does.
+
+Left as limits:
+
+- A Review still stands when the words of what it names change, or its other links: a
+  step's description, say, a threat's target or violated property, or the name of a
+  Party (the second agent renamed `mvp-18`'s chip vendor under an accepted
+  `manufactured_by` Review). The schema gives none of those as what says which thing it
+  is, and refining them is how a model is built; the sponsor sees each such edit in the
+  proposal they decide.
+- A route can lose the review it shows, as above. Taking the new path away again would
+  give the route back to the reviewed path's review, which is refused: the rule cannot
+  tell that route from one the review never stood for. The sponsor does it.
+- Without `fcntl` (Windows) proposals and decisions are not serialized (above); on a
+  volume that cannot lock a folder, both refuse.
+- Older than this pull request (the same on `d883408`), found by the third agent and not
+  changed here: a proposals file changed by hand into other shapes (`objects` as a list,
+  an edit with no id, and others) still ends `tmodel propose` in a traceback, and a record
+  that is not a mapping ends `tmodel accept` in one; a mapping with keys of two types in a
+  patch ends `tmodel propose` in one, as an unquoted date does; and of two pending
+  proposals with the same id, `tmodel accept` applies the first, takes both out of the
+  proposals file and logs one decision.
+
+How it was checked: each of the 13 test cases added for kriishnaa-18's four findings
+fails on `d883408`, run in a copy of it: a proposal and a decision lost when two ran at
+once; no refusal for a proposal or a decision the app would refuse, nor for an edit to a
+reviewed assertion's subject, predicate or object (the edit that unsets its object was
+refused there, for another reason); an `im-` model given `environments`, and one opened
+as ExampleModel; and a rejection that added the sponsor's Party to a model the app would
+refuse. The two that wait too long fail because `d883408` has no lock, and, run without
+that check, because nothing waited. Of the 13 added for the agent's findings, 12 fail on
+`d883408`: each of four proposals broken by hand accepted as it was, each of four edits
+to a reviewed assertion's other fields made, the new proposal blamed, `conformance_status`
+taken, the forced import not waiting (run without the check that `d883408` has no lock),
+and the check of CI's list, since `d883408` has none; the thirteenth, an assertion no
+Review judges edited, passes there, as it should. Each part of the second round's fixes
+was also broken on purpose in a copy, one at a time (nine parts, the wording included),
+and each break failed the tests written for it. Of the 36 test cases added for the
+rules that closed the two limits, 34 fail on `d883408` and on the first draft of this
+section, run in a copy of each. The two that pass there should: a CWE a judged assertion
+names taken away, which the model checks refuse, and the edits that stay allowed (a step's
+words, a step after the path's last one, the steps listed in another order, a `gate` on a
+step with one step before it, a restated `catalog_ref`, a named component's
+`identifiers` in another order, and those of a component no judged assertion names). On
+the first draft of the rules, 25 fail: 12 on the ways around them and the tracebacks
+(each change taken, written or ending in a traceback), three on its refusals with no
+reason, eight it refused too but in other words (the refusals now name the route), and
+two that call the new comparison directly. Of the 16 test cases added for the third
+agent's findings, 15 fail on the draft it read, run in a copy: the change taken, a
+traceback, or the old words (a reviewer taken away was refused there already, by the
+model checks, in other words); the sixteenth, a route that loses its verdict and a threat
+that loses its routes, passes there, as it should. All 16 fail on `d883408`, which has
+none of these rules. Each of 35 parts of the rules (the first draft's 22, four of them
+rewritten for the code as it is now, and 13 new) was broken on purpose in a copy, one at
+a time, and each break failed a test. The third agent's own cases, run again on the
+rules as they are now: each of its findings is refused, without a traceback, and what it
+found allowed (a realistic proposal of each kind, the advice a refusal gives, an SDL
+model's, an imported model's) still is. Main's AI path flow
+(`to_patch`, with answers built from each model's own components and weaknesses) still
+passes `tmodel propose` on all ten example threat models, six of them with Reviews. The
+engine suite also passes with an `im-` model `tmodel import-sbom` made in `spec/vectors`,
+and merged with main and with #309; and `ruff check`, `ruff format --check` (0.17.6),
+`bin/validate-archdoc` and `git diff --check` pass.
+
 ## What a human accepted
 
 - @Clovier, 2026-11-27: chose the `im-` prefix ("im- prefix (Recommended)", over `sbom-` and over
@@ -332,3 +574,8 @@ is dealt with as its refusal says.
   until the pull request review accepts it.
 - @Clovier, 2026-12-03: "fix 293", after kriishnaa-18's fourth review. Claude Code's draft
   until the pull request review accepts it.
+- @Clovier, 2026-12-03: "fix 309, After fix 293", after kriishnaa-18's fifth review.
+  Claude Code's draft until the pull request review accepts it.
+- @Clovier, 2026-12-03: "fix 293", choosing to close the two limits the first draft of the
+  fifth review's section left open. Claude Code's draft until the pull request review
+  accepts it.

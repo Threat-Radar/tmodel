@@ -100,6 +100,9 @@ FAMILY_CONTAINERS = (
     ("mvp-", "ExampleModelCore"),
     ("tv-", "ExampleModel"),
     ("pv-", "ExampleModelProposed"),
+    # A model `tmodel import-sbom` made (#281), which may have no attack paths: CI checks
+    # it against the proposed container (kriishnaa-18's review of d883408).
+    ("im-", "ExampleModelProposed"),
     ("sdl-", "ExampleModelSdl"),
 )
 # Any other file gets the first of these that holds its collections. ExampleModelProposed
@@ -211,6 +214,14 @@ class ProjectWorkspace:
         """
         plain = _plain_document(document)
         self._checked(plain, self._fitting_container(plain))
+
+    def validate_example(self, file_name: str, document: Mapping[str, Any]) -> None:
+        """Every check a project started from example `file_name` makes of `document`:
+        against its family's container (FAMILY_CONTAINERS), else the first fitting one.
+        `tmodel propose` and `tmodel accept` check a model so before writing (kriishnaa-18's
+        review of d883408). Raises validation_error."""
+        plain = _plain_document(document)
+        self._checked(plain, _family_container(file_name) or self._fitting_container(plain))
 
     def commit(self, model_id: str, expected_revision: str, document: Mapping[str, Any]) -> str:
         """`save_version` with no description or summary; #289 may pass them later."""

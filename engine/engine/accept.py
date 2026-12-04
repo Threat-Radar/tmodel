@@ -290,7 +290,8 @@ def decide(
     declare_sponsor: str | None = None,
     check_branch: bool = True,
 ) -> dict[str, Any]:
-    """Record the sponsor's decision on one pending proposal. Raises AcceptError."""
+    """Record the sponsor's decision on one pending proposal. Raises AcceptError, or
+    ProposalError when the model with the proposal accepted would fail its checks."""
     if verdict not in VERDICTS:
         raise AcceptError(f"verdict must be one of {', '.join(VERDICTS)}")
     if not justification.strip():
@@ -301,6 +302,32 @@ def decide(
             raise AcceptError(
                 f"on branch {branch}: decide in a branch and open a pull request (PROC-0002)"
             )
+    # From the first read to the last write, one proposal or decision at a time on the
+    # folder (kriishnaa-18's review of d883408: two at once could both report success).
+    with P.model_lock(model, AcceptError):
+        return _decide(
+            model,
+            proposal_id,
+            verdict=verdict,
+            reviewer=reviewer,
+            justification=justification,
+            xwalk=xwalk,
+            today=today,
+            declare_sponsor=declare_sponsor,
+        )
+
+
+def _decide(
+    model: Path,
+    proposal_id: str,
+    *,
+    verdict: str,
+    reviewer: str,
+    justification: str,
+    xwalk: Mapping[str, Any],
+    today: date | None,
+    declare_sponsor: str | None,
+) -> dict[str, Any]:
     try:  # whichever files this decision writes (the review of #293's fixes)
         left = P.unfinished_decision(model)
         advice = P.what_to_do(model, *left) if left else None
@@ -322,6 +349,17 @@ def decide(
     record = next((p for p in pending if p.get("id") == proposal_id), None)
     if record is None:
         raise AcceptError(f"{proposal_id}: not a pending proposal for {model.name}")
+    if verdict == "accepted":
+        # The rules `tmodel propose` checked, again: an older engine may have written the
+        # record, or a person changed it by hand (the review of kriishnaa-18's fixes).
+        try:
+            P.check_record(record, doc, model)
+        except P.ProposalError as exc:
+            detail = str(exc).removeprefix("proposal refused:").strip()
+            raise AcceptError(
+                f"{proposal_id} breaks a rule `tmodel propose` checks, so it cannot be "
+                f"accepted:\n  {detail}\nReject it instead; nothing was changed"
+            ) from exc
 
     parties = {p["id"]: p for p in doc.get("parties") or [] if isinstance(p, dict)}
     new_parties = []
@@ -385,11 +423,29 @@ def decide(
         _reads_back(new_text, expected, model.name)
         try:
             P.validate(expected, P.model_kind(model), xwalk)
+            # And the app's checks: the schema of the model's family container, so the
+            # app can still start a project from it (kriishnaa-18's review of d883408).
+            # A rejection adds at most the sponsor's Party: the model is what fails.
+            P.check_schema(
+                expected, model, state=" as it would then be" if verdict == "accepted" else ""
+            )
         except P.ProposalError as exc:
             if verdict == "accepted":
+                try:  # is it the proposal, or the model as it is?
+                    P.validate(doc, P.model_kind(model), xwalk)
+                    P.check_schema(doc, model, state="")
+                except P.ProposalError as before:
+                    detail = str(before).split("would not hold together: ", 1)[-1]
+                    detail = detail.removeprefix("proposal refused: ")
+                    raise AcceptError(
+                        f"{model.name} does not hold together as it is ({detail}), so no "
+                        "proposal can be accepted into it; nothing was written. Fix the model "
+                        "first."
+                    ) from before
                 raise
             # Only the sponsor's Party was added: the model itself is what fails.
             detail = str(exc).split("would not hold together: ", 1)[-1]
+            detail = detail.removeprefix("proposal refused: ")
             raise AcceptError(
                 f"{model.name} does not hold together ({detail}), so the sponsor's Party "
                 "cannot be added to it; nothing was written. Fix the model first."

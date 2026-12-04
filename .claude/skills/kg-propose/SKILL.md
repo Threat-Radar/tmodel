@@ -44,6 +44,12 @@ For SDL content (practices, evidence, requirement sources), also read `.claude/s
      a note.
    - An id never changes; to rename an id, remove the object and add a new one. Reviews cannot
      be added, edited or removed.
+   - What a Review judged stays as it was judged (PROC-0002): the assertion itself, its
+     reviewer (a Party, and its `party_kind`), what says which thing an object it names is
+     (`catalog_ref`, `alias_ids`, `identifiers`, `version`, `source_ref`), and the steps and
+     `realizes_threat` of a reviewed attack path. No route the app shows comes to show a
+     review it did not show, or another verdict. To change one, propose a new object or
+     attack path with a new assertion, which the sponsor reviews afresh.
 4. **Check, then write.** `tmodel propose patch.yaml --dry-run`, then `tmodel propose patch.yaml`.
    A refusal lists every problem and writes nothing. Common causes are an existing id, a dangling
    reference, a pending change to the same object, a decision key, or a view query that

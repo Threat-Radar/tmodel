@@ -42,16 +42,24 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+try:
+    import fcntl
+except ImportError:  # Windows: there, run one `tmodel propose` or `tmodel accept` at a time
+    fcntl = None
+
 from engine import sdl
 from engine.graph import AttackGraph, GraphError
 from engine.model_graph import COLLECTION_DOMAIN_TYPES, RELATIONSHIP_SLOTS, project_model_graph
+from engine.paths import enumerate_paths
 
 PATCH_SCHEMA = "tmodel.patch/v1"
 PATCH_SCHEMAS = ("tmodel.patch/v0", PATCH_SCHEMA)
@@ -108,6 +116,20 @@ PATCH_KEYS = frozenset(
 
 
 NOT_CHANGEABLE = "is not a collection a proposal may change"
+# What an Assertion claims: an edit may not change it, so a Review of the claim never
+# comes to stand for another one (kriishnaa-18's review of d883408).
+RELATIONSHIP = ("subject", "predicate", "object")
+# What says which thing an object is, as the schema describes each slot: its id in an
+# outside catalog (`catalog_ref`: a CVE, CWE or CAPEC), the same vulnerability's other ids
+# (`alias_ids`), a product's or component's instance identity (`identifiers`, ADR-0002) and
+# `version`, and the library record a requirement comes from (`source_ref`, ADR-0012, with
+# `version` pinning its edition). An object a judged Assertion names keeps them.
+IDENTITY_SLOTS = ("catalog_ref", "alias_ids", "identifiers", "version", "source_ref")
+LOCK_TIMEOUT_S = 10.0  # how long a proposal or decision waits for another on the folder
+# DEC-001b slots a core model (mvp-) may not set: CI refuses them there (schema.yml runs
+# design-log/0021-mvp-core-attack-path-vectors/check-edges.py on spec/vectors/mvp-*).
+CORE_PREFIX = "mvp-"
+GOVERNED_SLOTS = frozenset({"conformance_status"})
 
 
 class ProposalError(ValueError):
@@ -175,6 +197,81 @@ def what_to_do(model: Path, path: Path, left: Path) -> str:
         f"the decision, delete the copy; if not, rename the copy to {path.name}, replacing "
         "that file"
     )
+
+
+@contextmanager
+def model_lock(model: Path, error: type[ValueError] = ProposalError) -> Iterator[None]:
+    """One `tmodel propose`, `tmodel accept` or `tmodel import-sbom --force` at a time on
+    the models in `model`'s folder: an exclusive flock on the folder, which each holds
+    from its first read of a model, its proposals or its decision log to its last write.
+    Two at once could both report success while one's change and its decision were lost
+    (kriishnaa-18's review of d883408). Waits up to LOCK_TIMEOUT_S for the other to end,
+    then raises `error`. Without fcntl (Windows) it locks nothing: there, run one at a
+    time."""
+    if fcntl is None:
+        yield
+        return
+    folder = model.parent
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError as exc:
+        raise error(
+            f"could not open {folder.name}/ to wait for other proposals and decisions "
+            f"({exc.strerror or exc}); nothing was changed"
+        ) from exc
+    try:
+        deadline = time.monotonic() + LOCK_TIMEOUT_S
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise error(
+                        f"another `tmodel propose`, `tmodel accept` or `tmodel import-sbom` "
+                        f"on {folder.name}/ did not end within {LOCK_TIMEOUT_S:g} seconds; "
+                        "try again when it has; nothing was changed"
+                    ) from None
+                time.sleep(0.01)
+            except OSError as exc:
+                raise error(
+                    f"could not lock {folder.name}/ ({exc.strerror or exc}); nothing was changed"
+                ) from exc
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def check_schema(doc: Mapping[str, Any], model: Path, state: str = " as it would then be") -> None:
+    """The checks the desktop app makes of a model before it starts a project from it
+    (engine/model_workspace.py, as packaged: no LinkML): the schema of the container of
+    the model's family (ExampleModelProposed for an im- model, as CI checks it), the
+    graph and the risk calculation. A proposal or a decision that would leave a model
+    the app refuses is refused before anything is written (kriishnaa-18's review of
+    d883408). So is a core model (mvp-) with a slot CI refuses there (GOVERNED_SLOTS).
+    `state` says which model the message is about. Raises ProposalError."""
+    # Imported here: model_workspace imports core, which imports this module.
+    from engine.model_workspace import ProjectWorkspace
+    from engine.review_workspace import ReviewError
+
+    try:
+        ProjectWorkspace(schema_check=False).validate_example(model.name, doc)
+    except ReviewError as exc:
+        where = f" (at {exc.field})" if exc.field else ""
+        raise ProposalError(
+            f"proposal refused: the app would refuse {model.name}{state}{where}: {exc.message}"
+        ) from exc
+    if not model.name.startswith(CORE_PREFIX):
+        return
+    for items in doc.values():
+        for item in items if isinstance(items, list) else []:
+            for slot in sorted(GOVERNED_SLOTS & set(item if isinstance(item, dict) else ())):
+                raise ProposalError(
+                    f"proposal refused: CI would refuse {model.name}{state}: "
+                    f"{item.get('id')} sets {slot}, a DEC-001b slot that a core model "
+                    "(mvp-) may not set (design-log/0021-mvp-core-attack-path-vectors/"
+                    "check-edges.py)"
+                )
 
 
 def read_yaml(path: Path) -> Any:
@@ -374,16 +471,18 @@ def check_patch(patch: Any, kind: str = "sdl") -> None:
                 f"add.{coll}: not a collection a proposal may add to ({', '.join(allowed)})"
             )
             continue
-        if not isinstance(items, list) or not all(isinstance(i, dict) and "id" in i for i in items):
+        if not isinstance(items, list) or not all(
+            isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"] for i in items
+        ):
             problems.append(f"add.{coll}: a list of objects, each with an id")
             continue
         for item in items:
             for key in sorted(DECISION_KEYS & item.keys()):
                 problems.append(f"{item['id']}: {key!r} records a decision; only a human sets it")
-    for party in add.get("parties") or []:
+    for party in _listed(add.get("parties")):
         if party.get("party_kind") not in ("software_agent", "person"):
             problems.append(f"{party.get('id')}: a proposing party is a software_agent or person")
-    for view in add.get("views") or []:
+    for view in _listed(add.get("views")):
         _check_view(view, problems)
     edits = patch.get("edit") or []
     removes = patch.get("remove") or []
@@ -397,13 +496,29 @@ def check_patch(patch: Any, kind: str = "sdl") -> None:
         if e["collection"] not in changeable:
             problems.append(f"edit {e['id']}: {e['collection']} {NOT_CHANGEABLE}")
         sets, unset = e.get("set") or {}, e.get("unset") or []
-        if not isinstance(sets, dict) or not isinstance(unset, list) or not (sets or unset):
+        if (
+            not isinstance(sets, dict)
+            or not isinstance(unset, list)
+            or not all(isinstance(k, str) for k in unset)
+            or not (sets or unset)
+        ):
             problems.append(f"edit {e['id']}: give `set` (a mapping) and/or `unset` (a list)")
             continue
+        if both := sorted(set(sets) & set(unset)):  # which one would win?
+            problems.append(
+                f"edit {e['id']}: a slot cannot be both set and unset (here: {', '.join(both)})"
+            )
         if "id" in sets or "id" in unset:
             problems.append(f"edit {e['id']}: an id cannot change; remove and add instead")
         for key in sorted((DECISION_KEYS | {"assertion_status"}) & (set(sets) | set(unset))):
             problems.append(f"edit {e['id']}: {key!r} records a decision; only a human sets it")
+        claim = [k for k in RELATIONSHIP if k in sets or k in unset]
+        if e["collection"] == "assertions" and claim:
+            problems.append(
+                f"edit {e['id']}: an assertion's subject, predicate and object cannot change "
+                f"(here: {', '.join(claim)}), or a review of it would come to stand for another "
+                "claim; propose a new assertion instead, which the sponsor reviews afresh"
+            )
     for r in removes:
         if _check_ref(r, "remove", problems) and r["collection"] not in changeable:
             problems.append(f"remove {r['id']}: {r['collection']} {NOT_CHANGEABLE}")
@@ -415,7 +530,7 @@ def check_patch(patch: Any, kind: str = "sdl") -> None:
         problems.append("the patch proposes nothing")
     for a in assertions:
         if not isinstance(a, dict) or not all(
-            a.get(k) for k in ("id", "predicate", "subject", "object")
+            isinstance(a.get(k), str) and a[k] for k in ("id", "predicate", "subject", "object")
         ):
             problems.append("each assertion needs id, predicate, subject and object")
             continue
@@ -426,6 +541,373 @@ def check_patch(patch: Any, kind: str = "sdl") -> None:
             )
         for key in sorted(DECISION_KEYS & a.keys()):
             problems.append(f"{a['id']}: {key!r} records a decision; only a human sets it")
+    _fail(problems)
+
+
+def judged(doc: Mapping[str, Any]) -> dict[str, str]:
+    """Each Assertion a Review judges, with the first Review that does."""
+    out: dict[str, str] = {}
+    for review in doc.get("reviews") or []:
+        if isinstance(review, dict) and isinstance(review.get("reviews"), str):
+            out.setdefault(review["reviews"], str(review.get("id")))
+    return out
+
+
+_ABSENT = object()  # a slot an object does not have
+
+
+def _listed(items: Any) -> list[dict[str, Any]]:
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
+def _members(value: Any) -> frozenset[str]:
+    """The ids a slot lists (a single one is a list of one), whose order says nothing."""
+    if value is _ABSENT or value is None:
+        return frozenset()
+    return frozenset(map(str, value if isinstance(value, list) else [value]))
+
+
+def _canon(value: Any) -> str:
+    """The same text for the same value, whatever its keys are: json.dumps sorts only keys
+    of one type and takes no date as a key, so a list holding such a mapping ended in a
+    traceback (the third review agent's finding on these rules). A mapping's or a set's
+    order says nothing."""
+    if isinstance(value, dict):
+        return "{" + ",".join(sorted(f"{_canon(k)}:{_canon(v)}" for k, v in value.items())) + "}"
+    if isinstance(value, (set, frozenset)):
+        return "set{" + ",".join(sorted(map(_canon, value))) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(map(_canon, value)) + "]"
+    return f"{type(value).__name__}:{value!r}"
+
+
+def _same(before: Any, after: Any) -> bool:
+    """The same value; a list in another order is the same list."""
+    if isinstance(before, list) and isinstance(after, list):
+        return sorted(map(_canon, before)) == sorted(map(_canon, after))
+    return before == after
+
+
+def _by_id(doc: Mapping[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Every object in the model, by id, with its collection."""
+    return {
+        o["id"]: (coll, o)
+        for coll, items in doc.items()
+        for o in _listed(items)
+        if isinstance(o.get("id"), str)
+    }
+
+
+def _parties(doc: Mapping[str, Any]) -> set[str]:
+    return {p["id"] for p in _listed(doc.get("parties")) if isinstance(p.get("id"), str)}
+
+
+def _named(doc: Mapping[str, Any], reviews: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+    """Each object a judged Assertion names, as its subject or object, with the first such
+    Assertion and the Review that judged it."""
+    out: dict[str, tuple[str, str]] = {}
+    for a in _listed(doc.get("assertions")):
+        if isinstance(a.get("id"), str) and a["id"] in reviews:
+            for end in (a.get("subject"), a.get("object")):
+                if isinstance(end, str):
+                    out.setdefault(end, (a["id"], reviews[a["id"]]))
+    return out
+
+
+_Route = tuple[str | None, frozenset[str], frozenset[tuple[str, str]]]
+_Verdict = tuple[bool, str | None]  # reviewed, and the review status, as a route shows them
+_Listed = dict[str, dict[_Route, tuple[tuple[str, ...], _Verdict]] | str]
+
+
+def _routes(doc: Mapping[str, Any]) -> _Listed | None:
+    """For each threat, the routes the app lists for it, found as the app finds them
+    (engine/paths.py), each with its steps in order and the verdict it shows; or why they
+    cannot be listed. A route is its path, its steps and the `precedes` among them (so the
+    same steps put together another way are another route); a gate counts through the
+    steps it puts together. None when the model has no attack graph."""
+    try:
+        graph = AttackGraph.from_dict(doc)
+    except (GraphError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    out: _Listed = {}
+    for threat in graph.threats():
+        try:
+            found = enumerate_paths(graph, threat)
+        except GraphError as exc:
+            out[threat] = str(exc)
+            continue
+        routes = {}
+        for route in found:
+            inside = set(route.steps)
+            key = (
+                route.authored_path,
+                frozenset(route.steps),
+                frozenset(
+                    (s, t) for s in route.steps for t in graph.steps[s].precedes if t in inside
+                ),
+            )
+            routes[key] = (route.steps, (route.review.reviewed, route.review.review_status))
+        out[threat] = routes
+    return out
+
+
+def _shows(verdict: _Verdict) -> bool:
+    """Whether a route shows a Review's verdict: reviewed, or a review status."""
+    return verdict[0] or verdict[1] is not None
+
+
+def _verdict(verdict: _Verdict) -> str:
+    return f"{'reviewed' if verdict[0] else 'not reviewed'}: {verdict[1] or 'no review status'}"
+
+
+def _check_routes(
+    doc: Mapping[str, Any],
+    after: Mapping[str, Any],
+    reviews: Mapping[str, str],
+    problems: list[str],
+) -> None:
+    """No route comes to show a Review's verdict it did not show before, nor another one;
+    see _check_judged."""
+    if not doc.get("attack_paths") and not after.get("attack_paths"):
+        return
+    now = _routes(after)
+    if now is None:
+        return  # no attack graph: the model checks refuse it
+    shown = {
+        threat: {key: v for key, v in routes.items() if _shows(v[1])}
+        for threat, routes in now.items()
+        if isinstance(routes, dict)
+    }
+    was = _routes(doc)
+    if was is None:
+        if any(shown.values()):
+            problems.append(
+                "the model as it is has no attack graph the app can read, so whether this "
+                "proposal makes a route show a Review's verdict it was not given cannot be "
+                "told; the sponsor fixes the model first (PROC-0002)"
+            )
+        return
+    claims = {
+        (a["subject"], a["object"]): a["id"]
+        for a in _listed(doc.get("assertions"))
+        if a.get("id") in reviews
+        and a.get("predicate") == "realizes_threat"
+        and isinstance(a.get("subject"), str)
+        and isinstance(a.get("object"), str)
+    }
+    for threat in sorted(set(was) | set(now)):
+        before, routes = was.get(threat, {}), now.get(threat, {})
+        if isinstance(routes, str):
+            continue  # routes the app cannot list: its checks refuse the model (check_schema)
+        if isinstance(before, str):
+            if shown.get(threat, {}):
+                problems.append(
+                    f"{threat}: its routes cannot be listed in the model as it is ({before}), so "
+                    "whether this proposal makes a route show a Review's verdict it was not "
+                    "given cannot be told; the sponsor fixes the model first (PROC-0002)"
+                )
+            continue
+        shapes = {key[:2] for key, (_, verdict) in before.items() if _shows(verdict)}
+        for key in sorted(
+            shown.get(threat, {}), key=lambda k: (routes[k][0], str(k[0]), sorted(k[2]))
+        ):
+            path, (listed, verdict) = key[0], routes[key]
+            steps = " -> ".join(listed)
+            assertion = claims.get((path, threat))
+            who = f"{reviews[assertion]} judged {assertion}" if assertion else "a Review judged it"
+            if key in before:  # the same route: does it show the same verdict?
+                if before[key][1] != verdict:
+                    problems.append(
+                        f"{path}: {who}, so the verdict its route shows cannot change (here: "
+                        f"{_verdict(before[key][1])} would become {_verdict(verdict)}, along "
+                        f"{steps}, for {threat}); what a Review decided stays as it decided "
+                        "(PROC-0002)"
+                    )
+                continue
+            if key[:2] in shapes:
+                what = (
+                    "how a route that review stands for fits together cannot change (here: "
+                    f"which steps precede which along {steps}, for {threat})"
+                )
+            else:
+                what = (
+                    f"that review cannot come to stand for another route (here: {steps}, for "
+                    f"{threat})"
+                )
+            problems.append(
+                f"{path}: {who}, so {what}; a changed route is a new attack path, with a new "
+                "assertion, which the sponsor reviews afresh (PROC-0002)"
+            )
+
+
+def _check_reviewers(doc: Mapping[str, Any], after: Mapping[str, Any], problems: list[str]) -> None:
+    """A Party a Review names as its reviewer stays, as the kind of Party it is: the app
+    counts a Review as a person's by its reviewer's `party_kind` (an assertion's and a
+    route's verdict in engine/review.py, the release gate's in tara_gate.py), so a
+    reviewer made an organization, taken away, or added under an id no Party had, changed
+    which verdicts count (the third review agent's finding on these rules)."""
+    wrote: dict[str, str] = {}
+    for review in _listed(doc.get("reviews")):
+        if isinstance(review.get("reviewer"), str):
+            wrote.setdefault(review["reviewer"], str(review.get("id")))
+    was = {p["id"]: p for p in _listed(doc.get("parties")) if isinstance(p.get("id"), str)}
+    now = {p["id"]: p for p in _listed(after.get("parties")) if isinstance(p.get("id"), str)}
+
+    def kind(party: Mapping[str, Any]) -> str:
+        return repr(party["party_kind"]) if "party_kind" in party else "none"
+
+    for pid, review in sorted(wrote.items()):
+        old, new = was.get(pid), now.get(pid)
+        if old is not None and new is None:
+            what = "it would be taken away"
+        elif old is None and new is not None:
+            what = "it would be added, though no party had the id"
+        elif old is not None and new is not None and kind(old) != kind(new):
+            what = f"its party_kind would change from {kind(old)} to {kind(new)}"
+        else:
+            continue
+        problems.append(
+            f"{pid}: {review} names it as the reviewer, so whether it is a party, and of what "
+            f"kind, cannot change (here: {what}): the app counts a review as a person's by "
+            "it; who reviewed is the sponsor's to record, not a proposal's (PROC-0002)"
+        )
+
+
+def _check_judged(doc: Mapping[str, Any], after: Mapping[str, Any], problems: list[str]) -> None:
+    """What a Review judged stays as the Review judged it, in the model a proposal would
+    make (`after`, folded in as `tmodel accept` folds it): a changed claim is a new
+    Assertion, which the sponsor reviews afresh, and the old one stays as the record
+    (PROC-0002). The two models themselves are compared, so no way of writing the change
+    (an edit, a removal and an addition, a slot set and unset) gets around it (three review
+    agents' findings on the fixes for kriishnaa-18's review of d883408):
+
+    - an Assertion a Review judges stays as it is, in every field; an id a Review judges
+      that nothing has gets nothing, or the Review would judge what it never saw;
+    - a Party a Review names as its reviewer stays, as the kind of Party it is
+      (_check_reviewers);
+    - an object a judged Assertion names, as its subject or object, keeps what says which
+      thing it is (IDENTITY_SLOTS); taking it away leaves the Assertion naming nothing,
+      which the model checks refuse, and an id it names that nothing has gets nothing;
+    - an attack path such an Assertion names keeps the steps it lists (in any order) and
+      the threat it realizes;
+    - no route the app lists comes to show a Review's verdict it did not show before, nor
+      another verdict. The app finds a threat's routes backwards from its paths' last steps
+      through every step that precedes, listed or not, and shows each with the review of
+      the listed path it shares most steps with, the first in the file on a tie
+      (engine/paths.py), so a step put before a reviewed path's steps, a gate or a
+      `precedes` changed, or another path for the threat taken away could each make a
+      review stand for a route it never stood for. A route can still lose the review it
+      shows: a new path that shares more of its steps takes it, unreviewed. Routes the app
+      cannot list (a cycle in `precedes` on a threat's routes, say) its checks refuse; when
+      the model as it is has them, a change that would list them showing a verdict waits
+      for the sponsor to fix the model, since there is nothing to compare it with.
+
+    Words (a name, a description) and other links may change: the sponsor sees each such
+    change in the proposal they decide."""
+    reviews = judged(doc)
+    if not reviews:
+        return
+    was, now = _by_id(doc), _by_id(after)
+    for aid, review in reviews.items():
+        if aid in was and now.get(aid) != was[aid]:
+            problems.append(
+                f"{aid}: {review} judged this assertion as it is, so it cannot change; "
+                "propose a new assertion instead, which the sponsor reviews afresh, and this "
+                "one stays as the record (PROC-0002)"
+            )
+        elif aid not in was and aid in now:
+            problems.append(
+                f"{aid}: {review} judges this id, which nothing in the model as it is has, so "
+                "nothing can be added under it, or that review would judge what it never saw; "
+                "give it another id (PROC-0002)"
+            )
+    _check_reviewers(doc, after, problems)
+    for oid, (assertion, review) in _named(doc, reviews).items():
+        if oid not in was:
+            if oid in now:
+                problems.append(
+                    f"{oid}: {review} judged {assertion}, which names this id, though nothing "
+                    "in the model as it is has it, so nothing can be added under it, or that "
+                    "review would stand for what it never saw; give it another id (PROC-0002)"
+                )
+            continue
+        if oid not in now:
+            continue  # an assertion naming nothing: the model checks refuse it
+        (coll, old), (_, new) = was[oid], now[oid]
+        slots = [s for s in IDENTITY_SLOTS if not _same(old.get(s, _ABSENT), new.get(s, _ABSENT))]
+        if slots:
+            problems.append(
+                f"{oid}: {review} judged {assertion}, which names this object as it is, so "
+                f"what says which one it is cannot change (here: {', '.join(slots)}); propose "
+                "a new one with a new assertion instead, which the sponsor reviews afresh "
+                "(PROC-0002)"
+            )
+        if coll != "attack_paths":
+            continue
+        if _members(old.get("steps")) != _members(new.get("steps")):
+            problems.append(
+                f"{oid}: {review} judged {assertion}, which names this attack path as it is, "
+                "so the steps it lists cannot change; propose a new attack path with a new "
+                "assertion instead, which the sponsor reviews afresh (PROC-0002)"
+            )
+        if not _same(old.get("realizes_threat", _ABSENT), new.get("realizes_threat", _ABSENT)):
+            problems.append(
+                f"{oid}: {review} judged {assertion}, which names this attack path as it is, "
+                "so the threat it realizes cannot change; propose a new attack path with a new "
+                "assertion instead, which the sponsor reviews afresh (PROC-0002)"
+            )
+    _check_routes(doc, after, reviews, problems)
+
+
+def _id_problems(patch: Mapping[str, Any], known: set[str], doc: Mapping[str, Any]) -> list[str]:
+    """Ids a patch, shaped as check_patch requires, reuses or gives twice, and changes that
+    name nothing in the model or one thing twice."""
+    new_ids = [o["id"] for items in (patch.get("add") or {}).values() for o in items]
+    new_ids += [a["id"] for a in patch.get("assertions") or []]
+    problems = [f"{i}: id already exists" for i in new_ids if i in known]
+    problems += [
+        f"{i}: id given twice" for i in sorted({i for i in new_ids if new_ids.count(i) > 1})
+    ]
+    changes = [*(patch.get("edit") or []), *(patch.get("remove") or [])]
+    problems += [
+        f"{c['id']}: not in the model's {c['collection']}"
+        for c in changes
+        if _find(doc, c["collection"], c["id"]) is None
+    ]
+    touched = [c["id"] for c in changes]
+    problems += [
+        f"{i}: changed twice in one patch"
+        for i in sorted({i for i in touched if touched.count(i) > 1})
+    ]
+    return problems
+
+
+def check_record(record: Mapping[str, Any], doc: Mapping[str, Any], model: Path) -> None:
+    """The rules `tmodel propose` checks a patch against (its shape, its ids, its proposer
+    and what a Review judged), checked again on the model as it is now, before the
+    sponsor accepts it: an older engine may have written the record, or a person may have
+    changed it by hand since (two review agents' findings on the fixes for kriishnaa-18's
+    review of d883408). The model checks follow in `tmodel accept` itself. Raises
+    ProposalError."""
+    add = record.get("objects") or {}
+    patch = {
+        "schema": PATCH_SCHEMA,
+        "target": model.name,
+        "proposed_by": record.get("proposed_by"),
+        "generated_by": record.get("generated_by"),
+        "rationale": record.get("rationale"),
+        "add": add,
+        "edit": record.get("edits") or [],
+        "remove": record.get("removals") or [],
+        "assertions": record.get("assertions") or [],
+    }
+    check_patch(patch, model_kind(model))
+    problems = _id_problems(patch, _ids(doc), doc)
+    proposer = record["proposed_by"]
+    if proposer not in _parties(doc) | {p["id"] for p in add.get("parties") or []}:
+        problems.append(f"proposed_by {proposer}: not a Party in the model or the proposal")
+    _fail(problems)
+    _check_judged(doc, merged(doc, [record]), problems)
     _fail(problems)
 
 
@@ -566,6 +1048,19 @@ def propose(
     """
     kind = model_kind(model)
     check_patch(patch, kind)
+    with model_lock(model):  # from the first read to the write: one at a time
+        return _propose(patch, model, xwalk, kind, now=now, write=write)
+
+
+def _propose(
+    patch: Mapping[str, Any],
+    model: Path,
+    xwalk: Mapping[str, Any],
+    kind: str,
+    *,
+    now: datetime | None,
+    write: bool,
+) -> dict[str, Any]:
     try:  # first: the model may be left part way through a decision
         left = unfinished_decision(model)
     except OSError as exc:
@@ -584,28 +1079,16 @@ def propose(
         raise ProposalError(f"{model.name}: not a model (its top level is not a mapping)")
     pending = load_proposals(model)
     current = merged(doc, pending)
-    known = _ids(current)
     add = {k: list(v) for k, v in (patch.get("add") or {}).items()}
-    new_ids = [o["id"] for items in add.values() for o in items]
-    new_ids += [a["id"] for a in patch.get("assertions") or []]
-    problems = [f"{i}: id already exists" for i in new_ids if i in known]
-    problems += [
-        f"{i}: id given twice" for i in sorted({i for i in new_ids if new_ids.count(i) > 1})
-    ]
+    problems = _id_problems(patch, _ids(current), doc)
     busy = {c["id"] for p in pending for c in [*(p.get("edits") or []), *(p.get("removals") or [])]}
-    changes = [*(patch.get("edit") or []), *(patch.get("remove") or [])]
-    touched = [c["id"] for c in changes]
-    for c in changes:
-        if _find(doc, c["collection"], c["id"]) is None:
-            problems.append(f"{c['id']}: not in the model's {c['collection']}")
-        elif c["id"] in busy:
-            problems.append(f"{c['id']}: already has a pending change; decide that one first")
     problems += [
-        f"{i}: changed twice in one patch"
-        for i in sorted({i for i in touched if touched.count(i) > 1})
+        f"{c['id']}: already has a pending change; decide that one first"
+        for c in [*(patch.get("edit") or []), *(patch.get("remove") or [])]
+        if c["id"] in busy and _find(doc, c["collection"], c["id"]) is not None
     ]
     proposer = patch["proposed_by"]
-    if proposer not in known and proposer not in {p["id"] for p in add.get("parties", [])}:
+    if proposer not in _parties(current) | {p["id"] for p in add.get("parties", [])}:
         problems.append(f"proposed_by {proposer}: not a Party in the model or the patch")
     _fail(problems)
 
@@ -637,8 +1120,40 @@ def propose(
         "rationale": patch["rationale"],
         **body,
     }
-    # The model with this proposal folded in must still pass the model's checks.
-    validate(merged(doc, [*pending, record]), kind, xwalk)
+    # What a Review judged, in the model this one would make, accepted before or after
+    # those pending; `tmodel accept` checks again on the model as it is then.
+    candidate = merged(doc, [*pending, record])
+    _check_judged(doc, merged(doc, [record]), problems)
+    if pending:
+        _check_judged(current, candidate, problems)
+    _fail(list(dict.fromkeys(problems)))
+    # The model with this proposal folded in must still pass the model's checks, and the
+    # app's: the schema of its family's container (kriishnaa-18's review of d883408).
+    try:
+        validate(candidate, kind, xwalk)
+        check_schema(candidate, model)
+    except ProposalError:
+        # This proposal, the model as it is, or those already pending (the reviews of the
+        # fixes)?
+        blame = [(doc, f"{model.name} as it is fails its checks", "the sponsor fixes it")]
+        if pending:
+            blame.append(
+                (
+                    current,
+                    f"the proposals already pending for {model.name} break its checks",
+                    "the sponsor decides those",
+                )
+            )
+        for base, what, who in blame:
+            try:
+                validate(base, kind, xwalk)
+                check_schema(base, model, state="")
+            except ProposalError as before:
+                detail = str(before).removeprefix("proposal refused: ")
+                raise ProposalError(
+                    f"proposal refused: {what} ({detail}); {who} first, then propose again"
+                ) from before
+        raise
     if write:
         write_proposals(model, [*pending, record])
     return record

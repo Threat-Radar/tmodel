@@ -394,8 +394,18 @@ def run(
     _check_outputs(inputs, outputs, force)
     result = build(sbom, scan=scan, platform=platform, output_name=_display_path(out))
     texts = [result.model_text] + ([result.report_text] if report_path is not None else [])
-    result.warnings += _publish(list(zip(outputs, texts, strict=True)), force)
+    # A forced import replaces a model that `tmodel propose` or `tmodel accept` may be
+    # deciding on: it waits for them, as they wait for each other, so neither reports
+    # success with the other's file in place (the review of kriishnaa-18's fixes on #293).
+    with _models_lock(out) if force else contextlib.nullcontext():
+        result.warnings += _publish(list(zip(outputs, texts, strict=True)), force)
     return result
+
+
+def _models_lock(model: Path) -> contextlib.AbstractContextManager[None]:
+    from engine.propose import model_lock  # imported here: propose is not needed otherwise
+
+    return model_lock(model, SbomImportError)
 
 
 def build(
