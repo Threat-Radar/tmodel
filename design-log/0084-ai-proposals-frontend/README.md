@@ -4,9 +4,9 @@ id: DL-0084
 title: "AI proposal generation in the desktop project workspace"
 type: process
 status: draft
-version: "0.1.4"
+version: "0.2.0"
 date: "2026-11-28"
-updated: "2026-12-02"
+updated: "2026-12-04"
 record: DL-0084
 human_owner: kriishnaa-18
 defers_to: ARCH-0001
@@ -19,8 +19,9 @@ bears_on: [R-014, R-018, R-019, R-021, DL-0075, DL-0077, DL-0078, DL-0080, DL-00
 
 Issue #302 needs the desktop workflow from an imported product or existing project
 to local, human-reviewable attack-path proposals. This change adds the frontend for
-generation, preview and an engine-confirmed saved version. It leaves engine and
-launcher changes with their owners. The design remains open for review.
+generation, preview and an engine-confirmed saved version. The production integration
+connects those controls to the bundled sidecar and adds the first human assessment
+to the existing workbench.
 
 ## Integration status
 
@@ -105,11 +106,11 @@ The authenticated proposal save and the human review save are separate operation
   returns a JSON projection of the document. The native operation for generation
   needs canonical model text or an engine-owned lookup for that revision. Neither a
   loopback URL nor a report projection provides that operation.
-- The production composition leaves the AI adapters unregistered. The current
-  launcher and session flow apply, and only the explicit desktop development
-  replay supplies AI operations.
+- The native host keeps the shared project credential in memory. The webview receives
+  a session-availability flag and parsed responses. Workspace and review commands use
+  a fixed native operation list. The development replay remains separately opt-in.
 
-## Native transport preparation
+## Native transport
 
 - `project_host.rs` factors the existing HMAC challenge and one-use socket out of
   the import operation. The proof must be valid and the same socket must stay
@@ -125,7 +126,7 @@ The authenticated proposal save and the human review save are separate operation
   preserves the source and operation identifiers used by conflict and recovery
   handling. An explicit refusal while opening the save resource leaves the
   draft eligible to retry. An ambiguous failure after the save is sent still
-  requires outcome lookup. The host bindings await the backend contract.
+  requires outcome lookup. The production bindings use the project routes from DL-0086.
 - `native-connection.ts` shares resource cleanup with import. Abort closes an
   active socket, releases a resource if its proof finishes after cancellation,
   and discards a late response. The existing five-minute generation timer
@@ -133,8 +134,8 @@ The authenticated proposal save and the human review save are separate operation
   ends the desktop wait while the engine can finish independently.
 - Regressions cover external-engine refusal, single use on the proved socket,
   bounded and incomplete responses, socket shutdown, and the UI deadline.
-  An earlier native macOS WKWebView rehearsal used the development replay for SBOM and scan
-  selection, project creation, proposal preview, and mock save. Version 2
+  The earlier native macOS WKWebView rehearsal used the development replay
+  for SBOM and scan selection, project creation, proposal preview, and mock save. Version 2
   opened in Review & Edit with `attack-paths/v2` provenance and keyboard focus on
   the selected path. The replay uses in-memory versions.
 
@@ -183,43 +184,72 @@ The authenticated proposal save and the human review save are separate operation
   standalone review mocks retain their existing behaviors. Mock versions disappear
   when the app reloads.
 
-## Remaining integration
+## Production integration
 
-1. **AI engine owner (@Clovier)** publishes an authenticated generation contract
-   for the exact current editable project revision, or provides authenticated
-   canonical YAML for that revision and an owned-engine operation for generation.
-   Merged #303 exposes readiness at `GET /ai/status` and accepts
-   `model_text` and optional `max_paths` at `POST /ai/attack-paths`.
-   Generation has no project or revision parameters, and #298 supplies a
-   parsed JSON document at `GET /workspace/model`. The project-scoped generation
-   contract also needs response bounds and cancellation semantics for the desktop.
-2. **AI engine and review owners (@Clovier and @paria03)** agree on the authenticated
-   engine operation for proposal persistence. It must authorize the app-owned
-   session and project, compare the expected revision under the workspace lock,
-   validate the candidate with packaged schema and graph checks, preserve the
-   original and all prior revisions and provenance, and append atomically. It must
-   bind results to the project, source revision and operation ID and confirm
-   the new revision. Outcome lookup must distinguish that exact commit, definite
-   non-commit, and unresolved status even if a later version exists. Proposal
-   provenance should be bound to the issued draft, such as through a server-owned
-   draft or a digest-bound issuance record. Do not use a human review endpoint
-   for arbitrary model replacement.
-3. **Desktop host and launcher integration (@kriishnaa-18)** registers the
-   native AI commands once the engine operations exist. The launcher already
-   starts its credentialed sidecar with `--projects --enable-import`. Add
-   `--enable-ai` with the project-scoped operations. Preserve #296's same-socket
-   proof and grant each AI command its own operation scope.
-4. **Review and risk owner (@paria03)** supplies a human-initiated operation to
-   create the first scoped RiskScore for the selected threat, damage scenario and
-   stakeholder. #291's `save_impacts` and `/reviews/changes` require an existing
-   `risk_score_id`. #303's drafts begin without a RiskScore. The workbench uses the
-   backend's existing review and rating permissions and needs that first-rating
-   contract for new threats. #301's packaged validation is available in the stack.
-5. **Frontend owner (@kriishnaa-18)** wires the approved adapters into the existing
-   desktop backend composition and repeats the end-to-end rehearsal in a downloaded
-   macOS build. Check setup, import to generation, local-only inference, regeneration,
-   concurrent saves and restart recovery, then exercise human verdicts and ratings.
-   The assignment and Issue #302 remain open through that integration.
+1. **Project generation** uses the reviewed [#309 engine](https://github.com/Threat-Radar/tmodel/pull/309).
+   It reads the current source in the workspace and echoes the requested model and
+   revision. A mismatched response is an invalid draft.
+2. **Project persistence** sends the decoded draft text unchanged. A save gets one
+   operation ID and a private native journal record before dispatch. Lookup resolves
+   uncertain outcomes using that ID. The journal holds the project folder and its
+   identity, source revision and operation ID. A restart reopens the original project
+   and checks the pending save. A confirmed successor is opened before clearing its
+   record. A definitive non-commit releases the record and a fresh process requires
+   generation again. Interrupted or unavailable lookup leaves the record recoverable.
+3. **Native host and launcher** enable AI on the owned sidecar and prove each status,
+   generate, save and lookup socket using `X-Tmodel-Ai: 1`. The host sends one authenticated
+   operation per proved socket, with bounded HTTP framing and absolute deadlines.
+   Cancellation shuts down the native socket. The engine can still finish a dispatched
+   operation, so the save journal stays available for lookup.
+4. **First human RiskScore** uses the reviewed [#311 engine](https://github.com/Threat-Radar/tmodel/pull/311).
+   Review & Edit exposes damage and stakeholder choices inside Scenario impact. A
+   route-less threat uses explicit null selection. Creation and any explicitly entered
+   allowed route ratings or reviews save atomically. The saved context resolves the
+   created score ID for later edits. Drafts retain their source revision, and ambiguous
+   combined saves compare all submitted changes against the immediate successor.
+5. **Frontend composition and rehearsal** connect the native operations to the existing
+   toolbar, save recovery and Review & Edit handoff. The recorded-response rehearsal
+   exercises the real bundled engine, project persistence and human inputs while a
+   local fixture supplies the Ollama responses. A live rehearsal requires a running
+   Ollama installation and the configured local model.
+
+The local integration base uses #305 at `18d57f5`, main at `91a1ec6`, and the
+reviewed heads of [#293](https://github.com/Threat-Radar/tmodel/pull/293) at `d7464e3`,
+[#309](https://github.com/Threat-Radar/tmodel/pull/309) at `720a788`, and
+[#311](https://github.com/Threat-Radar/tmodel/pull/311) at `2a2d828`. The library
+pin remains `f0411710a7d571a285808d51124f4082fbdeb753`.
+
+## December 4 verification
+
+The isolated dependency stack and the local #305 branch after merging main
+at `5baa901` have identical implementation trees. Current main contains
+#293, #309 and #311. The temporary dependency merges stay on the integration
+branch.
+
+The packaged macOS rehearsal used the real Alpine SBOM and vulnerability
+scan. The bundled engine imported 17 components and 15 vulnerabilities.
+Recorded Ollama responses produced a proposal that saved to Version 2 and
+opened in Review & Edit. Synthetic Safety impact, route feasibility, a
+decision, rationale and annotation saved together as Version 3. The
+calculated Safety risk was 2. The other three impact categories stayed
+unrated. Reopening Version 3 retained the review history, annotation, ratings
+and proposal provenance. A separate route-less YAML project saved a partial
+impact assessment and retained unresolved calculated risk.
+
+For committed restart recovery, the test restored the pending record for
+the already committed Version 2 operation. The packaged app reopened
+Version 2 and its review target while Version 3 remained current. For
+non-commit settlement, a real project lock caused a second save to return
+unknown. The pending record survived quitting the app. After relaunch,
+lookup settled it in project metadata and the native host cleared the
+record. The original three versions remained.
+
+The recorded responses came from a local fixture. Live Ollama inference
+was unavailable on this Mac because the runtime and local model were absent.
+The production frontend parsers also passed the captured engine responses
+for Alpine generation, committed and non-committed lookups, first assessment
+and the subsequent human review. The intermittent Chrome popover-focus
+failure reproduced on unchanged main.
 
 ## Alternatives and limits
 
@@ -228,7 +258,7 @@ The native WKWebView accessibility tree exposed the inline panel’s controls
 and focused heading, which were missing when the proposal workflow used a modal.
 Rebuilding YAML from a graph or report would lose data. Direct loopback calls or
 file writes from the webview would bypass the verified engine boundary. The feature
-uses a revision-scoped panel and explicit development replay while production
-operations are unavailable. Drafts last for the app session. #303 resolves the
+uses a revision-scoped panel and an explicit development replay. Draft previews
+last for the app session. Pending save identifiers survive restart. #303 resolves the
 CAPEC label when reusing a record. The preview displays the reference the engine
 supplies, and its provenance validation rejects a missing or malformed digest.
