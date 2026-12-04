@@ -172,7 +172,29 @@
           }
         ]
       },
+      "risk_score_creation": {
+        "damage_scenarios": [
+          {
+            "id": "damage:d"
+          }
+        ],
+        "stakeholders": [
+          {
+            "id": "party:reviewer",
+            "party_kind": "person"
+          },
+          {
+            "id": "party:other",
+            "party_kind": "person"
+          }
+        ],
+        "stakeholder_optional": true,
+        "problems": [
+          "risk_score_already_exists"
+        ]
+      },
       "permitted_actions": {
+        "create_risk_score": false,
         "submit_review": true,
         "save_feasibility": true,
         "save_impacts": true,
@@ -474,6 +496,12 @@
             "assertion_ids": [
               "assertion:path"
             ]
+          }
+        ],
+        "threats": [
+          {
+            "threat_id": "threat:t",
+            "route_id": null
           }
         ]
       },
