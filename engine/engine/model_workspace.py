@@ -811,8 +811,13 @@ def _would_damage() -> ReviewError:
     )
 
 
+class ProjectBusy(ReviewError):
+    """Another save of the project held its lock past LOCK_TIMEOUT_S: `save_failure`, as
+    a failed write is, but a caller can tell that the save it waited for has not ended."""
+
+
 def _busy() -> ReviewError:
-    return ReviewError("save_failure", "Another save of this project is in progress. Retry.")
+    return ProjectBusy("save_failure", "Another save of this project is in progress. Retry.")
 
 
 def _mib(size: int) -> str:

@@ -201,20 +201,27 @@ as they were.
 }
 ```
 
-The same request again answers the same and saves nothing more. `200` with
+The same request again answers the same and saves nothing more, also when another
+engine on the Mac saved it, even while this request was being checked: before it
+refuses a save, the engine reads `project.json` again, and a version that holds the
+operation, from the same draft and version, is the answer (from another draft or
+version, the operation id is refused: `422`). `200` with
 `{"status": "unknown", "source", "operationId"}` means the engine cannot say yet: another
-request for the same operation, a save or a lookup, is still running, or the save failed
-in a way the engine could not settle. Ask lookup.
+request for the same operation, a save or a lookup, is still running; another save held
+the project's lock for more than 10 seconds (it may be this operation's, sent to another
+engine too); a newer version was saved and `project.json` could not be read again to
+tell whose; or the save failed in a way the engine could not settle. Ask lookup.
 
-An error means the request wrote nothing; for a new operation id, as the app sends, the
-draft was not saved. To try again, save with a new operation id, as the app does for
-every save a person asks for. So the host can pass `409` on as the app's conflict and
-any other error as its refusal, and only a missing or unreadable answer needs a
-lookup.
+An error means the request wrote nothing. For a new operation id, as the app sends, it
+means the draft was not saved, unless the same save was also sent to another engine,
+which saved it while this one refused it for a reason of its own (DL-0086, Limits). To
+try again, save with a new operation id, as the app does for every save a person asks
+for. So the host can pass `409` on as the app's conflict and any other error as its
+refusal, and only `unknown` or a missing or unreadable answer needs a lookup.
 
 | Status | Code | When |
 |---|---|---|
-| 409 | `revision_conflict` | another version was saved since (also for a draft the engine no longer remembers), or the version's content changed under the same label (a folder put back from a copy); `current_revision` names the current version |
+| 409 | `revision_conflict` | another version was saved since, and not by this operation (also for a draft the engine no longer remembers), or the version's content changed under the same label (a folder put back from a copy); `current_revision` names the current version |
 | 403 | `permission_denied` | no secret or a wrong one, an `Origin`, a project this engine has not opened, or text this engine did not draft for that version (after a restart it remembers none: generate again) |
 | 422 | `validation_error` | a malformed field (`fields` names it); an operation id that saved a different draft; or one already reported as not saved |
 | 404 | `not_found` | the project folder or its `project.json` is gone since the host opened it, or the draft's source version file is gone or was changed outside the app |

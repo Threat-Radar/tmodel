@@ -864,6 +864,315 @@ def test_a_lookup_waits_for_a_save_another_engine_is_making(engine, project, fak
     assert looked == [(200, committed(model_id, OP1, "v001", "v002"))]
 
 
+def meanwhile(monkeypatch, workspace, step, action):
+    """Once the first call of `workspace.step` has read, `action` runs, before the caller
+    goes on with what it read: what another engine process does between two steps of
+    this one. Returns the list that gets `action`'s answer."""
+    read, done = getattr(workspace, step), []
+
+    def read_then_act(*args):
+        seen = read(*args)
+        if not done:
+            done.append(action())
+        return seen
+
+    monkeypatch.setattr(workspace, step, read_then_act)
+    return done
+
+
+@pytest.mark.parametrize(
+    ("drafted", "step"),
+    [(True, "saved_ai_draft"), (False, "list_versions")],
+    ids=["409-after-its-id-check", "403-after-its-version-check"],
+)
+def test_a_save_another_engine_made_of_the_operation_meanwhile_is_the_answer(
+    engine, project, fake, monkeypatch, drafted, step
+):
+    # kriishnaa-18's re-review of #309: two engine processes given the same save (operation
+    # id, version and draft) answered differently: one saved v002, the other said 409
+    # revision_conflict, which the app takes as final and never looks up. In the same gap,
+    # an engine that did not draft the text said 403. Now project.json is read again before
+    # a refusal, and a version that holds the operation is the answer.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    try:
+        other.workspace.open_project(folder)
+        if drafted:  # the same draft from the same version, in both engines
+            assert other.generate(model_id)[1]["model_text"] == draft["model_text"]
+        made = meanwhile(
+            monkeypatch, other.workspace, step, lambda: engine.save(model_id, draft["model_text"])
+        )
+        answer = other.save(model_id, draft["model_text"])
+    finally:
+        other.close()
+    saved = (200, committed(model_id, OP1, "v001", "v002"))
+    assert made == [saved] and answer == saved
+    assert app_reads(answer[1], model_id, "v001", OP1) == "committed"
+    assert len(engine.versions(model_id)) == 2  # one operation, one version
+    assert engine.lookup(model_id) == saved
+
+
+@pytest.mark.parametrize("change", ["another operation", "another draft", "another version"])
+def test_a_refusal_stands_unless_a_version_holds_its_operation_and_draft(
+    engine, project, fake, monkeypatch, change
+):
+    # What another engine saved meanwhile is the answer only for the same operation, draft
+    # and version: a version another operation made is still a conflict, and an operation
+    # id that saved another draft, or a draft for another version, is refused, as when a
+    # request is repeated.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    try:
+        other.workspace.open_project(folder)
+        if change == "another draft":
+            fake.answers = [other_answer]
+        _, drafted = other.generate(model_id)
+        assert (drafted["model_text"] != draft["model_text"]) == (change == "another draft")
+        operation = OP2 if change == "another operation" else OP1
+        made = meanwhile(
+            monkeypatch,
+            other.workspace,
+            "saved_ai_draft",
+            lambda: (engine.save(model_id, draft["model_text"], operation), snapshot(folder)),
+        )
+        expected = "v002" if change == "another version" else "v001"  # v002: made meanwhile
+        status, answer = other.save(model_id, drafted["model_text"], expected=expected)  # OP1
+    finally:
+        other.close()
+    assert made[0][0] == (200, committed(model_id, operation, "v001", "v002"))
+    assert snapshot(folder) == made[0][1]  # the refused request wrote nothing
+    if change == "another operation":
+        assert (status, answer["error"]["code"]) == (409, "revision_conflict")
+        assert answer["error"]["current_revision"] == "v002"
+    else:
+        assert (status, answer["error"]["code"]) == (422, "validation_error")
+        assert answer["error"]["fields"][0]["field"] == "operation_id"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ReviewError("workspace_failure", "The project folder could not be read."), OSError(5)],
+    ids=["refused", "unexpected"],
+)
+def test_a_refusal_stands_when_project_json_cannot_say_whether_a_version_holds_it(
+    engine, project, monkeypatch, failure
+):
+    # The read before a refusal looks for a version. Where it fails, a refusal for this
+    # engine's own reason stands as the request met it (here, it never drafted the text);
+    # a conflict, which another engine's save of the operation may have caused, is unknown
+    # instead (below).
+    model_id, folder = project
+    read, calls = engine.workspace.saved_ai_draft, []
+
+    def unreadable_after_the_first(*args):
+        calls.append(args)
+        if len(calls) > 1:
+            raise failure
+        return read(*args)
+
+    monkeypatch.setattr(engine.workspace, "saved_ai_draft", unreadable_after_the_first)
+    before = snapshot(folder)
+    status, answer = engine.save(model_id, TEXT)
+    assert (status, answer["error"]["code"]) == (403, "permission_denied")
+    assert len(calls) == 2 and snapshot(folder) == before
+
+
+@pytest.mark.parametrize("whose", ["this operation's", "another operation's"])
+@pytest.mark.parametrize(
+    "failure",
+    [ReviewError("workspace_failure", "The project folder could not be read."), OSError(5)],
+    ids=["refused", "unexpected"],
+)
+def test_a_conflict_project_json_cannot_be_read_again_to_explain_is_unknown(
+    engine, project, fake, monkeypatch, whose, failure
+):
+    # The review of the fix: the newer version may be this operation's, saved by another
+    # engine, and only project.json tells. Where it cannot be read again, a 409 would be
+    # final for the app either way, so the answer is unknown, and lookup tells.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    operation = OP1 if whose == "this operation's" else OP2
+    calls, made = [], []
+    try:
+        other.workspace.open_project(folder)
+        assert other.generate(model_id)[1]["model_text"] == draft["model_text"]
+        read = other.workspace.saved_ai_draft
+
+        def reads_once_then_fails(*args):  # the other engine's save lands after the first
+            calls.append(args)
+            if len(calls) > 1:
+                raise failure
+            seen = read(*args)
+            made.append((engine.save(model_id, draft["model_text"], operation), snapshot(folder)))
+            return seen
+
+        monkeypatch.setattr(other.workspace, "saved_ai_draft", reads_once_then_fails)
+        status, answer = other.save(model_id, draft["model_text"])  # OP1
+    finally:
+        other.close()
+    assert made[0][0] == (200, committed(model_id, operation, "v001", "v002"))
+    assert (status, answer["status"]) == (200, "unknown")
+    assert app_reads(answer, model_id, "v001", OP1) == "unknown"
+    assert len(calls) == 2 and snapshot(folder) == made[0][1]  # it wrote nothing
+    if operation == OP1:
+        assert engine.lookup(model_id) == made[0][0]
+    else:
+        assert engine.lookup(model_id)[1]["status"] == "not_committed"
+
+
+def test_a_conflict_stands_for_an_operation_a_lookup_answered_as_not_saved(
+    engine, project, fake, monkeypatch
+):
+    # Read again, project.json can also say the operation is settled as not saved: then
+    # no engine saves it, and the newer version is another operation's, a conflict.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    try:
+        other.workspace.open_project(folder)
+        assert other.generate(model_id)[1]["model_text"] == draft["model_text"]
+        made = meanwhile(
+            monkeypatch,
+            other.workspace,
+            "saved_ai_draft",
+            lambda: (engine.lookup(model_id), engine.save(model_id, draft["model_text"], OP2)),
+        )
+        status, answer = other.save(model_id, draft["model_text"])  # OP1
+    finally:
+        other.close()
+    assert made[0][0][1]["status"] == "not_committed"
+    assert made[0][1] == (200, committed(model_id, OP2, "v001", "v002"))
+    assert (status, answer["error"]["code"]) == (409, "revision_conflict")
+    assert answer["error"]["current_revision"] == "v002"
+
+
+@pytest.mark.parametrize(
+    "holder",
+    [
+        "this operation's save, in this process",
+        pytest.param(
+            "a save in another process",
+            marks=pytest.mark.skipif(model_workspace.fcntl is None, reason="no flock here"),
+        ),
+    ],
+)
+def test_a_save_kept_waiting_by_another_save_is_unknown(engine, project, fake, monkeypatch, holder):
+    # The review of the fix: an engine that cannot take the project's lock cannot tell
+    # whether the save holding it is this operation's, given to another engine too, and a
+    # refusal would be final for the app while that save lands. It answers unknown,
+    # having written nothing, and lookup, which waits for the lock, gives the outcome.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    monkeypatch.setattr(model_workspace, "LOCK_TIMEOUT_S", 0.2)
+    made = []
+    try:
+        other.workspace.open_project(folder)
+        assert other.generate(model_id)[1]["model_text"] == draft["model_text"]
+        before = snapshot(folder)
+        if holder == "a save in another process":
+            import fcntl
+
+            held = os.open(folder / "versions", os.O_RDONLY)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX)  # what another engine holds while it saves
+                status, answer = other.save(model_id, draft["model_text"])
+                assert snapshot(folder) == before
+            finally:
+                os.close(held)
+        else:  # the other engine is writing this operation's version, holding the lock
+            entered, release = threading.Event(), threading.Event()
+            put = model_workspace._put
+
+            def slow_put(path, data, *, replace):
+                if path.name == "v002.yaml":
+                    entered.set()
+                    release.wait(10)
+                return put(path, data, replace=replace)
+
+            monkeypatch.setattr(model_workspace, "_put", slow_put)
+            saving = threading.Thread(
+                target=lambda: made.append(engine.save(model_id, draft["model_text"]))
+            )
+            saving.start()
+            try:
+                assert entered.wait(10)
+                status, answer = other.save(model_id, draft["model_text"])
+            finally:
+                release.set()
+                saving.join(10)
+        outcome = other.lookup(model_id)
+    finally:
+        other.close()
+    assert (status, answer["status"]) == (200, "unknown")
+    assert app_reads(answer, model_id, "v001", OP1) == "unknown"
+    if holder == "a save in another process":  # nothing saved the operation
+        assert outcome[1]["status"] == "not_committed"
+        assert len(engine.versions(model_id)) == 1
+    else:  # the save it waited for was this operation's
+        assert made == [(200, committed(model_id, OP1, "v001", "v002"))]
+        assert outcome == made[0] and len(engine.versions(model_id)) == 2
+
+
+def test_a_save_kept_waiting_finds_the_version_its_operation_saved_meanwhile(
+    engine, project, fake, monkeypatch
+):
+    # The save that held the lock, or one before it, may have saved this very operation
+    # by then: that version is the answer, as for any refusal.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    made = []
+
+    def saved_then_busy(model):  # this operation's save ends, and another holds the lock
+        made.append(engine.save(model_id, draft["model_text"]))
+        raise model_workspace._busy()
+
+    try:
+        other.workspace.open_project(folder)
+        assert other.generate(model_id)[1]["model_text"] == draft["model_text"]
+        monkeypatch.setattr(other.workspace, "_lock", saved_then_busy)
+        answer = other.save(model_id, draft["model_text"])
+    finally:
+        other.close()
+    saved = (200, committed(model_id, OP1, "v001", "v002"))
+    assert made == [saved] and answer == saved
+    assert len(engine.versions(model_id)) == 2
+
+
+@pytest.mark.parametrize("second", ["reads", "fails too"])
+def test_a_save_whose_first_read_fails_is_answered_by_the_read_before_its_refusal(
+    engine, project, monkeypatch, second
+):
+    # The review of the fix: a request repeated after its save, whose first read of
+    # project.json fails, is answered by the read before the refusal, with the version it
+    # saved. Where that read fails too, the refusal stands: the engine could not read the
+    # project, a reason of its own, which no other engine's save causes.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    saved = (200, committed(model_id, OP1, "v001", "v002"))
+    assert engine.save(model_id, draft["model_text"]) == saved
+    read, calls = engine.workspace.saved_ai_draft, []
+
+    def fails_first(*args):
+        calls.append(args)
+        if len(calls) == 1 or second == "fails too":
+            raise ReviewError("workspace_failure", "The project folder could not be read.")
+        return read(*args)
+
+    monkeypatch.setattr(engine.workspace, "saved_ai_draft", fails_first)
+    before = snapshot(folder)
+    status, answer = engine.save(model_id, draft["model_text"])
+    assert len(calls) == 2 and snapshot(folder) == before
+    if second == "reads":
+        assert (status, answer) == saved
+    else:
+        assert (status, answer["error"]["code"]) == (503, "workspace_failure")
+
+
 def test_a_project_lists_at_most_so_many_operations_as_not_saved(engine, project, monkeypatch):
     model_id, folder = project
     monkeypatch.setattr(model_workspace, "MAX_NOT_SAVED", 2)

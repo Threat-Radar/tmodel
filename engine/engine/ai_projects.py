@@ -28,9 +28,14 @@ not saved in project.json, under the project's lock that every engine's saves ta
 flock; without fcntl, on Windows, one engine's), so from then on no engine saves it,
 after a restart too, even a save still on its way.
 While a save or a lookup of an operation runs in this engine, another request for it is
-"unknown". An error answer means the request wrote nothing. The save and lookup answers
-use the names the app's ai-persistence.ts reads (`projectId`, `operationId`), so the host
-can pass them on unchanged.
+"unknown". An error answer means the request wrote nothing. Before a save is refused,
+project.json is read again: a version another engine saved meanwhile for its operation,
+from the same draft and version, is the answer instead (from another draft or version,
+the operation id is refused). A refusal another engine's save of the operation may have
+caused is "unknown" where project.json cannot rule that save out: the project's lock
+busy with another save, or a newer version when project.json cannot be read again. The
+save and lookup answers use the names the app's ai-persistence.ts reads (`projectId`,
+`operationId`), so the host can pass them on unchanged.
 """
 
 from __future__ import annotations
@@ -47,7 +52,12 @@ from typing import Any, Protocol
 import yaml
 
 from engine.ai_paths import DEFAULT_PATHS, DRAFT_SECONDS, AiError
-from engine.model_workspace import MAX_DOCUMENT_BYTES, OPERATION_ID, ProjectWorkspace
+from engine.model_workspace import (
+    MAX_DOCUMENT_BYTES,
+    OPERATION_ID,
+    ProjectBusy,
+    ProjectWorkspace,
+)
 from engine.review_service import _version_summary  # the summary the review saves write
 from engine.review_workspace import ReviewError
 from engine.risk import MATRIX_ID, assess_document
@@ -179,10 +189,15 @@ class ProjectAi:
 
     def save(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """`{"status": "committed", "confirmation": {...}}`, also for a request repeated
-        after its draft was saved; or `{"status": "unknown", ...}` while another request
-        for this operation runs in this engine, or when the engine cannot tell. A
-        ReviewError means this request wrote nothing; only lookup settles an operation
-        as not saved."""
+        after its draft was saved, by this engine or another, even one that saved it while
+        this request was being checked; or `{"status": "unknown", ...}` while another
+        request for this operation runs in this engine, or when the engine cannot tell: a
+        failure it could not settle, the project's lock busy with another save, or a newer
+        version when project.json cannot be read again. A ReviewError means this request
+        wrote nothing. Past the request's own checks, project.json is read again before a
+        refusal: a version that holds the operation is the answer, or, from another draft
+        or version, refuses the operation id. Only lookup settles an operation as not
+        saved."""
         _fields(request, ("model_id", "expected_revision", "operation_id", "model_text"))
         model_id = _id(request["model_id"], "model_id")
         expected = _id(request["expected_revision"], "expected_revision")
@@ -203,8 +218,27 @@ class ProjectAi:
                 saved = self._save(model_id, expected, operation, data, digest)
             else:  # saved before: the same answer, and never a second version
                 _same(saved, expected, digest)
-        except ReviewError:
-            raise  # nothing was written: before any write, or the write was undone
+        except ReviewError as refusal:
+            # Nothing was written: before any write, or the write was undone. But another
+            # engine may have saved this very operation since the check above, and then its
+            # version is the answer, as for a request repeated after its save. A refusal
+            # (the 409 for the version it made, the 403 of an engine that did not draft the
+            # text) would not be: the app takes it as final and never looks the operation
+            # up (kriishnaa-18's re-review of #309).
+            saved, read = self._saved_since(model_id, operation)
+            if saved is not None:
+                _same(saved, expected, digest)
+            elif isinstance(refusal, ProjectBusy) or (
+                refusal.code == "revision_conflict" and not read
+            ):
+                # Refused for another save, which may be this operation's in another engine
+                # and project.json does not rule out: one that holds the project's lock (not
+                # in project.json until it ends), or the newer version's, which project.json
+                # could not be read again to tell. Lookup waits for the lock and settles it
+                # (the review of the fix).
+                return _unknown(model_id, expected, operation)
+            else:
+                raise
         except Exception:
             # Unexpected, perhaps after the commit point: project.json decides.
             try:
@@ -220,6 +254,18 @@ class ProjectAi:
             with self._guard:
                 self._running.discard(key)
         return _committed(model_id, saved["source_revision"], operation, saved["version"])
+
+    def _saved_since(self, model_id: str, operation: str) -> tuple[dict[str, str] | None, bool]:
+        """The version that holds `operation` now, read from project.json again for a
+        request about to be refused, and whether project.json was read: (None, True) when
+        no version holds it, or a lookup answered it as not saved (validation_error on
+        operation_id, final); (None, False) when project.json could not be read."""
+        try:
+            return self.workspace.saved_ai_draft(model_id, operation), True
+        except ReviewError as exc:
+            return None, (exc.code, exc.field) == ("validation_error", "operation_id")
+        except Exception:
+            return None, False
 
     def _save(
         self, model_id: str, expected: str, operation: str, data: bytes, digest: str

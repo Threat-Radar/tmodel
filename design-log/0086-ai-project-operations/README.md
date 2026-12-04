@@ -4,9 +4,9 @@ id: DL-0086
 title: "The desktop host's AI operations on a project: a draft for the exact current version, its save as the next version, and a lookup of a lost save (#302)"
 type: process
 status: draft
-version: "0.2.0"
+version: "0.3.0"
 date: "2026-12-02"
-updated: "2026-12-03"
+updated: "2026-12-04"
 record: DL-0086
 human_owner: Clovier
 bears_on: [DEC-001a, DL-0075, DL-0082, DL-0084]
@@ -186,10 +186,21 @@ kriishnaa-18's, and step 4 (the first RiskScore) is paria03's; none of them is h
 - An engine saves only drafts it made itself: a second engine on the same project (one
   started by hand) has its own. The project folder's lock still orders their saves and
   their lookups' records.
+- Two engines given the same save at the same time can still answer differently, where
+  one refuses it for a reason of its own (it never drafted the text, its own write
+  failed, or it could not read the project) while the other saves it: before that save
+  lands, or after, where `project.json` could not be read again to see it. The refusal
+  is true of the engine that gives it. A refusal the other engine's save may itself have
+  caused is never given so: a `409` follows a finished save, which the read before a
+  refusal finds if it was this operation's (`unknown` where that read fails), and a save
+  the project's lock kept waiting is `unknown` (kriishnaa-18's re-review and the review
+  of the fix, below). The app is to send each save only to its own engine, the sidecar
+  its launcher starts, and to look up an answer it lost (DL-0084), and lookup gives the
+  outcome.
 
 ## How it was checked
 
-- `tests/test_ai_projects.py`, 93 tests, through the real routes with #303's stand-in
+- `tests/test_ai_projects.py`, 110 tests, through the real routes with #303's stand-in
   Ollama: the draft for the current version, every refusal before a prompt, the save and
   its record (the exact answer the app reads, the parent version, the risk summary, the
   description, the original and v001 kept byte for byte), a repeated save, text the
@@ -204,7 +215,11 @@ kriishnaa-18's, and step 4 (the first RiskScore) is paria03's; none of them is h
   clock the test moves; and the reviewer's findings below: another engine's lookup just
   before a save takes the lock, a lookup while another process holds the folder's lock,
   the source changed just before the lock, an answer built past the deadline, and a
-  lookup that would damage `project.json`.
+  lookup that would damage `project.json`; and kriishnaa-18's re-review and the review
+  of the fix below: the same save from two engines, the other engine's save landing
+  between this one's checks or holding the project's lock, a second read of
+  `project.json` that fails, an operation settled as not saved, and a first read that
+  fails.
 - `tests/test_model_workspace.py`: a file, a folder or a link a stopped save left at the
   next version's name, with its mark, is set aside as it was, and the save goes on; a
   save failing at any step puts it back with its mark; a real save killed just before
@@ -232,6 +247,22 @@ kriishnaa-18's, and step 4 (the first RiskScore) is paria03's; none of them is h
   `725c370`'s lookups wrote nothing there. Each of the 25 also fails in a copy with its
   part of the fix broken on purpose, one part at a time: thirteen parts, each break
   caught.
+- The seven tests added for kriishnaa-18's re-review ran on `e667433`, the commit
+  re-reviewed, in a copy of it. Six fail there: the `409` the re-review names; the `403`
+  of an engine that never drafted the text; an operation id that saved another draft
+  (`409` there) or a draft for another version (`403` there), now refused for the id
+  (`422`); and the two whose second read of `project.json` fails, only because
+  `e667433` makes no second read. The seventh, a version another operation made, is
+  `409` there and here.
+- Of the ten tests added for the review of the fix, nine fail on `e667433` too: a `409`
+  or a `503` where the answer is now `unknown` or the version saved, and the two whose
+  first read fails, which it answers `503` without a second read. Six fail on the fix's
+  first draft: the `409` whose second read fails and the save the lock kept waiting,
+  each refused there. The tenth, an operation settled as not saved, is `409` on all
+  three. Each of 14 parts of the fix, broken on purpose one at a time, fails a test.
+- The re-review's order and the lock's, run with two real engine processes given the
+  same save: on `e667433` the second engine answers `409`, and `503` after waiting 10
+  seconds for the lock; now `committed`, and `unknown`; lookup says committed each time.
 - The engine's suite (here without `test_store.py`, `test_store_export.py` and
   `test_store_library.py`, which need `pyoxigraph`; CI runs them), `ruff check` and
   `ruff format --check` (CI's ruff 0.17.6), `bin/validate-archdoc` and `git diff --check`
@@ -339,6 +370,62 @@ five findings fixed. What it found besides is fixed here:
    and a lookup now check the new `project.json` first and refuse with
    `workspace_failure`, writing nothing.
 
+## kriishnaa-18's re-review of e667433 (2026-12-04)
+
+kriishnaa-18 found the five fixes above held (durable save settlement, source integrity,
+interrupted-write recovery, revision conflicts, generation deadlines), with the frontend
+contract, the integrated Alpine workflow and the packaged macOS checks, and one P2 left:
+
+1. **P2, one operation, two outcomes.** Two engine processes given the same save
+   (operation id, source version and draft) answered differently: one saved `v002`, the
+   other answered `409 revision_conflict`, and a lookup then said committed. #305 takes a
+   `409` as a definite conflict and never looks the operation up. The second engine
+   looked for a version holding the operation, then compared the current version, and
+   the first engine's save landed between the two. Now `project.json` is read again
+   just before a refusal, and a version that holds the operation, from the same draft
+   and source version, is the answer (`200`, committed), as for a request repeated after
+   its save; from another draft or source version, the operation id is refused (`422`),
+   as for a repeated request too.
+
+The same gap gave a `403` as well: an engine that never drafted the text (as after a
+restart) refused it after the other engine's save of the operation had landed behind its
+version check. The read before a refusal answers that one too. A refusal for the
+engine's own reason, such as that `403`, still stands where the read fails, or when it is
+given before the other engine's save has finished (Limits); a `409` whose read fails is
+`unknown` (the review of the fix, below).
+
+## The review of the re-review fix (2026-12-04)
+
+One review agent read the fix above and swept the module for its siblings, with two real
+engine processes. It found the re-review's order closed (two processes given the same
+save: `e667433` answered `409` in one, the fix `committed` in both), and four things
+more, fixed here:
+
+1. **A failed second read still gave the `409`.** Where `project.json` could not be read
+   again, the conflict stood, though the newer version could be this operation's, saved
+   by the other engine: the answer the re-review is about. The save's own rule is
+   `unknown` when the engine cannot tell, as for a failure it cannot settle. Now a `409`
+   whose second read fails is `unknown`, and lookup tells.
+2. **Another order, through the project's lock.** An engine that waited more than 10
+   seconds for the lock, held by the other engine while it saved the same operation,
+   answered `503 save_failure` ("Another save of this project is in progress. Retry."),
+   which the host passes on as a refusal, and the other engine's save then landed. A
+   save that holds the lock is not in `project.json` until it ends, so no read can rule
+   it out: a save the lock keeps waiting is now `unknown`, unless the read before the
+   refusal finds a version holding its operation, which is the answer. Lookup waits for
+   the lock and settles it. The workspace marks the refusal (`ProjectBusy`, still
+   `save_failure` to every other caller) so the save can tell it from a failed write.
+3. **Words that said more than the code.** The module's and the save's docstrings, and
+   AI_PROPOSALS.md, said a save is refused only once `project.json` lists no version for
+   its operation: not so for an operation id that saved another draft (refused, with a
+   version holding it), for a refusal before any read (a malformed request, a project
+   this engine has not opened), or where the second read failed. AI_PROPOSALS.md, which
+   the host's authors read, said "the draft was not saved" with no word of two engines.
+   Each now says what the code does, and Limits gives every order left, not one.
+4. **A path without a test.** A request whose first read of `project.json` fails is now
+   answered by the second (the version its operation saved, where `e667433` said `503`);
+   where that one fails too, the refusal stands. Both are tested now.
+
 ## What a human accepted
 
 - Clovier, 2026-12-02: after kriishnaa-18 asked for DL-0084's steps 1 and 2 first, asked
@@ -346,6 +433,8 @@ five findings fixed. What it found besides is fixed here:
   decides on a pull request.
 - Clovier, 2026-12-03: asked for kriishnaa-18's findings on `725c370` to be fixed
   ("fix 309").
+- Clovier, 2026-12-04: asked for the finding of kriishnaa-18's re-review of `e667433` to
+  be fixed ("yes fix both").
 
 The code and the wording are Claude Code's draft until the pull request review accepts
 them.
@@ -364,7 +453,18 @@ them.
   write that could disagree with `project.json`, whose rename is the one commit point.
 - **Settling an operation when its save fails.** An error answer settles nothing: only
   a lookup does, under the lock, so a save that failed, perhaps because the folder
-  cannot be written, needs no second write.
+  cannot be written, needs no second write. Nor does a refusal settle it so that two
+  engines never disagree (kriishnaa-18's re-review): an engine that never drafted the
+  text would then stop the engine that did from saving it.
+- **Reading `project.json` again under the project's lock** before a refusal, to wait
+  for a save in flight: every refusal would wait for the lock (up to about 20 seconds),
+  and a save that has not taken the lock yet would still land after the refusal.
+- **`unknown` for every refusal whose second read fails** (the review of the fix
+  suggested it beyond the `409`): a refusal for the engine's own reason (it never drafted
+  the text, its write failed, `project.json` is damaged) says why this engine did not
+  save the operation, true whatever another engine does. As `unknown` it would hide that
+  reason behind a lookup that, for a damaged `project.json`, fails the same way. Only a
+  refusal another engine's save of the operation may have caused is `unknown`.
 - **Removing an interrupted save's file,** or writing over it: it could be a real
   version (DL-0075).
 - **Setting aside any file at the next version's name** (the first fix for
@@ -379,8 +479,8 @@ them.
 
 - **kriishnaa-18 (DL-0084 step 3):** the native commands on `X-Tmodel-Ai: 1` sockets,
   `--enable-ai` in the launcher, and the host's reading of the answers: a save's `409` is
-  the app's conflict, any other error its refusal, and only a missing or unreadable
-  answer a lookup.
+  the app's conflict, any other error its refusal, and `unknown` (now also for a save the
+  project's lock kept waiting) or a missing or unreadable answer a lookup.
 - **paria03 (DL-0084 step 4):** the first RiskScore for a drafted threat.
 - **Stopping a draft when the host closes its socket,** if waiting out the limit proves a
   problem.
