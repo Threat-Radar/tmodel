@@ -251,10 +251,13 @@ class AiRoutes:
 
     def _ai_generate(self) -> tuple[int, bytes]:
         """A draft for a project's current version: its answer is the JSON to send, and
-        every error is one the app's ai-contract.ts reads."""
+        every error is one the app's ai-contract.ts reads. The draft's time counts from
+        here, before the body is read (kriishnaa-18's review of #309)."""
+        projects = self.ai_projects
+        started = projects.monotonic() if projects is not None else None
         try:
             request = self._ai_host_request(SMALL_BODY)
-            return 200, self.ai_projects.generate(request)
+            return 200, self.ai_projects.generate(request, started=started)
         except AiError as exc:
             status, payload = self._ai_error(exc)
         except Exception:  # never a traceback or a path in the answer

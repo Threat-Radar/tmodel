@@ -162,11 +162,13 @@ larger draft is refused, never cut off. The engine remembers each draft it gives
 version and the SHA-256 of its `model_text`, with the SHA-256 of the version it was made
 from, the newest 256, in memory: a save stores only one of those.
 
-A draft for a project stops after 290 seconds, all its attempts included: the app waits
-five minutes, counted from before the host opens its socket, so it gets the engine's own
-answer, a draft or `generation_timeout`. Closing the socket does not stop a draft: the
-engine finishes it or stops at that limit, and the answer is dropped; until then another
-draft answers `busy`.
+A generate stops 290 seconds after its request arrives, before its body is read: reading
+the version, every attempt and building the answer all count. Past it the answer is
+`generation_timeout`, and the draft is not given out, so it cannot be saved. The app
+waits five minutes, counted from before the host opens its socket, so it gets the
+engine's own answer, a draft or `generation_timeout`. Closing the socket does not stop a
+draft: the engine finishes it or stops at that limit, and the answer is dropped; until
+then another draft answers `busy`.
 
 ### `POST /ai/project/save`
 
@@ -175,10 +177,12 @@ Request: `{"model_id", "expected_revision", "operation_id", "model_text"}`, at m
 `expected_revision` its `source.revision`. `operation_id` is a lower-case UUID
 (`crypto.randomUUID()`), a new one for each save a person asks for.
 
-The engine saves the text as the project's next version only if it drafted that exact
-text for that version, the version is still the current one (checked again under the
-project's lock), and the text passes the checks every save makes: the schema, and the
-graph checks of the risk calculation. The new version's description says it is an AI
+The engine saves the text as the project's next version only if the version is still
+the current one, it drafted that exact text for that version, that version still has
+the content the draft was made from, and the text passes the checks every save makes:
+the schema, and the graph checks of the risk calculation. The version and its content
+are checked again under the project's lock: the SHA-256 `project.json` lists for the
+version, and its file's bytes. The new version's description says it is an AI
 draft, not yet reviewed; its summary is the risk summary a review save writes; and its
 record in `project.json` keeps `ai_draft`: the operation id, the text's SHA-256 and the
 draft's `generated_by` (MODEL_WORKSPACE.md). The original and every earlier version stay
@@ -203,17 +207,18 @@ request for the same operation, a save or a lookup, is still running, or the sav
 in a way the engine could not settle. Ask lookup.
 
 An error means the request wrote nothing; for a new operation id, as the app sends, the
-draft was not saved. To try again, save with a new operation id: one that ended in an
-error may be refused. So the host can pass `409` on as the app's conflict and any other
-error as its refusal, and only a missing or unreadable answer needs a lookup.
+draft was not saved. To try again, save with a new operation id, as the app does for
+every save a person asks for. So the host can pass `409` on as the app's conflict and
+any other error as its refusal, and only a missing or unreadable answer needs a
+lookup.
 
 | Status | Code | When |
 |---|---|---|
-| 409 | `revision_conflict` | another version was saved since, or the version's content changed under the same label (a folder put back from a copy); `current_revision` names the current version |
+| 409 | `revision_conflict` | another version was saved since (also for a draft the engine no longer remembers), or the version's content changed under the same label (a folder put back from a copy); `current_revision` names the current version |
 | 403 | `permission_denied` | no secret or a wrong one, an `Origin`, a project this engine has not opened, or text this engine did not draft for that version (after a restart it remembers none: generate again) |
 | 422 | `validation_error` | a malformed field (`fields` names it); an operation id that saved a different draft; or one already reported as not saved |
-| 404 | `not_found` | the project folder or its `project.json` is gone since the host opened it |
-| 503 | `save_failure`, `workspace_failure` | the write failed and was undone, or the project folder could not be read, or `project.json` is damaged |
+| 404 | `not_found` | the project folder or its `project.json` is gone since the host opened it, or the draft's source version file is gone or was changed outside the app |
+| 503 | `save_failure`, `workspace_failure` | the write failed and was undone, or the project folder could not be read, or `project.json` is damaged; or (`workspace_failure`) a file the save may not move aside is at the next version's name: move it out, then save |
 | 503 | `not_enabled` | as for generate |
 
 No answer at all (the socket closed, or the app's 30 seconds ran out) is unknown: ask
@@ -227,11 +232,20 @@ the draft's source version. `200` is one of:
 - `committed`, as above, with the version that save made, also after later versions are
   saved and after the engine restarts: lookup reads `project.json`;
 - `{"status": "not_committed", "source": {"projectId", "revision"}, "operationId"}`: not
-  saved, and final. A save with that operation id is refused from then on, even one
-  still on its way to the engine;
-- `unknown`, as above, while a save or another lookup of that operation is running.
+  saved, and final. `project.json` lists the operation id as not saved (`ai_not_saved`,
+  MODEL_WORKSPACE.md), written under the project's lock, so a save with it is refused
+  from then on by any engine on the Mac, after a restart too, even one still on its way
+  (engines share the lock through `flock`; on Windows, which has none, only within one
+  engine);
+- `unknown`, as above, while a save or another lookup of that operation is running in
+  this engine.
 
-Its errors are save's, without `revision_conflict`; the app reads any of them as unknown.
+Its errors are save's, without `revision_conflict`, and a lookup that answers one
+records nothing: `save_failure` when another save held the project's lock too long (up
+to about 20 seconds: 10 for this engine's own lock, 10 for the folder's) or the answer
+could not be written, as in a project folder the engine cannot write, where every such
+lookup answers it; and `workspace_failure` also when the project already lists 1,024
+operation ids as not saved. The app reads any of them as unknown.
 The save and lookup answers use the names #305's `ai-persistence.ts` reads (`projectId`,
 `operationId`), so the host passes them on unchanged.
 

@@ -28,7 +28,7 @@ from test_ai_paths import (
 )
 from workspace_support import TOKEN, Clock, Tokens, fail_at, projects, snapshot
 
-from engine import ai_paths, ai_projects
+from engine import ai_paths, ai_projects, model_workspace
 from engine.api import ai_routes, server
 from engine.api.ai_routes import AiService, install_ai_routes
 from engine.api.host_reviews import HostReviewAPI
@@ -267,8 +267,19 @@ def test_generate_is_busy_while_another_draft_runs(engine, project, fake):
     assert fake.requests == []
 
 
+class Seconds:
+    """A monotonic clock that moves only when a test moves it."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
 def test_a_project_draft_stops_ten_seconds_before_the_app_gives_up(engine, project, monkeypatch):
     model_id, _ = project
+    engine.service.monotonic = Seconds()  # no time passes
     limits = []
     real = ai_routes.draft
 
@@ -282,6 +293,58 @@ def test_a_project_draft_stops_ten_seconds_before_the_app_gives_up(engine, proje
     assert limits == [ai_projects.PROJECT_DRAFT_SECONDS, ai_paths.DRAFT_SECONDS]
     # #305's GENERATION_TIMEOUT_MS is five minutes, counted before the host's socket opens.
     assert ai_projects.PROJECT_DRAFT_SECONDS == 5 * 60 - 10
+
+
+def test_the_deadline_counts_the_whole_operation_from_the_requests_arrival(
+    engine, project, fake, monkeypatch
+):
+    # kriishnaa-18's review of #309: reading the body and the version came before the
+    # draft's 290 seconds started, and an answer built after them was still given out.
+    model_id, folder = project
+    clock = engine.service.monotonic = Seconds()
+    spent = {"body": 20.0, "read": 30.0, "draft": 0.0}
+    body = ai_routes.AiRoutes._ai_body
+    read = engine.workspace.current_version_text
+    draft = engine.ai.draft_answer
+    limits, texts = [], []
+
+    def slow_body(self, *args, **kwargs):
+        clock.now += spent["body"]
+        return body(self, *args, **kwargs)
+
+    def slow_read(*args, **kwargs):
+        clock.now += spent["read"]
+        return read(*args, **kwargs)
+
+    def slow_draft(text, paths, *, seconds):
+        limits.append(seconds)
+        answer = draft(text, paths, seconds=seconds)
+        texts.append(answer["model_text"])
+        clock.now += spent["draft"]
+        return answer
+
+    monkeypatch.setattr(ai_routes.AiRoutes, "_ai_body", slow_body)
+    monkeypatch.setattr(engine.workspace, "current_version_text", slow_read)
+    monkeypatch.setattr(engine.ai, "draft_answer", slow_draft)
+    assert engine.generate(model_id)[0] == 200
+    assert limits == [ai_projects.PROJECT_DRAFT_SECONDS - 50]  # what the reads left
+
+    spent["read"] = ai_projects.PROJECT_DRAFT_SECONDS - 20  # the reads took all of it
+    asked = len(fake.requests)
+    status, answer = engine.generate(model_id)
+    assert (status, answer["error"]["code"]) == (504, "generation_timeout")
+    assert answer["error"]["message"] == "The draft did not finish within 290 s."
+    assert len(fake.requests) == asked and len(limits) == 1  # no prompt was sent
+
+    spent["read"], spent["draft"] = 30.0, ai_projects.PROJECT_DRAFT_SECONDS - 49
+    fake.answers = [other_answer]  # a draft unlike the one given out above
+    status, answer = engine.generate(model_id)  # drafted, but done one second too late
+    assert (status, answer["error"]["code"]) == (504, "generation_timeout")
+    assert len(limits) == 2 and texts[-1] != texts[0]
+    before = snapshot(folder)
+    status, answer = engine.save(model_id, texts[-1])  # never given out, so never saved
+    assert (status, answer["error"]["code"]) == (403, "permission_denied")
+    assert snapshot(folder) == before
 
 
 def test_other_methods_and_the_preflight_are_refused_without_cors(engine, project):
@@ -354,8 +417,11 @@ def test_saving_again_with_the_same_operation_id_never_makes_a_second_version(en
     assert engine.save(model_id, draft["model_text"]) == first  # the answer was lost: again
     assert snapshot(folder) == after_first and len(engine.versions(model_id)) == 2
     status, answer = engine.save(model_id, draft["model_text"], operation=OP2)
-    assert (status, answer["error"]["code"]) == (403, "permission_denied")  # used up
-    assert len(engine.versions(model_id)) == 2
+    # Used up, and from an older version: a conflict, so the app reloads and drafts again
+    # (kriishnaa-18's review of #309: it was a refusal, which the app cannot act on).
+    assert (status, answer["error"]["code"]) == (409, "revision_conflict")
+    assert answer["error"]["current_revision"] == "v002"
+    assert snapshot(folder) == after_first
 
 
 def test_save_takes_only_a_draft_this_engine_made_for_that_version(engine, project, fake):
@@ -368,8 +434,6 @@ def test_save_takes_only_a_draft_this_engine_made_for_that_version(engine, proje
     assert tampered != draft["model_text"]
     status, answer = engine.save(model_id, tampered, operation=OP2)
     assert (status, answer["error"]["code"]) == (403, "permission_denied")
-    status, answer = engine.save(model_id, draft["model_text"], operation=OP3, expected="v002")
-    assert (status, answer["error"]["code"]) == (403, "permission_denied")  # issued for v001
     restarted = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
     try:  # an engine that did not draft it: after a restart, generate again
         restarted.workspace.open_project(folder)
@@ -378,6 +442,12 @@ def test_save_takes_only_a_draft_this_engine_made_for_that_version(engine, proje
     finally:
         restarted.close()
     assert snapshot(folder) == before
+    # A draft for v001 is no draft for v002, even once v002 is the current version.
+    document = engine.workspace.read(model_id, "v001").document
+    engine.workspace.save_version(model_id, "v001", document, "A person's change")
+    status, answer = engine.save(model_id, draft["model_text"], operation=OP3, expected="v002")
+    assert (status, answer["error"]["code"]) == (403, "permission_denied")  # issued for v001
+    assert len(engine.versions(model_id)) == 2
 
 
 def test_a_draft_from_an_older_version_is_a_conflict(engine, project):
@@ -398,18 +468,100 @@ def test_a_version_put_back_with_other_content_is_a_conflict(engine, project):
     engine.workspace.save_version(model_id, "v001", document, "A person's change")
     _, draft = engine.generate(model_id, "v002")
     # The folder is put back from a copy whose v002 has other content under that label.
-    version = folder / "versions" / "v002.yaml"
-    changed = version.read_bytes() + b"# from another copy\n"
-    version.write_bytes(changed)
-    path = folder / "project.json"
-    record = json.loads(path.read_text(encoding="utf-8"))
-    record["versions"][1]["sha256"] = hashlib.sha256(changed).hexdigest()
-    path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    put_back_from_a_copy(folder)
     before = snapshot(folder)
     status, answer = engine.save(model_id, draft["model_text"], expected="v002")
     assert (status, answer["error"]["code"]) == (409, "revision_conflict")
     assert answer["error"]["current_revision"] == "v002"
     assert snapshot(folder) == before
+
+
+def put_back_from_a_copy(folder, label="v002"):
+    """Give version `label` other content, project.json's digest for it included, as a
+    folder put back from another copy would."""
+    version = folder / "versions" / f"{label}.yaml"
+    changed = version.read_bytes() + b"# from another copy\n"
+    version.write_bytes(changed)
+    path = folder / "project.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["versions"][int(label[1:]) - 1]["sha256"] = hashlib.sha256(changed).hexdigest()
+    path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+
+def test_a_version_put_back_while_the_save_runs_is_a_conflict(engine, project, monkeypatch):
+    # kriishnaa-18's review of #309: the source's digest was compared once, before the
+    # project's lock; it is compared again under it.
+    model_id, folder = project
+    document = engine.workspace.read(model_id, "v001").document
+    engine.workspace.save_version(model_id, "v001", document, "A person's change")
+    _, draft = engine.generate(model_id, "v002")
+    checked, calls = engine.workspace._checked, []
+
+    def put_back_meanwhile(*args, **kwargs):  # after the first checks, before the lock
+        data = checked(*args, **kwargs)
+        calls.append(1)
+        put_back_from_a_copy(folder)
+        return data
+
+    monkeypatch.setattr(engine.workspace, "_checked", put_back_meanwhile)
+    status, answer = engine.save(model_id, draft["model_text"], expected="v002")
+    assert calls == [1]
+    assert (status, answer["error"]["code"]) == (409, "revision_conflict")
+    assert answer["error"]["current_revision"] == "v002"
+    assert len(engine.versions(model_id)) == 2
+
+
+def test_a_version_file_changed_outside_the_app_is_never_saved_from(engine, project):
+    # kriishnaa-18's review of #309: the save trusted project.json's digest for the
+    # draft's source and never read the file, so a source changed on disk was missed.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    source = folder / "versions" / "v001.yaml"
+    source.write_bytes(source.read_bytes() + b"# changed outside the app\n")
+    before = snapshot(folder)
+    status, answer = engine.save(model_id, draft["model_text"])
+    assert (status, answer["error"]["code"]) == (404, "not_found")
+    assert "outside the app" in answer["error"]["message"]
+    assert snapshot(folder) == before
+    source.unlink()  # or gone, as a sync tool might do
+    status, answer = engine.save(model_id, draft["model_text"], OP2)
+    assert (status, answer["error"]["code"]) == (404, "not_found")
+    assert len(engine.versions(model_id)) == 1
+
+
+def test_a_draft_for_an_older_version_is_a_conflict_after_a_restart_too(engine, project, fake):
+    # kriishnaa-18's review of #309: a draft the engine no longer remembered was refused
+    # before its version was compared, so the app could not tell it to reload.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    document = engine.workspace.read(model_id, "v001").document
+    engine.workspace.save_version(model_id, "v001", document, "A person's change")
+    restarted = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    try:
+        restarted.workspace.open_project(folder)
+        status, answer = restarted.save(model_id, draft["model_text"])
+        assert (status, answer["error"]["code"]) == (409, "revision_conflict")
+        assert answer["error"]["current_revision"] == "v002"
+    finally:
+        restarted.close()
+
+
+def test_a_save_stopped_before_its_commit_point_never_stops_the_next_one(engine, project):
+    # kriishnaa-18's review of #309: a save stopped before its commit point (the engine
+    # killed, the Mac's power cut) left a versions/v002.yaml that project.json does not
+    # list, and every later save of the project was refused.
+    model_id, folder = project
+    left = folder / "versions" / "v002.yaml"
+    left.write_bytes(b"left by a save that never committed\n")
+    (folder / "versions" / ".v002.yaml.saving").touch()  # its mark, which it never removed
+    _, draft = engine.generate(model_id)
+    status, answer = engine.save(model_id, draft["model_text"])
+    assert (status, answer) == (200, committed(model_id, OP1, "v001", "v002"))
+    aside = [p for p in (folder / "versions").iterdir() if p.name.endswith(".interrupted")]
+    assert [p.read_bytes() for p in aside] == [b"left by a save that never committed\n"]
+    assert re.fullmatch(r"\.v002\.yaml\.[0-9a-f]{16}\.interrupted", aside[0].name)
+    saved = engine.workspace.read(model_id, "v002").document
+    assert saved == yaml.safe_load(draft["model_text"])
 
 
 def test_one_operation_id_saves_one_draft_only(engine, project, fake):
@@ -537,6 +689,213 @@ def test_not_saved_is_final_even_for_a_save_still_on_its_way(engine, project):
     )  # a new operation saves the same draft
 
 
+def test_not_saved_stays_final_after_a_restart_and_in_another_engine(engine, project, fake):
+    # kriishnaa-18's review of #309: "not saved" was remembered in memory only, so a
+    # restarted engine, or a second one on the same folder, could still save the operation.
+    model_id, folder = project
+    assert engine.lookup(model_id, OP2)[1]["status"] == "not_committed"
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    try:
+        other.workspace.open_project(folder)
+        assert other.lookup(model_id, OP3)[1]["status"] == "not_committed"
+        _, draft = engine.generate(model_id)
+        before = snapshot(folder)
+        for operation in (OP2, OP3):  # OP3 was looked up in the other engine
+            status, answer = engine.save(model_id, draft["model_text"], operation)
+            assert (status, answer["error"]["fields"][0]["field"]) == (422, "operation_id")
+        _, drafted = other.generate(model_id)  # as after a restart: its own draft
+        status, answer = other.save(model_id, drafted["model_text"], OP2)
+        assert (status, answer["error"]["fields"][0]["field"]) == (422, "operation_id")
+        assert snapshot(folder) == before
+        assert other.lookup(model_id, OP2)[1]["status"] == "not_committed"
+        assert engine.lookup(model_id, OP3)[1]["status"] == "not_committed"
+        assert snapshot(folder) == before  # an answer recorded once, then read
+    finally:
+        other.close()
+    listed = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+    assert listed["ai_not_saved"] == [OP2, OP3]
+    assert len(engine.versions(model_id)) == 1
+
+
+def test_a_lookup_just_before_the_save_takes_the_lock_stops_it(engine, project, fake, monkeypatch):
+    # A save checks the id before the project's lock and again under it, from project.json
+    # read there: another engine's lookup between the two is final, and the save then
+    # refuses the id (the review of kriishnaa-18's fixes: no test held this).
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    lock, answers = engine.workspace._lock, []
+
+    def lookup_first(model):  # after the save's first checks, before its lock
+        if not answers:
+            answers.append(other.lookup(model_id, OP1))
+        return lock(model)
+
+    try:
+        other.workspace.open_project(folder)
+        monkeypatch.setattr(engine.workspace, "_lock", lookup_first)
+        status, answer = engine.save(model_id, draft["model_text"])
+    finally:
+        other.close()
+    assert answers[0][1]["status"] == "not_committed"
+    assert (status, answer["error"]["fields"][0]["field"]) == (422, "operation_id")
+    project_json = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+    assert project_json["ai_not_saved"] == [OP1]
+    assert len(project_json["versions"]) == 1
+    assert engine.lookup(model_id, OP1)[1]["status"] == "not_committed"
+
+
+@pytest.mark.skipif(model_workspace.fcntl is None, reason="no flock on this platform")
+def test_a_lookup_waits_for_the_lock_another_process_holds(engine, project, monkeypatch):
+    # Engines in two processes share no thread lock: the flock on versions/ orders them.
+    import fcntl
+
+    model_id, folder = project
+    monkeypatch.setattr(model_workspace, "LOCK_TIMEOUT_S", 0.2)
+    held = os.open(folder / "versions", os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)  # what another engine holds while it saves
+        before = snapshot(folder)
+        status, answer = engine.lookup(model_id, OP1)
+        assert (status, answer["error"]["code"]) == (503, "save_failure")
+        assert snapshot(folder) == before  # nothing recorded
+    finally:
+        os.close(held)
+    assert engine.lookup(model_id, OP1)[1]["status"] == "not_committed"
+
+
+def test_a_source_changed_just_before_the_save_takes_the_lock_is_never_saved_from(
+    engine, project, monkeypatch
+):
+    # The source file's bytes are read under the project's lock, not before it.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    lock, changed = engine.workspace._lock, []
+
+    def change_first(model):
+        if not changed:
+            source = folder / "versions" / "v001.yaml"
+            source.write_bytes(source.read_bytes() + b"# changed outside the app\n")
+            changed.append(source)
+        return lock(model)
+
+    monkeypatch.setattr(engine.workspace, "_lock", change_first)
+    status, answer = engine.save(model_id, draft["model_text"])
+    assert changed and (status, answer["error"]["code"]) == (404, "not_found")
+    project_json = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+    assert len(project_json["versions"]) == 1
+
+
+def test_an_answer_built_past_the_deadline_is_never_given_out(engine, project, monkeypatch):
+    # The deadline is checked last, after the answer is built.
+    model_id, _ = project
+    clock = engine.service.monotonic = Seconds()
+    draft, texts = engine.ai.draft_answer, []
+
+    def drafted(text, paths, *, seconds):
+        answer = draft(text, paths, seconds=seconds)
+        texts.append(answer["model_text"])
+        return answer
+
+    class SlowJson:  # building the answer takes the rest of the time, and a second more
+        def __getattr__(self, name):
+            return getattr(json, name)
+
+        def dumps(self, *args, **kwargs):
+            clock.now += ai_projects.PROJECT_DRAFT_SECONDS + 1
+            return json.dumps(*args, **kwargs)
+
+    monkeypatch.setattr(engine.ai, "draft_answer", drafted)
+    monkeypatch.setattr(ai_projects, "json", SlowJson())
+    status, answer = engine.generate(model_id)
+    assert (status, answer["error"]["code"]) == (504, "generation_timeout")
+    monkeypatch.setattr(ai_projects, "json", json)
+    status, answer = engine.save(model_id, texts[0])  # it was never given out
+    assert (status, answer["error"]["code"]) == (403, "permission_denied")
+
+
+def test_a_lookup_that_would_damage_project_json_records_nothing(engine, project, monkeypatch):
+    model_id, folder = project
+    valid = model_workspace._valid_project
+    monkeypatch.setattr(
+        model_workspace, "_valid_project", lambda p: valid(p) and not p.get("ai_not_saved")
+    )
+    before = snapshot(folder)
+    status, answer = engine.lookup(model_id, OP1)
+    assert (status, answer["error"]["code"]) == (503, "workspace_failure")
+    assert snapshot(folder) == before
+
+
+def test_a_lookup_waits_for_a_save_another_engine_is_making(engine, project, fake, monkeypatch):
+    # The answer is decided under the project's lock, the lock every engine's saves take,
+    # so one engine never says "not saved" while another engine's save goes on to commit.
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    entered, release = threading.Event(), threading.Event()
+    put = model_workspace._put
+
+    def slow_put(path, data, *, replace):
+        if path.name == "v002.yaml":  # the save holds the project's lock here
+            entered.set()
+            release.wait(10)
+        return put(path, data, replace=replace)
+
+    monkeypatch.setattr(model_workspace, "_put", slow_put)
+    other = Engine(fake, workspace=ProjectWorkspace(schema_check=False))
+    saved, looked = [], []
+    saving = threading.Thread(
+        target=lambda: saved.append(engine.save(model_id, draft["model_text"]))
+    )
+    looking = threading.Thread(target=lambda: looked.append(other.lookup(model_id)))
+    try:
+        other.workspace.open_project(folder)
+        saving.start()
+        assert entered.wait(10)
+        looking.start()
+        looking.join(0.5)
+        assert not looked  # it waits for the lock
+    finally:
+        release.set()
+        saving.join(10)
+        if looking.is_alive() or looked:
+            looking.join(10)
+        other.close()
+    assert saved == [(200, committed(model_id, OP1, "v001", "v002"))]
+    assert looked == [(200, committed(model_id, OP1, "v001", "v002"))]
+
+
+def test_a_project_lists_at_most_so_many_operations_as_not_saved(engine, project, monkeypatch):
+    model_id, folder = project
+    monkeypatch.setattr(model_workspace, "MAX_NOT_SAVED", 2)
+    for operation in (OP1, OP2):
+        assert engine.lookup(model_id, operation)[1]["status"] == "not_committed"
+    before = snapshot(folder)
+    status, answer = engine.lookup(model_id, OP3)  # it cannot record a third
+    assert (status, answer["error"]["code"]) == (503, "workspace_failure")
+    assert app_reads(answer, model_id, "v001", OP3) == "unknown"
+    assert snapshot(folder) == before
+    assert engine.lookup(model_id, OP2)[1]["status"] == "not_committed"  # still read
+    _, draft = engine.generate(model_id)  # never reported as not saved, so it may save
+    assert engine.save(model_id, draft["model_text"], OP3)[1] == committed(
+        model_id, OP3, "v001", "v002"
+    )
+
+
+@pytest.mark.parametrize("listed", [OP2, None, {OP2: 1}, [OP_UPPER], [OP2, OP2], [OP2, 2], [OP1]])
+def test_a_damaged_not_saved_list_makes_the_project_damaged(engine, project, listed):
+    model_id, folder = project
+    _, draft = engine.generate(model_id)
+    assert engine.save(model_id, draft["model_text"])[0] == 200  # OP1 saved v002
+    path = folder / "project.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**record, "ai_not_saved": listed}, indent=2), encoding="utf-8")
+    status, answer = engine.lookup(model_id, OP3)
+    assert (status, answer["error"]["code"]) == (503, "workspace_failure")
+    with pytest.raises(ReviewError) as error:
+        engine.workspace.list_versions(model_id)
+    assert error.value.code == "workspace_failure"
+
+
 def test_a_save_still_running_is_unknown_and_then_resolved(engine, project, monkeypatch):
     model_id, _ = project
     _, draft = engine.generate(model_id)
@@ -572,7 +931,7 @@ def test_a_save_still_running_is_unknown_and_then_resolved(engine, project, monk
 def test_a_slow_lookup_holds_up_no_other_operation(engine, project, monkeypatch):
     model_id, _ = project
     entered, release = threading.Event(), threading.Event()
-    real = engine.workspace.saved_ai_draft
+    real = engine.workspace.settle_ai_draft
 
     def slow(*args):
         if args[1] == OP2:  # only this lookup waits, as on a slow or evicted folder
@@ -580,7 +939,7 @@ def test_a_slow_lookup_holds_up_no_other_operation(engine, project, monkeypatch)
             release.wait(10)
         return real(*args)
 
-    monkeypatch.setattr(engine.workspace, "saved_ai_draft", slow)
+    monkeypatch.setattr(engine.workspace, "settle_ai_draft", slow)
     looked = []
     worker = threading.Thread(target=lambda: looked.append(engine.lookup(model_id, OP2)))
     worker.start()
@@ -604,7 +963,9 @@ def test_a_slow_lookup_holds_up_no_other_operation(engine, project, monkeypatch)
     assert len(engine.versions(model_id)) == 2
 
 
-def test_a_failed_write_is_an_error_and_settled_as_not_saved(engine, project, monkeypatch):
+def test_a_failed_write_is_an_error_and_lookup_settles_it_as_not_saved(
+    engine, project, monkeypatch
+):
     model_id, folder = project
     _, draft = engine.generate(model_id)
     before = snapshot(folder)
@@ -614,6 +975,20 @@ def test_a_failed_write_is_an_error_and_settled_as_not_saved(engine, project, mo
     assert str(folder) not in json.dumps(answer)
     assert snapshot(folder) == before
     assert engine.lookup(model_id)[1]["status"] == "not_committed"
+    status, answer = engine.save(model_id, draft["model_text"])  # settled: never saved now
+    assert (status, answer["error"]["fields"][0]["field"]) == (422, "operation_id")
+
+
+def test_lookup_records_nothing_when_it_cannot_and_says_so(engine, project, monkeypatch):
+    model_id, folder = project
+    before = snapshot(folder)
+    fail_at(monkeypatch, "_replace", 1, folder / "project.json")  # its record is not written
+    status, answer = engine.lookup(model_id)
+    assert (status, answer["error"]["code"]) == (503, "save_failure")
+    assert app_reads(answer, model_id, "v001", OP1) == "unknown"
+    assert snapshot(folder) == before
+    _, draft = engine.generate(model_id)  # never reported as not saved, so it may save
+    assert engine.save(model_id, draft["model_text"])[1] == committed(model_id, OP1, "v001", "v002")
 
 
 def test_an_unexpected_failure_is_settled_by_what_project_json_says(
@@ -786,9 +1161,27 @@ def test_save_version_checks_the_ai_draft_record(engine, project, record):
     model_id, folder = project
     before = snapshot(folder)
     document = engine.workspace.read(model_id, "v001").document
+    source = engine.versions(model_id)[0]["sha256"]  # right: only the record is wrong
     with pytest.raises(ReviewError) as error:
-        engine.workspace.save_version(model_id, "v001", document, ai_draft=record)
+        engine.workspace.save_version(
+            model_id, "v001", document, ai_draft=record, source_sha256=source
+        )
     assert error.value.code == "validation_error"
+    assert error.value.field in {"ai_draft", "operation_id"}
+    assert snapshot(folder) == before
+
+
+@pytest.mark.parametrize("source", [None, "A" * 64, "a" * 63, 64])
+def test_save_version_needs_the_digest_of_an_ai_drafts_source(engine, project, source):
+    model_id, folder = project
+    before = snapshot(folder)
+    document = engine.workspace.read(model_id, "v001").document
+    record = {"operation_id": OP1, "sha256": "a" * 64, "generated_by": {}}
+    with pytest.raises(ReviewError) as error:
+        engine.workspace.save_version(
+            model_id, "v001", document, ai_draft=record, source_sha256=source
+        )
+    assert (error.value.code, error.value.field) == ("validation_error", "source_sha256")
     assert snapshot(folder) == before
 
 

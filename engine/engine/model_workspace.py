@@ -83,6 +83,10 @@ MESSAGE_LIMIT = 300
 # A version saved from an AI draft (#302, DL-0086) records the save in this key: the
 # operation id that saved it, the SHA-256 of the draft's text and who drafted it.
 AI_DRAFT = "ai_draft"
+# The operation ids of AI draft saves a lookup answered as not saved (settle_ai_draft):
+# project.json lists them, so no engine ever saves one, after a restart too.
+AI_NOT_SAVED = "ai_not_saved"
+MAX_NOT_SAVED = 1024  # the most a project lists: about 45 KiB of project.json
 
 _PROJECT_ID = re.compile(r"project:[0-9a-f]{32}")
 # The temporary files _put leaves in a project folder if the engine stops mid-write.
@@ -234,6 +238,7 @@ class ProjectWorkspace:
         summary: Mapping[str, Any] | None = None,
         *,
         ai_draft: Mapping[str, Any] | None = None,
+        source_sha256: str | None = None,
     ) -> str:
         """Save `document` as the next version if `expected_revision` is still current.
 
@@ -247,13 +252,20 @@ class ProjectWorkspace:
         "sha256", "generated_by"}`, stored in the new version's record. One operation id
         saves at most one version: if a version already holds it, from the same draft
         and the same source version, that version's label is the answer and nothing is
-        written; from another draft or source, the save is refused.
+        written; from another draft or source, the save is refused, and so is an
+        operation id a lookup answered as not saved (`settle_ai_draft`).
+
+        `source_sha256`, which an AI draft's save must give, is the SHA-256 of the
+        version the draft was made from. Under the lock, `expected_revision` must still
+        have that content: the digest project.json lists (else revision_conflict) and
+        its file's bytes (else not_found, as for any read of a changed file).
         """
         model = self._model(model_id)
         _require_id(expected_revision, "expected_revision")
         description = _description(description)
         summary = _summary(summary)
         draft = _ai_draft(ai_draft)
+        source = _source_digest(source_sha256, draft)
         if isinstance(model, _File):
             _require_current(model.revision, expected_revision)
             raise ReviewError(
@@ -263,12 +275,18 @@ class ProjectWorkspace:
         if draft is not None and (saved := _saved_draft(project, draft, expected_revision)):
             return saved  # saved before by this operation: never a second version
         _require_current(project["current_version"], expected_revision)  # before any work
+        if source is not None:
+            _require_source(project, expected_revision, source)
         data = self._checked(_plain_document(document), project["container"])
         with self._lock(model):
             project = self._project(model_id, model)
             if draft is not None and (saved := _saved_draft(project, draft, expected_revision)):
                 return saved
             _require_current(project["current_version"], expected_revision)
+            if source is not None:
+                # The content the draft was made from, as it is now: the digest
+                # project.json lists, then the file's own bytes (kriishnaa-18's review).
+                self._version_data(model, _require_source(project, expected_revision, source))
             return self._append(model, project, data, description, summary, draft)
 
     def is_open(self, model_id: Any) -> bool:
@@ -306,19 +324,66 @@ class ProjectWorkspace:
     def saved_ai_draft(self, model_id: str, operation_id: str) -> dict[str, str] | None:
         """The version that AI draft save `operation_id` made, or None if no version
         holds it: `{"version", "source_revision", "sha256"}`, read from project.json, so
-        the answer stays the same after later saves and after the engine restarts. A
-        read-only file has none."""
+        the answer stays the same after later saves and after the engine restarts. An
+        operation id a lookup answered as not saved is refused (validation_error, field
+        operation_id). A read-only file has none."""
         model = self._model(model_id)
         if isinstance(model, _File):
             return None
-        for record in self._project(model_id, model)["versions"]:
-            draft = record.get(AI_DRAFT)
-            if draft is not None and draft["operation_id"] == operation_id:
-                return {
-                    "version": record["version"],
-                    "source_revision": record["parent_version"],
-                    "sha256": draft["sha256"],
-                }
+        project = self._project(model_id, model)
+        _refuse_not_saved(project, operation_id)
+        return _saved_record(project, operation_id)
+
+    def settle_ai_draft(self, model_id: str, operation_id: str) -> dict[str, str] | None:
+        """What became of AI draft save `operation_id`, decided for good: the version it
+        made, as `saved_ai_draft` gives it, or None, not saved.
+
+        None is recorded in project.json (`ai_not_saved`) under the project's lock, the
+        lock every engine's saves take (an flock; without fcntl, one engine's), so from
+        then on no engine saves that operation id, after a restart too (kriishnaa-18's
+        review of #309). A read-only file is never saved, so it records nothing. Raises
+        ReviewError, having recorded nothing, when the lock stays busy or the record
+        cannot be written (save_failure), or when the project already lists
+        MAX_NOT_SAVED of them or the record would leave project.json damaged
+        (workspace_failure).
+        """
+        model = self._model(model_id)
+        if not isinstance(operation_id, str) or not OPERATION_ID.fullmatch(operation_id):
+            raise _invalid("operation_id", "Expected a UUID in lower case.")
+        if isinstance(model, _File):
+            return None
+        project = self._project(model_id, model)
+        saved = _saved_record(project, operation_id)
+        if saved is not None or operation_id in _not_saved(project):
+            return saved  # decided before: read without the lock
+        with self._lock(model):
+            project = self._project(model_id, model)
+            saved = _saved_record(project, operation_id)
+            listed = _not_saved(project)
+            if saved is not None or operation_id in listed:
+                return saved
+            if len(listed) >= MAX_NOT_SAVED:
+                raise ReviewError(
+                    "workspace_failure",
+                    f"This project already lists {MAX_NOT_SAVED} AI draft saves as not saved, "
+                    "the most it keeps. Start a new project from its current version.",
+                )
+            updated = {**project, AI_NOT_SAVED: [*listed, operation_id]}
+            if not _valid_project(updated):  # never a project.json that no engine would read
+                raise _would_damage()
+            payload = _json_bytes(updated)
+            if len(payload) > MAX_PROJECT_BYTES:
+                raise ReviewError(
+                    "workspace_failure",
+                    f"Recording this would make project.json larger than "
+                    f"{_mib(MAX_PROJECT_BYTES)}. Start a new project from its current version.",
+                )
+            try:
+                _put(model.folder / PROJECT_FILE, payload, replace=True)
+            except OSError as exc:
+                raise ReviewError(
+                    "save_failure", "The answer could not be recorded. Ask again."
+                ) from exc
         return None
 
     def create_project(
@@ -568,12 +633,6 @@ class ProjectWorkspace:
     ) -> str:
         label = version_label(len(project["versions"]) + 1)
         target = model.folder / VERSIONS / f"{label}.yaml"
-        if os.path.lexists(target):
-            raise ReviewError(
-                "workspace_failure",
-                f"The versions folder already has a {label}.yaml that project.json does not "
-                "list, left by an interrupted save or put there by hand. Move it out, then save.",
-            )
         record = {
             "version": label,
             "file": f"{VERSIONS}/{label}.yaml",
@@ -594,16 +653,48 @@ class ProjectWorkspace:
                 "the most the engine reads. Start a new project from the current version to "
                 "save more.",
             )
+        if not _valid_project(updated):  # never a project.json that no engine would read
+            raise _would_damage()
+        # project.json, whose replacement is the commit point, does not list `target`. A
+        # save marks its name first (`.<label>.yaml.saving`) and removes the mark once
+        # project.json lists the version, so a file at the name with its mark beside it is
+        # a save stopped before its commit point (the engine was killed, the Mac lost
+        # power): it is set aside under a new hidden name, never removed or written over,
+        # and the save goes on (kriishnaa-18's review of #309: an interrupted save had
+        # stopped every later one). A file without the mark was put there by hand, or is a
+        # real version if project.json was put back from a backup, so the save refuses, as
+        # DL-0075's did, and a person moves it.
+        mark = _saving_mark(target)
+        with suppress(OSError):  # a save stopped just after its commit point left this one
+            os.unlink(_saving_mark(model.folder / project["versions"][-1]["file"]))
+        aside = None
+        if os.path.lexists(target):
+            if not os.path.lexists(mark):
+                raise _unlisted_version(label)
+            try:
+                aside = _set_aside(target)
+            except OSError as exc:  # a file Finder has locked, say
+                raise _unlisted_version(label) from exc
+        marked = not os.path.lexists(mark)
         try:
+            if marked:
+                _mark(mark)
             _put(target, data, replace=False)
         except OSError as exc:
+            _put_back(aside, target)
+            if marked:
+                _remove(mark)
             raise _save_failure() from exc
         try:
             _put(model.folder / PROJECT_FILE, payload, replace=True)  # commit point
         except OSError as exc:
             with suppress(OSError):
                 os.unlink(target)
+            _put_back(aside, target)
+            if marked:
+                _remove(mark)
             raise _save_failure() from exc
+        _remove(mark)  # project.json lists the version now
         return label
 
     @contextmanager
@@ -706,6 +797,20 @@ def _save_failure() -> ReviewError:
     return ReviewError("save_failure", "The model could not be saved. Retry your changes.")
 
 
+def _unlisted_version(label: str) -> ReviewError:
+    return ReviewError(
+        "workspace_failure",
+        f"The versions folder already has a {label}.yaml that project.json does not list. "
+        "Move it out, then save.",
+    )
+
+
+def _would_damage() -> ReviewError:
+    return ReviewError(
+        "workspace_failure", "Saving would have damaged project.json, so nothing was saved."
+    )
+
+
 def _busy() -> ReviewError:
     return ReviewError("save_failure", "Another save of this project is in progress. Retry.")
 
@@ -786,11 +891,69 @@ def _ai_draft(value: Any) -> dict[str, Any] | None:
     return plain
 
 
+def _source_digest(value: Any, draft: Mapping[str, Any] | None) -> str | None:
+    """The SHA-256 the version a save starts from must still have; an AI draft's save
+    must give it (#302)."""
+    if value is None:
+        if draft is not None:
+            raise _invalid(
+                "source_sha256",
+                "An AI draft's save needs the SHA-256 of the version it was made from.",
+            )
+        return None
+    if not isinstance(value, str) or not _DIGEST.fullmatch(value):
+        raise _invalid("source_sha256", "Expected a SHA-256 in lower-case hex.")
+    return value
+
+
+def _require_source(project: Mapping[str, Any], revision: str, digest: str) -> dict[str, Any]:
+    """Version `revision`'s record, if project.json still lists it with this content."""
+    record = _version(project, revision)
+    if record["sha256"] != digest:
+        # The label is the same but not the content: the folder was put back from a copy
+        # or a backup since the draft was made.
+        raise ReviewError(
+            "revision_conflict",
+            f"The project's {revision} is not the version this draft was made from. "
+            "Reload before retrying.",
+            current_revision=project["current_version"],
+        )
+    return record
+
+
+def _saved_record(project: Mapping[str, Any], operation_id: str) -> dict[str, str] | None:
+    """The version AI draft save `operation_id` made, as saved_ai_draft answers it."""
+    for record in project["versions"]:
+        draft = record.get(AI_DRAFT)
+        if draft is not None and draft["operation_id"] == operation_id:
+            return {
+                "version": record["version"],
+                "source_revision": record["parent_version"],
+                "sha256": draft["sha256"],
+            }
+    return None
+
+
+def _not_saved(project: Mapping[str, Any]) -> list[str]:
+    """The operation ids a lookup answered as not saved (settle_ai_draft)."""
+    return project.get(AI_NOT_SAVED) or []
+
+
+def _refuse_not_saved(project: Mapping[str, Any], operation_id: str) -> None:
+    if operation_id in _not_saved(project):
+        raise _invalid(
+            "operation_id",
+            "This save was already reported as not saved. Save the draft again as a new operation.",
+        )
+
+
 def _saved_draft(
     project: Mapping[str, Any], draft: Mapping[str, Any], expected_revision: str
 ) -> str | None:
     """The version an earlier save with this draft's operation id made, or None. The
-    same operation id from another draft, or for another source version, is refused."""
+    same operation id from another draft, or for another source version, is refused, and
+    so is one a lookup answered as not saved."""
+    _refuse_not_saved(project, draft["operation_id"])
     for record in project["versions"]:
         earlier = record.get(AI_DRAFT)
         if earlier is None or earlier["operation_id"] != draft["operation_id"]:
@@ -891,8 +1054,21 @@ def _valid_project(project: Any) -> bool:
                 return False
             operations.add(draft["operation_id"])
         parent = label
+    if not _valid_not_saved(project.get(AI_NOT_SAVED, []), operations):
+        return False
     # v001 is the original's bytes, so it has the source's digest.
     return project.get("current_version") == parent and versions[0]["sha256"] == source["sha256"]
+
+
+def _valid_not_saved(listed: Any, saved: set[str]) -> bool:
+    """`ai_not_saved` as settle_ai_draft writes it: distinct lower-case UUIDs, none an
+    operation id a version holds (an operation is saved or not saved, never both)."""
+    return (
+        isinstance(listed, list)
+        and all(isinstance(item, str) and OPERATION_ID.fullmatch(item) for item in listed)
+        and len(set(listed)) == len(listed)
+        and saved.isdisjoint(listed)
+    )
 
 
 def _valid_ai_draft(draft: Any) -> bool:
@@ -1354,6 +1530,43 @@ def _place(temporary: Path, path: Path) -> None:
         os.unlink(temporary)
 
 
+def _saving_mark(path: Path) -> Path:
+    """The mark a save puts beside a new version's name before it writes the version."""
+    return path.with_name(f".{path.name}.saving")
+
+
+def _mark(path: Path) -> None:
+    """An empty file at `path`, never put in place of anything there, flushed to the disk
+    with its folder before the version it marks is written."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    os.close(os.open(path, flags, 0o600))
+    _fsync_directory(path.parent)
+
+
+def _remove(path: Path) -> None:
+    with suppress(OSError):
+        os.unlink(path)
+
+
+def _set_aside(path: Path) -> Path:
+    """Move what is at `path`, a file, a link (never followed) or a folder, to a new
+    hidden name beside it, `.<name>.<16 hex>.interrupted`, and return that name."""
+    while True:
+        aside = path.with_name(f".{path.name}.{secrets.token_hex(8)}.interrupted")
+        if not os.path.lexists(aside):
+            break
+    _rename(path, aside)
+    return aside
+
+
+def _put_back(aside: Path | None, path: Path) -> None:
+    """Undo _set_aside after a save failed, as far as it can: the folder as it was. It
+    never goes over something new at `path`: then it stays aside."""
+    if aside is not None and not os.path.lexists(path):
+        with suppress(OSError):
+            _rename(aside, path)
+
+
 def _create(path: Path) -> int:
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
 
@@ -1389,6 +1602,10 @@ def _link(source: Path, target: Path) -> None:
 
 
 def _rename_directory(source: Path, target: Path) -> None:
+    os.rename(source, target)
+
+
+def _rename(source: Path, target: Path) -> None:
     os.rename(source, target)
 
 

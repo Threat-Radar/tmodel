@@ -566,15 +566,29 @@ def test_history_is_oldest_first_and_stops_at_the_requested_version(project):
 
 
 SAVE_STEPS = [
+    ("_mark", 1),  # the mark that a save is under way, beside the new version's name
+    ("_fsync_directory", 1),  # the mark flushed, before the version is written
     ("_create", 1),  # the new version's temporary file
     ("_write_all", 1),
     ("_fsync", 1),
     ("_link", 1),  # the new version linked into place: it never replaces a file
-    ("_fsync_directory", 1),
+    ("_fsync_directory", 2),
     ("_create", 2),  # project.json's temporary file
     ("_write_all", 2),
     ("_fsync", 2),
     ("_replace", 1),  # project.json replaced: the commit point
+]
+# A save that finds a stopped save's file with its mark makes no mark of its own.
+MARKED_SAVE_STEPS = [
+    ("_create", 1),
+    ("_write_all", 1),
+    ("_fsync", 1),
+    ("_link", 1),
+    ("_fsync_directory", 1),
+    ("_create", 2),
+    ("_write_all", 2),
+    ("_fsync", 2),
+    ("_replace", 1),
 ]
 
 
@@ -597,7 +611,7 @@ def test_a_save_failing_at_any_step_before_the_commit_point_changes_nothing(
 def test_a_failed_flush_after_the_commit_point_still_saves(project, monkeypatch, tmp_path):
     ws, model_id, folder = project
     candidate = review_change(ws.read(model_id, "v001").document)
-    fail_at(monkeypatch, "_fsync_directory", 2, tmp_path)
+    fail_at(monkeypatch, "_fsync_directory", 3, tmp_path)  # the mark's, the version's, this
     assert ws.save_version(model_id, "v001", candidate) == "v002"
     assert ws.open_model(model_id)["revision"] == "v002"
     assert ws.read(model_id, "v002").document == candidate
@@ -885,15 +899,159 @@ def test_a_missing_versions_folder_or_a_project_json_that_is_no_file_is_reported
         assert "regular file" in error.message and "anything else" in error.message
 
 
-def test_an_unlisted_version_file_is_never_overwritten(project):
+def leave(kind, path, tmp_path):
+    """Put what an interrupted save, or a person, might leave at `path`."""
+    if kind == "file":
+        path.write_text("left: by an interrupted save\n")
+    elif kind == "folder":
+        path.mkdir()
+        (path / "inside.txt").write_text("kept\n")
+    else:  # a link, never followed: its target is outside the project
+        (tmp_path / "elsewhere.yaml").write_text("not the project's\n")
+        path.symlink_to(tmp_path / "elsewhere.yaml")
+
+
+def what_is_at(path):
+    if path.is_symlink():
+        return ("link", os.readlink(path))
+    if path.is_dir():
+        return ("folder", sorted(p.name for p in path.iterdir()))
+    return ("file", path.read_bytes())
+
+
+def set_aside(folder):
+    return [p for p in (folder / "versions").iterdir() if p.name.endswith(".interrupted")]
+
+
+def mark_of(path):
+    """The mark a save puts beside a new version's name until project.json lists it."""
+    return path.with_name(f".{path.name}.saving")
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "link"])
+def test_a_stopped_saves_file_is_set_aside_never_overwritten(project, tmp_path, kind):
+    # kriishnaa-18's review of #309: a save stopped before its commit point left a file that
+    # project.json does not list, and every later save refused until a person moved it.
     ws, model_id, folder = project
-    (folder / "versions" / "v002.yaml").write_text("left: by an interrupted save\n")
+    left = folder / "versions" / "v002.yaml"
+    leave(kind, left, tmp_path)
+    mark_of(left).touch()  # the stopped save's mark, still beside it
+    was = what_is_at(left)
+    candidate = review_change(ws.read(model_id, "v001").document)
+    assert ws.save_version(model_id, "v001", candidate) == "v002"
+    assert ws.read(model_id, "v002").document == candidate
+    [aside] = set_aside(folder)
+    assert re.fullmatch(r"\.v002\.yaml\.[0-9a-f]{16}\.interrupted", aside.name)
+    assert what_is_at(aside) == was  # kept as it was, never followed or removed
+    if kind == "link":
+        assert (tmp_path / "elsewhere.yaml").read_text() == "not the project's\n"
+    assert not mark_of(left).exists()
+    assert ws.open_model(model_id)["revision"] == "v002"
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "link"])
+def test_an_unlisted_version_file_without_a_saves_mark_is_left_alone(project, tmp_path, kind):
+    # Without the mark it was put there by hand, or is a real version from before
+    # project.json was put back from a backup: the save refuses, as DL-0075's did, and a
+    # person moves it (the review of kriishnaa-18's fixes).
+    ws, model_id, folder = project
+    leave(kind, folder / "versions" / "v002.yaml", tmp_path)
     before = snapshot(folder)
-    error = raises(
-        "workspace_failure", ws.save_version, model_id, "v001", ws.read(model_id, "v001").document
+    candidate = review_change(ws.read(model_id, "v001").document)
+    error = raises("workspace_failure", ws.save_version, model_id, "v001", candidate)
+    assert error.message == (
+        "The versions folder already has a v002.yaml that project.json does not list. "
+        "Move it out, then save."
     )
-    assert "v002.yaml" in error.message and str(folder) not in error.message
     assert snapshot(folder) == before
+    assert ws.open_model(model_id)["revision"] == "v001"
+
+
+def test_a_save_killed_before_its_commit_point_is_set_aside_by_the_next(project, monkeypatch):
+    ws, model_id, folder = project
+    replace = model_workspace._replace
+
+    def killed(source, target):  # the engine stops just before project.json changes
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(model_workspace, "_replace", killed)
+    with pytest.raises(KeyboardInterrupt):
+        ws.save_version(model_id, "v001", review_change(ws.read(model_id, "v001").document))
+    monkeypatch.setattr(model_workspace, "_replace", replace)
+    left = folder / "versions" / "v002.yaml"
+    stopped = left.read_bytes()
+    assert mark_of(left).exists()
+    assert ws.open_model(model_id)["revision"] == "v001"
+    candidate = rating_change(ws.read(model_id, "v001").document, "low")
+    assert ws.save_version(model_id, "v001", candidate) == "v002"
+    assert ws.read(model_id, "v002").document == candidate
+    assert [p.read_bytes() for p in set_aside(folder)] == [stopped]
+    assert not mark_of(left).exists()
+
+
+def test_a_stopped_saves_file_that_cannot_be_moved_is_left_and_named(
+    project, monkeypatch, tmp_path
+):
+    # Finder's Locked flag, say: the save refuses with what to do, not "Retry" forever.
+    ws, model_id, folder = project
+    left = folder / "versions" / "v002.yaml"
+    leave("file", left, tmp_path)
+    mark_of(left).touch()
+    before = snapshot(folder)
+    fail_at(monkeypatch, "_rename", 1, tmp_path / "secret folder")
+    candidate = review_change(ws.read(model_id, "v001").document)
+    error = raises("workspace_failure", ws.save_version, model_id, "v001", candidate)
+    assert error.message.endswith("Move it out, then save.")
+    assert str(tmp_path) not in json.dumps(error.to_dict())
+    assert snapshot(folder) == before
+
+
+def test_a_mark_left_after_the_commit_point_is_removed_by_the_next_save(project, monkeypatch):
+    ws, model_id, folder = project
+    remove = model_workspace._remove
+    monkeypatch.setattr(model_workspace, "_remove", lambda path: None)  # stopped just after
+    assert ws.save_version(model_id, "v001", rating_change(ws.read(model_id, "v001").document)) == (
+        "v002"
+    )
+    stale = folder / "versions" / ".v002.yaml.saving"
+    assert stale.exists()
+    monkeypatch.setattr(model_workspace, "_remove", remove)
+    candidate = rating_change(ws.read(model_id, "v002").document, "low")
+    assert ws.save_version(model_id, "v002", candidate) == "v003"
+    assert not stale.exists() and not mark_of(folder / "versions" / "v003.yaml").exists()
+    assert not set_aside(folder)
+
+
+def test_a_save_that_would_damage_project_json_writes_nothing(project, monkeypatch):
+    # A guard against a mistake in the engine itself: project.json is checked as a read
+    # checks it before it is written, never after (the review of kriishnaa-18's fixes).
+    ws, model_id, folder = project
+    valid = model_workspace._valid_project
+    monkeypatch.setattr(
+        model_workspace, "_valid_project", lambda p: valid(p) and len(p["versions"]) < 2
+    )
+    before = snapshot(folder)
+    candidate = review_change(ws.read(model_id, "v001").document)
+    error = raises("workspace_failure", ws.save_version, model_id, "v001", candidate)
+    assert error.message == "Saving would have damaged project.json, so nothing was saved."
+    assert snapshot(folder) == before
+
+
+@pytest.mark.parametrize(("step", "call"), MARKED_SAVE_STEPS)
+def test_a_failed_save_puts_a_set_aside_file_back(project, monkeypatch, tmp_path, step, call):
+    ws, model_id, folder = project
+    left = folder / "versions" / "v002.yaml"
+    leave("file", left, tmp_path)
+    mark_of(left).touch()
+    candidate = review_change(ws.read(model_id, "v001").document)
+    before = snapshot(folder)
+    record = fail_at(monkeypatch, step, call, tmp_path / "secret folder")
+    raises("save_failure", ws.save_version, model_id, "v001", candidate)
+    assert snapshot(folder) == before  # the file back at its name with its mark, nothing else
+    monkeypatch.setattr(model_workspace, step, record["real"])
+    assert ws.save_version(model_id, "v001", candidate) == "v002"
+    assert [p.read_text() for p in set_aside(folder)] == ["left: by an interrupted save\n"]
+    assert not mark_of(left).exists()
 
 
 def test_a_damaged_project_is_reported_never_guessed_at(project, tmp_path):

@@ -16,18 +16,21 @@ both, over its verified connection and with the host's secret (engine/api/ai_rou
 A save takes only text this engine drafted. `generate` keeps each draft's SHA-256 with
 its project and version, and `save` refuses any other text, so these operations cannot
 replace a model with one the app or the host wrote; nor a draft made from a version
-whose content has changed since under the same label. The saved version's record in
+whose content has changed since under the same label, which the workspace checks under
+the project's lock, the version file's bytes included. The saved version's record in
 project.json keeps the operation id, the draft's SHA-256 and who drafted it (`ai_draft`,
 engine/model_workspace.py): lookup reads that, so its answer stays the same after later
 versions are saved and after the engine restarts. A draft made before the engine
 restarted cannot be saved: generate it again.
 
-"Not saved" is final. Once lookup says so, a save with that operation id is refused,
-even one still on its way to the engine, so the answer cannot turn out wrong. While a
-save or a lookup of an operation runs, another request for it is "unknown". An error
-answer means the request wrote nothing. The save and lookup answers use the names the
-app's ai-persistence.ts reads (`projectId`, `operationId`), so the host can pass them on
-unchanged.
+"Not saved" is final. A lookup that finds no version for an operation lists its id as
+not saved in project.json, under the project's lock that every engine's saves take (an
+flock; without fcntl, on Windows, one engine's), so from then on no engine saves it,
+after a restart too, even a save still on its way.
+While a save or a lookup of an operation runs in this engine, another request for it is
+"unknown". An error answer means the request wrote nothing. The save and lookup answers
+use the names the app's ai-persistence.ts reads (`projectId`, `operationId`), so the host
+can pass them on unchanged.
 """
 
 from __future__ import annotations
@@ -35,8 +38,9 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -57,11 +61,11 @@ MAX_DRAFT_BYTES = MAX_DOCUMENT_BYTES
 # answer would be larger is refused (generation_failed), so it is never cut off.
 MAX_ANSWER_BYTES = 32 * 1024 * 1024 - 4096
 # The app waits five minutes for a draft (#305's GENERATION_TIMEOUT_MS), counted from
-# before the host opens its socket, so a draft for a project stops ten seconds sooner:
-# the app gets the engine's own answer, and the engine is free again when it does.
+# before the host opens its socket, so the whole generate operation stops ten seconds
+# sooner, from the request's arrival to its answer built: the app gets the engine's own
+# answer, and the engine is free again when it does.
 PROJECT_DRAFT_SECONDS = DRAFT_SECONDS - 10
 MAX_ISSUED = 256  # the drafts remembered for saving, newest kept
-MAX_SETTLED = 4096  # the operation ids remembered as not saved, newest kept
 DESCRIPTION_LIMIT = 500  # a version's description (engine/model_workspace.py)
 
 
@@ -84,21 +88,33 @@ class _Issued:
 class ProjectAi:
     """The host's three operations over one project workspace."""
 
-    def __init__(self, ai: Drafter, workspace: ProjectWorkspace) -> None:
+    def __init__(
+        self,
+        ai: Drafter,
+        workspace: ProjectWorkspace,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.ai = ai
         self.workspace = workspace
-        # The three records below. It is never held while a file is read or written.
+        self.monotonic = monotonic  # what a draft's deadline is measured with; tests fix it
+        # The two records below. It is never held while a file is read or written.
         self._guard = threading.Lock()
         self._issued: OrderedDict[tuple[str, str, str], _Issued] = OrderedDict()
-        self._running: set[tuple[str, str]] = set()  # a save or lookup of it runs
-        self._not_saved: OrderedDict[tuple[str, str], None] = OrderedDict()
+        self._running: set[tuple[str, str]] = set()  # a save or lookup of it runs here
 
     # generate
 
-    def generate(self, request: Mapping[str, Any]) -> bytes:
+    def generate(self, request: Mapping[str, Any], *, started: float | None = None) -> bytes:
         """The draft's answer, as JSON to send: the answer of POST /ai/attack-paths
         (AI_PROPOSALS.md) plus `source`, the project and version it was drafted for.
-        Raises AiError, with the codes the app's ai-contract.ts reads."""
+        Raises AiError, with the codes the app's ai-contract.ts reads.
+
+        The whole operation has PROJECT_DRAFT_SECONDS from `started`, when the request
+        arrived (by `monotonic`; default: now): reading the version, every attempt and
+        building the answer (kriishnaa-18's review of #309). Past it the answer is
+        generation_timeout, and the draft is not given out."""
+        deadline = (self.monotonic() if started is None else started) + PROJECT_DRAFT_SECONDS
         unknown = sorted(set(request) - {"model_id", "revision", "max_paths"})
         if unknown:
             raise AiError("validation_error", f"Unknown field {unknown[0]!r}.")
@@ -119,7 +135,15 @@ class ProjectAi:
             raise AiError("validation_error", _not_draftable(exc)) from exc
         # The text is the version file's bytes, checked against project.json's SHA-256.
         source_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        answer = self.ai.draft_answer(text, paths, seconds=PROJECT_DRAFT_SECONDS)
+        left = deadline - self.monotonic()
+        if left <= 0:
+            raise AiError("generation_timeout", _late())
+        try:
+            answer = self.ai.draft_answer(text, paths, seconds=left)
+        except AiError as exc:
+            if exc.code == "generation_timeout":  # its limit was what was left of 290 s
+                raise AiError("generation_timeout", _late()) from exc
+            raise
         try:
             data = answer["model_text"].encode("utf-8")
         except UnicodeEncodeError as exc:  # a lone surrogate: it could not be saved
@@ -140,6 +164,8 @@ class ProjectAi:
                 "generation_failed",
                 "The draft's answer would be larger than the 32 MiB the desktop host reads.",
             )
+        if self.monotonic() > deadline:  # the app is giving up: it is never given out
+            raise AiError("generation_timeout", _late())
         issued = _Issued(dict(answer["generated_by"]), len(answer["paths"]), source_sha256)
         key = (model_id, revision, hashlib.sha256(data).hexdigest())
         with self._guard:
@@ -154,8 +180,9 @@ class ProjectAi:
     def save(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """`{"status": "committed", "confirmation": {...}}`, also for a request repeated
         after its draft was saved; or `{"status": "unknown", ...}` while another request
-        for this operation runs, or when the engine cannot tell. A ReviewError means this
-        request wrote nothing: for a new operation id, the draft was not saved."""
+        for this operation runs in this engine, or when the engine cannot tell. A
+        ReviewError means this request wrote nothing; only lookup settles an operation
+        as not saved."""
         _fields(request, ("model_id", "expected_revision", "operation_id", "model_text"))
         model_id = _id(request["model_id"], "model_id")
         expected = _id(request["expected_revision"], "expected_revision")
@@ -168,22 +195,11 @@ class ProjectAi:
         with self._guard:
             if key in self._running:  # another request for this operation: it decides
                 return _unknown(model_id, expected, operation)
-            if key in self._not_saved:  # settled only while no version held it
-                raise ReviewError(
-                    "validation_error",
-                    "This save was already reported as not saved. Save the draft again as a "
-                    "new operation.",
-                    field="operation_id",
-                )
             self._running.add(key)
-        saved: dict[str, str] | None = None
-        # Whether project.json, read last, had no version for this operation id: only
-        # then may a save that ends unsaved settle it, so a saved one is never settled.
-        absent = False
         try:
+            # The version it saved, or None; one a lookup answered as not saved is refused.
             saved = self.workspace.saved_ai_draft(model_id, operation)
             if saved is None:
-                absent = True
                 saved = self._save(model_id, expected, operation, data, digest)
             else:  # saved before: the same answer, and never a second version
                 _same(saved, expected, digest)
@@ -191,13 +207,11 @@ class ProjectAi:
             raise  # nothing was written: before any write, or the write was undone
         except Exception:
             # Unexpected, perhaps after the commit point: project.json decides.
-            absent = False
             try:
                 saved = self.workspace.saved_ai_draft(model_id, operation)
             except Exception:
                 return _unknown(model_id, expected, operation)
             if saved is None:
-                absent = True
                 raise ReviewError(
                     "save_failure", "The draft could not be saved. Save it again."
                 ) from None
@@ -205,8 +219,6 @@ class ProjectAi:
         finally:
             with self._guard:
                 self._running.discard(key)
-                if saved is None and absent:  # not saved, and now never will be
-                    self._settle(key)
         return _committed(model_id, saved["source_revision"], operation, saved["version"])
 
     def _save(
@@ -214,6 +226,16 @@ class ProjectAi:
     ) -> dict[str, str]:
         """Save an issued draft as the next version. Raises ReviewError, having written
         nothing, when it may not."""
+        current = self.workspace.list_versions(model_id)["current_revision"]
+        if current != expected:
+            # Before asking whether this engine drafted it, so a draft for an older version
+            # is a conflict even when the engine no longer remembers it, as after it was
+            # saved or after a restart (kriishnaa-18's review of #309): reload, then draft.
+            raise ReviewError(
+                "revision_conflict",
+                "A newer version was saved. Reload before retrying.",
+                current_revision=current,
+            )
         with self._guard:
             issued = self._issued.get((model_id, expected, digest))
         if issued is None:
@@ -222,28 +244,14 @@ class ProjectAi:
                 "This engine did not draft this text for this project version, or no longer "
                 "remembers the draft. Generate a new draft.",
             )
-        listed = self.workspace.list_versions(model_id)
-        current = listed["current_revision"]
-        if current != expected:  # before the work below, as save_version does
-            raise ReviewError(
-                "revision_conflict",
-                "A newer version was saved. Reload before retrying.",
-                current_revision=current,
-            )
-        if _digest_of(listed["versions"], expected) != issued.source_sha256:
-            # The label is the same but not the content: the folder was put back from a
-            # copy or a backup since the draft was made.
-            raise ReviewError(
-                "revision_conflict",
-                f"The project's {expected} is not the version this draft was made from. "
-                "Reload before retrying.",
-                current_revision=current,
-            )
         document = _document(data)
         try:
             summary = _version_summary(assess_document(document, matrix=MATRIX_ID))
         except ValueError as exc:  # GraphError is a ValueError
             raise ReviewError("validation_error", _clip(str(exc)), field="model") from exc
+        # The workspace checks again, under the project's lock, that `expected` is current
+        # and still the content the draft was made from: project.json's digest for it and
+        # its file's bytes (a folder put back from a copy is revision_conflict).
         version = self.workspace.save_version(
             model_id,
             expected,
@@ -255,6 +263,7 @@ class ProjectAi:
                 "sha256": digest,
                 "generated_by": issued.generated_by,
             },
+            source_sha256=issued.source_sha256,
         )
         with self._guard:  # one issued draft, one version
             self._issued.pop((model_id, expected, digest), None)
@@ -264,8 +273,10 @@ class ProjectAi:
 
     def lookup(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """`committed` with the version this operation saved, even after later saves;
-        `not_committed`, which is final; or `unknown` while a save or another lookup of
-        it runs. Raises ReviewError when the engine cannot read the project."""
+        `not_committed`, which is final: project.json lists the operation id as not
+        saved, so no engine saves it from then on; or `unknown` while a save or another
+        lookup of it runs in this engine. Raises ReviewError, having recorded nothing,
+        when the engine cannot read the project or record the answer."""
         _fields(request, ("model_id", "revision", "operation_id"))
         model_id = _id(request["model_id"], "model_id")
         revision = _id(request["revision"], "revision")
@@ -273,23 +284,19 @@ class ProjectAi:
         if not self.workspace.is_open(model_id):
             raise ReviewError("permission_denied", "This session cannot access this model.")
         key = (model_id, operation)
-        # Marked as running while project.json is read, outside the guard: a save of it
-        # that arrives meanwhile is unknown and does nothing, and one that ended before
-        # the mark is in project.json. So "not saved" here stays true once settled.
+        # Marked as running here while the workspace decides, so a save of it that
+        # arrives meanwhile in this engine is unknown and does nothing. The workspace
+        # decides under the project's lock, which every engine's saves take: a save that
+        # ended first is in project.json, and one that ends later refuses the id.
         with self._guard:
             if key in self._running:
                 return _unknown(model_id, revision, operation)
             self._running.add(key)
-        saved: dict[str, str] | None = None
-        read = False
         try:
-            saved = self.workspace.saved_ai_draft(model_id, operation)
-            read = True
+            saved = self.workspace.settle_ai_draft(model_id, operation)
         finally:
             with self._guard:
                 self._running.discard(key)
-                if read and saved is None:
-                    self._settle(key)
         if saved is not None:
             return _committed(model_id, saved["source_revision"], operation, saved["version"])
         return {
@@ -297,13 +304,6 @@ class ProjectAi:
             "source": _source(model_id, revision),
             "operationId": operation,
         }
-
-    def _settle(self, key: tuple[str, str]) -> None:
-        """Remember that this save is not saved and never will be. Hold the guard."""
-        self._not_saved[key] = None
-        self._not_saved.move_to_end(key)
-        while len(self._not_saved) > MAX_SETTLED:
-            self._not_saved.popitem(last=False)
 
 
 # Answers: the names the app's ai-persistence.ts reads
@@ -338,9 +338,8 @@ def _same(saved: Mapping[str, str], expected: str, digest: str) -> None:
         )
 
 
-def _digest_of(versions: list[Mapping[str, Any]], label: str) -> str | None:
-    """The SHA-256 project.json lists for version `label`."""
-    return next((v.get("sha256") for v in versions if v.get("version") == label), None)
+def _late() -> str:
+    return f"The draft did not finish within {PROJECT_DRAFT_SECONDS:g} s."
 
 
 # Checks
