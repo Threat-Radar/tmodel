@@ -65,8 +65,14 @@ or a scan of another image, is refused with a message naming it. The model and t
 report are written to temporary files and put in place together, and an existing
 file is never replaced without `--force`, because people edit starter models: not
 even one that appears while the import runs, or one a Mac's volume reads as the same
-name in another case or Unicode form. Once both are in place the import stands: a
-temporary file or a backup it cannot remove then is named in a warning.
+name in another case or Unicode form. With `--force`, the model and the report are
+replaced only as they were when the import started: one that changes meanwhile (by a
+decision on the model, which the import waits for, another import or an edit) is left as
+it is, and nothing is written; nor is anything while a decision on the model that did not
+finish has left its working files. A change saved in the instant between the import's
+last look and its write, by an editor or an import without `--force`, which wait for
+nothing, is still replaced. Once both are in place the import stands: a temporary file
+or a backup it cannot remove then is named in a warning.
 """
 
 from __future__ import annotations
@@ -392,10 +398,76 @@ def run(
     inputs = [Path(sbom)] + ([Path(scan)] if scan is not None else [])
     outputs = [out] + ([report_path] if report_path is not None else [])
     _check_outputs(inputs, outputs, force)
+    # The files --force is to replace, as they are when the import starts. One that changes
+    # before the import holds its folder's lock, by a decision the import waited for,
+    # another import or an edit, is not replaced (kriishnaa-18's re-review of #293).
+    found = [_as_found(path) for path in outputs] if force else []
     result = build(sbom, scan=scan, platform=platform, output_name=_display_path(out))
     texts = [result.model_text] + ([result.report_text] if report_path is not None else [])
-    result.warnings += _publish(list(zip(outputs, texts, strict=True)), force)
+    # A forced import replaces a model that `tmodel propose` or `tmodel accept` may be
+    # deciding on: it waits for them, as they wait for each other, so neither reports
+    # success with the other's file in place (the review of kriishnaa-18's fixes on #293).
+    with _models_lock(out) if force else contextlib.nullcontext():
+        if force:
+            _check_unchanged(outputs, found)
+        result.warnings += _publish(list(zip(outputs, texts, strict=True)), force)
     return result
+
+
+def _check_unchanged(outputs: list[Path], found: list[tuple[str, ...]]) -> None:
+    """Refuse, having written nothing, while a decision on the model (outputs[0]) that
+    did not finish has left its working files, as `tmodel propose` and `tmodel accept`
+    do; or when an output is not as it was when the import started (`_as_found`)."""
+    from engine import propose as P  # imported here: propose is not needed otherwise
+
+    model = outputs[0]
+    try:  # a copy there may hold the model's only earlier text (the review of the fix)
+        left = P.unfinished_decision(model)
+        advice = P.what_to_do(model, *left) if left else None
+    except OSError as exc:
+        raise SbomImportError(
+            f"could not look beside {_one_line(model.name)}'s files for a decision that did "
+            f"not finish ({exc.strerror or exc}); nothing was written"
+        ) from exc
+    if advice:
+        raise SbomImportError(f"{advice}, then run the import again; nothing was written")
+    for path, before in zip(outputs, found, strict=True):
+        if _as_found(path) != before:
+            raise SbomImportError(
+                f"{_one_line(path.name)}: changed after this import started (by a decision, "
+                "another import or an edit), so it is not replaced; nothing was written. "
+                "Look at it, then run the import again"
+            )
+
+
+def _models_lock(model: Path) -> contextlib.AbstractContextManager[None]:
+    from engine.propose import model_lock  # imported here: propose is not needed otherwise
+
+    return model_lock(model, SbomImportError)
+
+
+def _as_found(path: Path) -> tuple[str, ...]:
+    """What is at `path`, to tell whether it changes: nothing, a link (as written), a
+    regular file (its bytes' SHA-256, or its size and time if it cannot be read), or
+    something else (its kind). Read without following a link or waiting on a FIFO."""
+    try:
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode):
+            return ("link", os.readlink(path))
+        if not stat.S_ISREG(info.st_mode):
+            return ("other", str(stat.S_IFMT(info.st_mode)))
+    except FileNotFoundError:
+        return ("nothing",)
+    except OSError as exc:
+        return ("not read", str(exc.errno))
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb", opener=_open_without_waiting) as handle:
+            while block := handle.read(1 << 20):
+                digest.update(block)
+    except OSError:
+        return ("file not read", str(info.st_size), str(info.st_mtime_ns))
+    return ("file", digest.hexdigest())
 
 
 def build(

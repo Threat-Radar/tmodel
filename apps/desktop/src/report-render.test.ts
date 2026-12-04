@@ -7,6 +7,8 @@ import type { ModelReportInput } from "./model-types";
 import {
   defaultViewLeaks,
   exampleNotice,
+  MODEL_LIST_NOTICE,
+  modelListNotice,
   REPORT_SECTIONS,
   renderModelReport,
   renderPathSummary,
@@ -279,7 +281,10 @@ describe("renderer fixes from the #208 review", () => {
   });
 
   it("tells a proposal drafted from a published attack apart from an illustrative model", () => {
-    const proposal = exampleNotice({ model: { ...buildModelReport(MVP02).model, kind: "proposal" }, reviewers: [] });
+    const proposal = exampleNotice({
+      model: { ...buildModelReport(MVP02).model, kind: "proposal" },
+      reviewers: [],
+    });
     expect(proposal).toContain("drafted by AI from published sources about a real product");
     expect(proposal).toContain("not a verified security assessment of the product it names");
     expect(proposal).toContain("No human review is recorded in it");
@@ -288,6 +293,41 @@ describe("renderer fixes from the #208 review", () => {
     expect(core).toContain("illustrative threat model written for the tmodel project");
     // mvp-02 records reviews, so it does not claim none exist.
     expect(core).not.toContain("No human review is recorded");
+  });
+
+  it("tells an imported starter model apart from a proposal drafted by AI (#281)", () => {
+    const report = buildModelReport(MVP02);
+    const imported = exampleNotice({ model: { ...report.model, kind: "imported" }, reviewers: [] });
+    expect(imported).toContain("imported by tmodel import-sbom from a container image's SBOM");
+    expect(imported).toContain("Every link in it is proposed until a person reviews it");
+    expect(imported).toContain("No human review is recorded in it");
+    expect(imported).not.toContain("drafted by AI");
+    expect(imported).not.toContain("illustrative threat model");
+  });
+
+  it("calls the scan optional, so a vulnerability added by hand claims no scan (#293 review)", () => {
+    // `tmodel import-sbom` takes the SBOM alone too, and a person may add a vulnerability by
+    // hand: the vulnerabilities a model holds do not show that a scan was given.
+    const report = buildModelReport(MVP02);
+    const imported = { ...report, model: { ...report.model, kind: "imported" } };
+    const withNone: typeof imported = { ...imported, vulnerabilities: [] };
+    expect(imported.vulnerabilities.length).toBeGreaterThan(0);
+    const notice = exampleNotice(imported);
+    expect(exampleNotice(withNone)).toBe(notice);
+    expect(notice).toContain("with its vulnerability scan if one was given");
+    expect(notice).not.toContain("and its vulnerability scan;");
+    expect(notice).toContain("not proven safe");
+    expect(notice).toContain("not a security assessment");
+  });
+
+  it("names imported models in the list's banner only when the list holds one (#281)", () => {
+    expect(modelListNotice(["core", "worked", "proposal"])).toBe(MODEL_LIST_NOTICE);
+    expect(MODEL_LIST_NOTICE).not.toContain("import");
+    const withImport = modelListNotice(["core", "imported"]);
+    expect(withImport).toContain("or imported by tmodel import-sbom");
+    expect(withImport).toContain("with its vulnerability scan when one was given");
+    expect(withImport).toContain("none of them is a security assessment");
+    expect(withImport).toContain("The proposal examples were drafted by AI");
   });
 
   it("warns when the engine could not compute some attack paths, at the top and on the path", () => {

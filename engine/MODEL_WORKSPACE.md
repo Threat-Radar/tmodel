@@ -202,9 +202,10 @@ model. `tests/test_workspace_api.py` checks that the engine still answers exactl
 2. **Collections:** only those the project's schema container exposes. A project from
    an example keeps the container CI validates that example against
    (`.github/workflows/schema.yml`): `mvp-*` ExampleModelCore, `tv-*` ExampleModel,
-   `pv-*` ExampleModelProposed. Any other file, such as the SBOM importer's output, gets
-   the first of ExampleModelProposed (the core plus the classes ADR-0011 accepted),
-   ExampleModel and ExampleModelSdl that holds its collections.
+   `pv-*` and `im-*` (made by `tmodel import-sbom`, #281) ExampleModelProposed. Any
+   other file, such as the SBOM importer's output under another name, gets the first of
+   ExampleModelProposed (the core plus the classes ADR-0011 accepted), ExampleModel and
+   ExampleModelSdl that holds its collections.
 3. **The schema check:** the container class, closed to unknown fields, as
    `linkml-validate` runs in CI. LinkML does it when it is installed and `spec/schema/`
    is present (a source checkout). Without LinkML, as in the engine's CI job and the

@@ -946,7 +946,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     imported.add_argument("--report", help="write the import report here instead of printing it")
     imported.add_argument(
-        "--force", action="store_true", help="replace the model or report if it exists"
+        "--force",
+        action="store_true",
+        help="replace the model or report if it exists, as it was when the import started",
     )
     imported.set_defaults(func=_import_sbom)
 

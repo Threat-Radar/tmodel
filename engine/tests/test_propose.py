@@ -9,7 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine import cli, core
+# model_workspace is imported before any test points the examples folder at a copy: the
+# workspace reads its schema containers from where the examples were when it was first
+# imported, and `tmodel propose` checks a model with it (kriishnaa-18's review of d883408).
+from engine import cli, core, model_workspace  # noqa: F401
 from engine import propose as P
 
 ROOT = Path(__file__).resolve().parents[2]

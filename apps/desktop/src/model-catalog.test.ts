@@ -180,12 +180,29 @@ describe("model picker without load problems", () => {
   });
 });
 
-it("distinguishes an unreviewed proposal from a model with no accepted threat reviews", () => {
+it("counts accepted threat reviews for every kind, never inferring a review state (#293 review)", () => {
+  // A model none of whose threats was accepted, rejected ones included, says so by its count.
   const model = MODELS[0];
   const zeroAccepted = { ...model, reviewed_threats: 0, counts: { threats: 2 } };
-  expect(modelReviewLabel({ ...zeroAccepted, kind: "proposal" })).toBe("Unreviewed");
-  expect(modelReviewLabel(zeroAccepted)).toBe("0/2 accepted");
+  for (const kind of ["core", "worked", "proposal", "imported", "other"]) {
+    expect(modelReviewLabel({ ...zeroAccepted, kind })).toBe("0/2 accepted");
+  }
   expect(modelReviewLabel({ ...zeroAccepted, counts: {} })).toBe("No threats");
+});
+
+it("gives an imported model's accepted count from its reviews, apart from its origin (#293 review)", () => {
+  const imported = {
+    ...MODELS[0],
+    kind: "imported",
+    kind_label: "Imported starter model (from an SBOM)",
+    counts: { threats: 2 },
+  };
+  expect(modelReviewLabel({ ...imported, reviewed_threats: 0 })).toBe("0/2 accepted");
+  // once a person's accepted review is recorded, the state follows it; the origin stays as it was
+  const reviewed = { ...imported, reviewed_threats: 1 };
+  expect(modelReviewLabel(reviewed)).toBe("1/2 accepted");
+  expect(modelSummaryLine(reviewed)).toContain("Imported starter model (from an SBOM) · 2 threats, 1 with an accepted review");
+  expect(modelSummaryLine(reviewed).toLowerCase()).not.toContain("unreviewed");
 });
 
 class FakeElement {
