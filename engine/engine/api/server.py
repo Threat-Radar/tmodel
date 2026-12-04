@@ -124,6 +124,9 @@ class EngineHandler(BaseHTTPRequestHandler):
     review_api: ReviewAPI | None = None
     # The Import New Product route (#287) runs only when the host enables it.
     import_enabled: bool = False
+    # The host's AI project operations (#302, DL-0086): engine/api/ai_routes.py turns
+    # this on with them.
+    ai_operations: bool = False
 
     def handle(self) -> None:
         """Serve the connection. A client that goes away part way (a reset or a broken
@@ -359,9 +362,12 @@ class EngineHandler(BaseHTTPRequestHandler):
                     self.headers.get("X-Tmodel-Project") == "1"
                     or self.headers.get("X-Tmodel-Import") == "1"
                     and self.import_enabled
+                    or self.headers.get("X-Tmodel-Ai") == "1"
+                    and self.ai_operations
                 )
                 if keep_alive:
-                    # Native project grants and imports stay on the verified socket.
+                    # Native project grants, imports and AI project operations stay on the
+                    # verified socket; an import or AI probe only when that is enabled.
                     # Ordinary health probes keep their existing close-after-reply behavior.
                     self.connection.settimeout(30)
                     self.close_connection = False
@@ -489,7 +495,14 @@ def serve(
         reviewer_identity=reviewer_identity,
         review_api=review_api,
     )
-    install_ai_routes(httpd, ai)
+    # With project folders on too, the host's AI project operations are (DL-0086).
+    configured = httpd.RequestHandlerClass
+    install_ai_routes(
+        httpd,
+        ai,
+        workspace=getattr(configured, "workspace", None),
+        host_token=getattr(configured, "host_token", None),
+    )
     bound_host, bound_port = httpd.server_address[:2]
     print(
         f"tmodel-engine {core.version()['version']} listening on http://{bound_host}:{bound_port}",
@@ -502,6 +515,8 @@ def serve(
             f"AI proposals: on, with {ai.llm.model} through Ollama at {ai.llm.url} (#302)",
             flush=True,
         )
+        if httpd.RequestHandlerClass.ai_operations:
+            print("AI proposals for projects: on, for the host (DL-0086)", flush=True)
     if exit_with_parent:
         _shutdown_when_stdin_closes(httpd)
     try:

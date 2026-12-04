@@ -65,7 +65,7 @@ before.
 | openModel | `GET /workspace/model?model_id=M` | `open_model(model_id)` | app or host |
 | readVersion | `GET /workspace/model?model_id=M&revision=R` | `open_model(model_id, revision)` | app or host |
 | listVersions | `GET /workspace/versions?model_id=M[&revision=R]` | `list_versions(model_id, revision)` | app or host |
-| saveVersion | none | `save_version(model_id, expected_revision, document, description=None, summary=None)` | #289 |
+| saveVersion | none | `save_version(model_id, expected_revision, document, description=None, summary=None, *, ai_draft=None, source_sha256=None)` | #289; an AI draft's save (#302) |
 
 - **Only the host passes paths.** The `/workspace/host/*` routes take a folder or file
   path, so they refuse any request with an Origin header, which a browser or webview
@@ -89,8 +89,32 @@ before.
   16 KiB as written (indented, as `project.json` holds it) and at most 8 levels deep;
   the engine stores it and does not compute it. A description is at most 500
   characters.
+- **An AI draft's save** (#302, DL-0086). The host's `POST /ai/project/save`
+  (AI_PROPOSALS.md) calls `save_version` with `ai_draft`: `{"operation_id", "sha256",
+  "generated_by"}`, the save's lower-case UUID, the draft text's SHA-256 and who drafted
+  it, at most 4 KiB as written; and with `source_sha256`, the SHA-256 of the version the
+  draft was made from. Under the project's lock that version must still have it: the
+  digest `project.json` lists for it (else `revision_conflict`) and its file's bytes
+  (else `not_found`). The new version's record in `project.json` keeps `ai_draft`, and
+  only such a version has the key. One operation id saves at most one version: if a
+  version already holds it, from the same draft and the same source version, that
+  version is the answer and nothing is written; from another draft or source, the save
+  is refused (`validation_error`, field `operation_id`). `saved_ai_draft(model_id,
+  operation_id)` reads that version back, and `current_version_text(model_id, revision)`
+  gives the exact text of a project's current version, for a draft to start from.
+  `settle_ai_draft(model_id, operation_id)`, the host's lookup, answers the same, or,
+  when no version holds the id, adds it to `project.json`'s `ai_not_saved` under the
+  project's lock: from then on no engine saves under that id (`validation_error`, field
+  `operation_id`), after a restart too. The list holds at most 1,024 ids and none is
+  ever dropped; past that, a lookup records nothing and answers `workspace_failure`.
+  Lookups trust these records, so a `project.json` with an `ai_draft` the engine would
+  not have written (on v001, one operation id on two versions, a malformed id or digest,
+  or a `generated_by` that is not a JSON object of finite values at most 8 levels deep),
+  or with an `ai_not_saved` that is not a list of distinct lower-case UUIDs that no
+  version holds, is damaged: `workspace_failure`. More keys in `ai_draft`, from a newer
+  engine, are allowed.
 - A version in an answer has `number` (1 for v001, null for a read-only file) for
-  display, and no file name.
+  display, and no file name. A version an AI draft's save made also has `ai_draft`.
 - `GET /workspace/models` also says that every save is checked against the schema
   (`schema_validation`, always true: by LinkML, or without it by `engine/schema_check.py`).
 - A request body must arrive whole within 5 seconds, or the answer is 422.
@@ -130,19 +154,32 @@ model. `tests/test_workspace_api.py` checks that the engine still answers exactl
   `workspace_failure`. A version file that is a link answers `not_found`.
 - Every check below runs before anything is written. Then, under the project's lock (a
   lock the engine's threads share, and an `flock` on `versions/` that every engine
-  process saving to the folder takes), the engine checks that the expected version is
-  still current, writes the next `vNNN.yaml` under a temporary name, flushes it to disk
-  and puts it in place with a hard link, then replaces `project.json` with a rename.
+  process saving to the folder takes; without `fcntl`, on Windows, only the first), the
+  engine checks that the expected version is still current (for an AI draft, also that
+  it still has the content the draft was made from) and that the new `project.json`
+  passes the checks a read makes, puts an empty mark beside the next version's name
+  (`.v002.yaml.saving`) and flushes it, writes the next `vNNN.yaml` under a temporary
+  name, flushes it to disk and puts it in place with a hard link, replaces
+  `project.json` with a rename, and removes the mark.
 - Replacing `project.json` is the commit point. A write that fails before it leaves the
   folder as it was and answers `save_failure`. A failed flush of the folder after it
   still answers success, because the new version is already in place.
-- A save never replaces a version file. The hard link fails if anything is at the
-  version's name, even a file another program wrote a moment before; the save then
-  answers `save_failure`. On a volume without hard links, such as FAT or exFAT, a check
-  and then a rename put the file in, and a file written in the moment between the two
-  would be replaced. If the file a save would write exists but `project.json` does not
-  list it (an interrupted save, or a file put there by hand), the save answers
-  `workspace_failure` and writes nothing; moving the file out lets saving continue.
+- A save never replaces a version file. The hard link fails if anything got to the
+  version's name while the save ran, even a file another program wrote a moment before;
+  the save then answers `save_failure`. On a volume without hard links, such as FAT or
+  exFAT, a check and then a rename put the file in, and a file written in the moment
+  between the two would be replaced.
+- If something is already at the name a save would write but `project.json` does not
+  list it, the mark says where it came from (DL-0086). With the mark beside it, it was
+  left by a save stopped before its commit point (the engine was killed, the Mac lost
+  power): the save moves it aside, under a new hidden name in `versions/`
+  (`.v002.yaml.<16 hex>.interrupted`), and goes on. It is never removed or written over,
+  nor followed if it is a link, and a save that then fails puts it back with its mark.
+  Without the mark it was put there by hand, or it is a real version from before
+  `project.json` was put back from a backup, so the save changes nothing and answers
+  `workspace_failure` ("Move it out, then save."), as DL-0075's did; so does a marked
+  file that cannot be moved (one Finder has locked, say). A mark left by a save stopped
+  just after its commit point is removed by the next save.
 - A project in a new folder is assembled in a hidden folder next to it and renamed into
   place in one step. In an existing empty folder, `versions/`, `original.yaml` and
   `v001.yaml` go in first and `project.json` last. Either way a failed write leaves no
@@ -203,17 +240,24 @@ Error bodies are the `ReviewError` shape from `engine/review_workspace.py`, the 
 | validation_error | 422 | A bad request or field (`fields[].field`); an invalid document, description or summary; a save that would make `project.json` larger than 16 MiB (field `project`); a folder that cannot hold a new project |
 | permission_denied | 403 | No or a wrong token; a foreign Host or Origin; a browser calling a host route; saving a read-only file |
 | not_found | 404 | An id that is not open, or no such version; a version file that is missing, a link, or changed outside the app; no project in the folder; a missing file; a source `GET /models` does not list; an unknown operation |
-| revision_conflict | 409, through #289 | The expected version is not the current one; `current_revision` names it, and nothing is written |
-| save_failure | 503 | A write failed, or another save of the project held the lock for 10 seconds; nothing changed |
-| workspace_failure | 503 | Project folders are off; a damaged `project.json`, or a project folder that cannot be read; a `project.json` that is a link or not a regular file; a `versions` folder that is missing, a link or not a folder; an unlisted version file in the way; the schema check could not run |
+| revision_conflict | 409, through #289 | The expected version is not the current one, or, for an AI draft, no longer has the content the draft was made from; `current_revision` names the current one, and nothing is written |
+| save_failure | 503 | A write failed (a save's, or a lookup's record), or another save of the project held the lock too long (10 seconds for each of its two parts, so up to about 20); nothing changed |
+| workspace_failure | 503 | Project folders are off; a damaged `project.json`, or a project folder that cannot be read; a `project.json` that is a link or not a regular file; a `versions` folder that is missing, a link or not a folder; a file at the next version's name that `project.json` does not list and no stopped save marked, or that cannot be moved aside; a save or a lookup that would leave `project.json` damaged; a project that already lists 1,024 AI draft saves as not saved; the schema check could not run |
 | internal_error | 500 | Anything unexpected |
 
 ## Limits
 
-- Without `fcntl` (Windows), saves are serialized within one engine process only.
+- Without `fcntl` (Windows), saves and lookups are serialized within one engine process
+  only: two engines there share no lock, so "not saved" holds only within the engine
+  that recorded it, and a save can set aside another engine's marked file before that
+  engine's commit point. No Windows installer is provided (README.md).
+- A lookup records "not saved" in `project.json`, so in a project folder the engine
+  cannot write, a lookup that finds no version answers `save_failure` each time, and the
+  app shows the save as unknown.
 - A crash can leave a hidden temporary file (`.name.<hex>.tmp`), a hidden
-  `.tmodel-new-project-<hex>` folder next to a project being made, or an unlisted
-  version file, which stops the next save until it is moved. None is ever read. A crash
+  `.tmodel-new-project-<hex>` folder next to a project being made, a version file with
+  its mark, which the next save sets aside, or a mark alone, which the next save removes
+  or keeps for its own version. None is ever read. A crash
   while an existing empty folder is filled leaves `original.yaml` and `versions/`
   without `project.json`; the folder must then be emptied before a project is made in it,
   though the engine's own temporary files left there do not count against it.
