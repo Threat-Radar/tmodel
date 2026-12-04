@@ -27,7 +27,7 @@ export interface ContextRequest {
   revision: string;
   matrix: string;
   threat_id: string;
-  route_id: string;
+  route_id: string | null;
 }
 
 export interface RefreshRequest {
@@ -57,15 +57,22 @@ export interface ImpactUpdate {
   values: Partial<Record<ImpactCategory, SeverityValue | null>>;
 }
 
+export interface RiskScoreCreation {
+  damage_scenario_id: string;
+  stakeholder_id: string | null;
+  values: ImpactUpdate["values"];
+}
+
 export interface SaveRequest {
   model_id: string;
   expected_revision: string;
   matrix: string;
   threat_id: string;
-  route_id: string;
+  route_id: string | null;
   reviews?: ReviewUpdate[];
   feasibility?: FeasibilityUpdate[];
   impacts?: ImpactUpdate[];
+  create_risk_score?: RiskScoreCreation;
 }
 
 export interface ReviewAssertion {
@@ -118,10 +125,22 @@ export interface ReviewTargetRoute {
   assertion_ids: string[];
 }
 
+export interface ReviewTargetThreat {
+  threat_id: string;
+  route_id: null;
+}
+
+export type ReviewSelection = ReviewTargetRoute | ReviewTargetThreat;
+
+export function selectedRouteId(selection: ReviewSelection): string | null {
+  return "route" in selection ? selection.route.id : null;
+}
+
 export interface ReviewTargetInventory {
   model_id: string;
   revision: string;
   routes: ReviewTargetRoute[];
+  threats: ReviewTargetThreat[];
 }
 
 export interface ReviewAttackPath {
@@ -144,13 +163,21 @@ export interface PermittedActions {
   save_impacts: boolean;
   correct_own_review: boolean;
   accept_proposal: boolean;
+  create_risk_score: boolean;
+}
+
+export interface RiskScoreCreationOptions {
+  damage_scenarios: { id: string; name?: string }[];
+  stakeholders: { id: string; name?: string; party_kind: "person" | "organization" }[];
+  stakeholder_optional: boolean;
+  problems: string[];
 }
 
 export interface ReviewContext {
   model_id: string;
   revision: string;
   reviewer_id: string;
-  route: ReviewRoute;
+  route: ReviewRoute | null;
   threat: { id: string };
   attack_paths: ReviewAttackPath[];
   assertions: ReviewAssertion[];
@@ -158,6 +185,7 @@ export interface ReviewContext {
   history: ReviewHistoryEntry[];
   review_states: ReviewStateSummary[];
   risk_scores: ReviewRiskScore[];
+  risk_score_creation?: RiskScoreCreationOptions;
   calculated_risk: RiskCalculation;
   permitted_actions: PermittedActions;
   problems: string[];
@@ -171,6 +199,7 @@ export interface RevisionViews {
   attackPaths: AttackPathResponse[];
   risk: RiskCalculation;
   reviewTargets: ReviewTargetInventory;
+  createdRiskScoreId?: string;
   /** The engine's `report_data`: the existing report builder's input for this revision. */
   reportInput: ModelReportInput;
 }
@@ -249,8 +278,8 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
     throw malformed("it names another model or revision");
   }
   if (!isText(value.reviewer_id)) throw malformed("no verified reviewer");
-  const route = parseRoute(value.route);
-  if (route.id !== request.route_id) throw malformed("it names another route");
+  const route = value.route === null ? null : parseRoute(value.route);
+  if ((route?.id ?? null) !== request.route_id) throw malformed("it names another route");
   if (!isRecord(value.threat) || value.threat.id !== request.threat_id) throw malformed("it names another threat");
   const assertions = list(value.assertions, "assertions").map(parseAssertion);
   const reviews = list(value.reviews, "reviews").map(parseReview);
@@ -266,7 +295,8 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
   });
   const actions = value.permitted_actions;
   const names = ["submit_review", "save_feasibility", "save_impacts", "correct_own_review", "accept_proposal"] as const;
-  if (!isRecord(actions) || !names.every((name) => typeof actions[name] === "boolean")) {
+  if (!isRecord(actions) || !names.every((name) => typeof actions[name] === "boolean")
+    || (actions.create_risk_score !== undefined && typeof actions.create_risk_score !== "boolean")) {
     throw malformed("the permitted actions are incomplete");
   }
   if (!Array.isArray(value.problems) || !value.problems.every((item) => typeof item === "string")) {
@@ -280,7 +310,7 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
   });
   const riskScores = list(value.risk_scores, "risk_scores").map(parseRiskScore);
   const assertionIds = assertions.map((assertion) => assertion.id);
-  if (!sameIds(route.rating_paths, attackPaths.map((path) => path.id))
+  if (!sameIds(route?.rating_paths ?? [], attackPaths.map((path) => path.id))
     || (actions.save_feasibility && !attackPaths.length)) {
     throw malformed("its feasibility owners do not match the review route");
   }
@@ -290,6 +320,14 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
     || [...reviews, ...history.map((entry) => entry.review)].some((review) => !assertionIds.includes(review.reviews))
     || riskScores.some((score) => score.threat !== request.threat_id)) {
     throw malformed("its review records or risk scores belong to another target");
+  }
+  if (!route && (assertions.length || reviews.length || history.length || states.length
+    || actions.submit_review || actions.correct_own_review || actions.save_feasibility || actions.accept_proposal)) {
+    throw malformed("an impact-only assessment carries route review data or permissions");
+  }
+  const creation = value.risk_score_creation === undefined ? undefined : parseCreationOptions(value.risk_score_creation);
+  if (actions.create_risk_score && (!creation?.damage_scenarios.length || creation.problems.length || riskScores.length)) {
+    throw malformed("its first-assessment permission does not match the score or damage scope");
   }
   return {
     model_id: request.model_id,
@@ -304,9 +342,36 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
     review_states: states,
     risk_scores: riskScores,
     calculated_risk: parseRisk(value.calculated_risk, request.model_id),
-    permitted_actions: Object.fromEntries(names.map((name) => [name, actions[name] === true])) as unknown as PermittedActions,
+    risk_score_creation: creation,
+    permitted_actions: {
+      ...Object.fromEntries(names.map((name) => [name, actions[name]])),
+      create_risk_score: actions.create_risk_score === true,
+    } as unknown as PermittedActions,
     problems: [...value.problems] as string[],
   };
+}
+
+function parseCreationOptions(value: unknown): RiskScoreCreationOptions {
+  if (!isRecord(value) || typeof value.stakeholder_optional !== "boolean" || !ids(value.problems)) {
+    throw malformed("its first-assessment choices are incomplete");
+  }
+  const choice = (item: unknown) => {
+    if (!isRecord(item) || !isText(item.id) || (item.name !== undefined && item.name !== null && typeof item.name !== "string")) {
+      throw malformed("a first-assessment choice is incomplete");
+    }
+    return { id: item.id, name: optionalText(item.name) ?? undefined };
+  };
+  const damage_scenarios = list(value.damage_scenarios, "damage scenarios").map(choice);
+  const stakeholders = list(value.stakeholders, "stakeholders").map((item): RiskScoreCreationOptions["stakeholders"][number] => {
+    if (!isRecord(item) || (item.party_kind !== "person" && item.party_kind !== "organization")) {
+      throw malformed("an ineligible first-assessment stakeholder was returned");
+    }
+    return { ...choice(item), party_kind: item.party_kind };
+  });
+  if (!ids(damage_scenarios.map(({ id }) => id)) || !ids(stakeholders.map(({ id }) => id))) {
+    throw malformed("a first-assessment choice is repeated");
+  }
+  return { damage_scenarios, stakeholders, stakeholder_optional: value.stakeholder_optional, problems: [...value.problems] };
 }
 
 /**
@@ -316,7 +381,7 @@ export function parseReviewContext(value: unknown, request: ContextRequest): Rev
  */
 export function parseRevisionViews(
   value: unknown,
-  expected: { model_id: string; revision?: string; notRevision?: string },
+  expected: { model_id: string; revision?: string; notRevision?: string; creation?: RiskScoreCreation & { threat_id: string } },
 ): RevisionViews {
   if (!isRecord(value) || value.model_id !== expected.model_id || !isText(value.revision)) {
     throw malformed("it names another model or no revision");
@@ -325,6 +390,10 @@ export function parseRevisionViews(
   if (expected.revision !== undefined && revision !== expected.revision) throw malformed("it names another revision");
   if (expected.notRevision !== undefined && revision === expected.notRevision) {
     throw malformed("the saved revision is the one the save started from");
+  }
+  if (expected.notRevision && /^v\d{3,}$/.test(expected.notRevision)
+    && revision !== `v${(Number(expected.notRevision.slice(1)) + 1).toString().padStart(3, "0")}`) {
+    throw malformed("the saved revision is not the immediate successor");
   }
   const tagged = (name: string): Record<string, unknown> => {
     const view = value[name];
@@ -342,6 +411,7 @@ export function parseRevisionViews(
     model_id: expected.model_id,
     revision,
     routes: parseReviewTargets(inventory.routes, graph, risk),
+    threats: parseThreatTargets(inventory.threats, graph),
   };
   const report = tagged("report_data");
   if (!isRecord(report.graph) || report.graph.model_id !== expected.model_id || report.graph.revision !== revision) {
@@ -358,9 +428,21 @@ export function parseRevisionViews(
     || reportPaths.length !== attackPaths.length) {
     throw malformed("its report and its graph describe different models");
   }
+  let createdRiskScoreId: string | undefined;
+  if (expected.creation) {
+    const id = value.created_risk_score_id;
+    const scope = expected.creation;
+    const score = risk.assessments.find((assessment) => assessment.id === id);
+    if (!isText(id) || !graph.nodes.some((node) => node.id === id && node.domain_type === "RiskScore")
+      || !score || !matchesCreatedScore(score, scope.threat_id, scope)) {
+      throw malformed("the first-assessment receipt does not match the submitted score");
+    }
+    createdRiskScoreId = id;
+  }
   return {
     model_id: expected.model_id,
     revision,
+    createdRiskScoreId,
     graph,
     attackPaths,
     risk,
@@ -385,13 +467,40 @@ function parseRisk(value: unknown, modelId: string): RiskCalculation {
 }
 
 /** Check the context against the selected inventory entry from the same revision. */
-export function checkReviewTargetContext(context: ReviewContext, target: ReviewTargetRoute): ReviewContext {
+export function checkReviewTargetContext(context: ReviewContext, target: ReviewSelection): ReviewContext {
+  if (!("route" in target)) {
+    if (context.threat.id !== target.threat_id || context.route !== null) {
+      throw malformed("its context does not match the selected threat");
+    }
+    return context;
+  }
   const inactive = context.problems.includes("review_target_not_effective");
-  if (context.threat.id !== target.threat_id || target.effective === inactive || !sameRoute(context.route, target.route)
+  if (context.threat.id !== target.threat_id || target.effective === inactive || !context.route || !sameRoute(context.route, target.route)
     || !sameIds(context.assertions.map((assertion) => assertion.id), target.assertion_ids)) {
     throw malformed("its context does not match the selected review target");
   }
   return context;
+}
+
+function parseThreatTargets(value: unknown, graph: EngineGraphResponse): ReviewTargetThreat[] {
+  if (value === undefined) return []; // Older development fixtures have only routes.
+  const threats = new Set(graph.nodes.filter((node) => node.domain_type === "ThreatInstance").map((node) => node.id));
+  const targets = list(value, "review target threats").map((item): ReviewTargetThreat => {
+    if (!isRecord(item) || !isText(item.threat_id) || item.route_id !== null || !threats.delete(item.threat_id)) {
+      throw malformed("an impact-only target refers to an unknown or repeated threat");
+    }
+    return { threat_id: item.threat_id, route_id: null };
+  });
+  return targets;
+}
+
+export function matchesCreatedScore(
+  score: Pick<ReviewRiskScore, "threat" | "damage_scenario" | "for_stakeholder"> & { impact: Partial<Record<ImpactCategory, string | null>> },
+  threatId: string, requested: RiskScoreCreation,
+): boolean {
+  return score.threat === threatId && score.damage_scenario === requested.damage_scenario_id
+    && score.for_stakeholder === requested.stakeholder_id
+    && IMPACT_CATEGORIES.every((category) => (score.impact[category] ?? null) === (requested.values[category] ?? null));
 }
 
 function parseReviewTargets(value: unknown, graph: EngineGraphResponse, risk: RiskCalculation): ReviewTargetRoute[] {

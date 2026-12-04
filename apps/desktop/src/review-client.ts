@@ -54,7 +54,9 @@ export class ReviewApiClient {
    */
   async saveModelChanges(request: SaveRequest): Promise<RevisionViews> {
     const body = await this.post("changes", request);
-    return parseRevisionViews(body, { model_id: request.model_id, notRevision: request.expected_revision });
+    return parseRevisionViews(body, { model_id: request.model_id, notRevision: request.expected_revision,
+      creation: request.create_risk_score && { ...request.create_risk_score, threat_id: request.threat_id },
+    });
   }
 
   private async post(path: "context" | "refresh" | "changes", payload: object, signal?: AbortSignal): Promise<unknown> {

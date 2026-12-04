@@ -14,8 +14,9 @@ import {
   ReviewApiError,
   reviewErrorFromResponse,
   type ContextRequest,
+  type SaveRequest,
 } from "./review-contract";
-import { planSave, RouteDraft, setFeasibility, setImpact, setReviewField } from "./review-drafts";
+import { confirmedSave, draftChangeCount, editCreation, planSave, RouteDraft, setFeasibility, setImpact, setReviewField, snapshot } from "./review-drafts";
 
 const contextRequest = contract.context.request as ContextRequest;
 
@@ -24,14 +25,13 @@ describe("review contract (#289 examples)", () => {
     const context = parseReviewContext(contract.context.response, contextRequest);
     expect(context.revision).toBe("r1");
     expect(context.reviewer_id).toBe("party:reviewer");
-    expect(context.route.id).toBe(contextRequest.route_id);
-    expect(context.route.rating_paths).toEqual(["path:a"]);
+    expect(context.route?.id).toBe(contextRequest.route_id);
+    expect(context.route?.rating_paths).toEqual(["path:a"]);
     expect(context.assertions.map((assertion) => [assertion.subject, assertion.predicate, assertion.object]))
       .toEqual([["path:a", "realizes_threat", "threat:t"]]);
     const actions = contract.context.response.permitted_actions;
-    // The backend may add capabilities before their forms ship. Verify all
-    // existing permissions without requiring this client to adopt a new one.
     expect(context.permitted_actions).toEqual({
+      create_risk_score: false,
       submit_review: actions.submit_review,
       save_feasibility: actions.save_feasibility,
       save_impacts: actions.save_impacts,
@@ -43,12 +43,16 @@ describe("review contract (#289 examples)", () => {
     expect(REVIEW_MATRIX).toBe(contextRequest.matrix);
   });
 
-  it("keeps the existing client compatible with first-score context and saved views", () => {
+  it("validates routed first-score context and the exact saved score receipt", () => {
     const before = parseReviewContext(firstScore.context_before.response, firstScore.context_before.request);
     expect(before.risk_scores).toEqual([]);
     expect(before.permitted_actions.save_impacts).toBe(false);
-    expect(firstScore.context_before.response.permitted_actions.create_risk_score).toBe(true);
-    const views = parseRevisionViews(firstScore.save.response, { model_id: "local:one", notRevision: "r1" });
+    expect(before.permitted_actions.create_risk_score).toBe(true);
+    const create = firstScore.save.request.create_risk_score as SaveRequest["create_risk_score"];
+    const expected = { model_id: "local:one", notRevision: "r1", creation: { ...create!, threat_id: before.threat.id } };
+    const views = parseRevisionViews(firstScore.save.response, expected);
+    expect(views.createdRiskScoreId).toBe(firstScore.save.response.created_risk_score_id);
+    expect(() => parseRevisionViews({ ...firstScore.save.response, created_risk_score_id: "risk:other" }, expected)).toThrow(/receipt/);
     expect(views.risk.assessments[0].derived_risk).toEqual({ safety: 4, privacy: 3, financial: null, operational: null });
     const after = parseReviewContext(firstScore.context_after.response, firstScore.context_after.request);
     expect(after.permitted_actions.save_impacts).toBe(true);
@@ -56,10 +60,20 @@ describe("review contract (#289 examples)", () => {
   });
 
   it("refreshes impact-only saved views without inventing a route or calculated risk", () => {
-    // The old route context parser is unchanged; #305 adopts the new null
-    // selection separately. Its existing view parser can still render the save.
+    const request = impactOnly.context_before.request;
+    const response = impactOnly.context_before.response;
+    const context = parseReviewContext(response, request);
+    expect(context.route).toBeNull();
+    expect(context.permitted_actions).toMatchObject({ create_risk_score: true, save_feasibility: false,
+      submit_review: false, correct_own_review: false });
+    expect(context.risk_score_creation?.stakeholders.map(({ id }) => id)).toEqual(["party:reviewer", "party:other"]);
+    expect(() => parseReviewContext(response, { ...request, route_id: "" })).toThrow(/another route/);
+    expect(() => parseReviewContext({ ...response,
+      permitted_actions: { ...response.permitted_actions, submit_review: true },
+    }, request)).toThrow(/impact-only/);
     const views = parseRevisionViews(impactOnly.create.response, { model_id: "local:one", notRevision: "r1" });
     expect(views.reviewTargets.routes).toEqual([]);
+    expect(views.reviewTargets.threats).toEqual([{ threat_id: request.threat_id, route_id: null }]);
     expect(views.attackPaths).toEqual([]);
     expect(views.risk.assessments[0]).toMatchObject({
       id: impactOnly.create.response.created_risk_score_id,
@@ -183,7 +197,7 @@ describe("review contract (#289 examples)", () => {
 
   it("builds exactly the contract's save request from the same review and ratings", () => {
     const context = parseReviewContext(contract.context.response, contextRequest);
-    const draft = new RouteDraft(context.threat.id, context.route.id, context.revision);
+    const draft = new RouteDraft(context.threat.id, context.route?.id ?? null, context.revision);
     const review = contract.save.request.reviews[0];
     setReviewField(context, draft, review.assertion_id, "verdict", review.verdict);
     setReviewField(context, draft, review.assertion_id, "rationale", review.rationale);
@@ -205,5 +219,36 @@ describe("review contract (#289 examples)", () => {
     expect(reviewErrorFromResponse(503, { error: { code: "workspace_failure", message: "Editable review sessions are not configured." } }).kind)
       .toBe("unavailable");
     expect(reviewErrorFromResponse(500, undefined)).toMatchObject({ kind: "unexpected", message: "The engine answered HTTP 500." });
+  });
+});
+
+describe("first-assessment draft recovery", () => {
+  it("matches all combined changes in the immediate successor before clearing any first-assessment input", () => {
+    const request = firstScore.save.request as SaveRequest;
+    const before = parseReviewContext(firstScore.context_before.response, firstScore.context_before.request);
+    const after = parseReviewContext(firstScore.context_after.response, firstScore.context_after.request);
+    const views = parseRevisionViews(firstScore.save.response, { model_id: request.model_id, notRevision: request.expected_revision });
+    const draft = new RouteDraft(request.threat_id, request.route_id, request.expected_revision);
+    editCreation(before, draft, "damage", request.create_risk_score!.damage_scenario_id, null);
+    editCreation(before, draft, "stakeholder", "null", null);
+    editCreation(before, draft, "initial-impact", "severe", "safety");
+    editCreation(before, draft, "initial-impact", "major", "privacy");
+    for (const review of request.reviews ?? []) {
+      setReviewField(before, draft, review.assertion_id, "verdict", review.verdict);
+      setReviewField(before, draft, review.assertion_id, "rationale", review.rationale);
+    }
+    for (const rating of request.feasibility ?? []) setFeasibility(before, draft, rating.attack_path_id, rating.rating);
+    const plan = planSave(before, draft, REVIEW_MATRIX);
+    expect(plan.problems).toEqual([]);
+    expect(plan.request).toMatchObject(request);
+    expect(plan.request).not.toHaveProperty("impacts");
+    const submitted = snapshot(draft, plan.request);
+    expect(draftChangeCount(confirmedSave(submitted, plan.request, after.revision, before.reviewer_id, after, views)))
+      .toBe(draftChangeCount(submitted));
+    expect(confirmedSave(submitted, plan.request, after.revision, before.reviewer_id, { ...after, reviews: [] }, views).empty)
+      .toBe(true);
+    expect(confirmedSave(submitted, plan.request, after.revision, before.reviewer_id, { ...after,
+      risk_scores: after.risk_scores.map((score) => ({ ...score, for_stakeholder: "party:other" })),
+    }, views).empty).toBe(true);
   });
 });

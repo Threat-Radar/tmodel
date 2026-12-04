@@ -17,7 +17,7 @@ import {
 
 const r1 = () => parseReviewContext(contract.context.response, contract.context.request as ContextRequest);
 const r2 = () => parseReviewContext(revisions.context_r2.response, revisions.context_r2.request as ContextRequest);
-const draftFor = (context: ReviewContext) => new RouteDraft(context.threat.id, context.route.id, context.revision);
+const draftFor = (context: ReviewContext) => new RouteDraft(context.threat.id, context.route?.id ?? null, context.revision);
 
 describe("review drafts", () => {
   it("keeps only what differs from the recorded values", () => {
