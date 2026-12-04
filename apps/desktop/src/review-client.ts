@@ -1,9 +1,8 @@
-// #290: the desktop client for #289's opt-in review operations. Every request
-// is a JSON POST with the host-issued bearer session (engine/HUMAN_REVIEW.md).
-// The token is only ever sent in the Authorization header: never logged, never
-// put in a URL, an error message or the page.
+// The review client uses the owned native session in the packaged app.
+// Development replay and contract tests provide a synthetic fetch session.
 
 import { DEFAULT_ENGINE_URL } from "./engine";
+import type { nativeProjectRequest } from "./project-host";
 import {
   malformed,
   parseReviewContext,
@@ -17,10 +16,8 @@ import {
   type SaveRequest,
 } from "./review-contract";
 
-/** A session the trusted desktop host issued for one verified reviewer. */
-export interface ReviewSession {
-  readonly token: string;
-}
+/** The owned native session, or a synthetic session in development and tests. */
+export type ReviewSession = { request: typeof nativeProjectRequest } | { readonly token: string };
 
 /** Where the client finds the host's session; none means the app stays read-only. */
 export interface ReviewSessionSource {
@@ -42,12 +39,12 @@ export class ReviewApiClient {
   }
 
   async getReviewContext(request: ContextRequest, signal?: AbortSignal): Promise<ReviewContext> {
-    return parseReviewContext(await this.post("/reviews/context", request, signal), request);
+    return parseReviewContext(await this.post("context", request, signal), request);
   }
 
   /** Every view of exactly `request.revision`, never silently the latest. */
   async refreshModel(request: RefreshRequest, signal?: AbortSignal): Promise<RevisionViews> {
-    const body = await this.post("/reviews/refresh", request, signal);
+    const body = await this.post("refresh", request, signal);
     return parseRevisionViews(body, { model_id: request.model_id, revision: request.revision });
   }
 
@@ -56,18 +53,29 @@ export class ReviewApiClient {
    * aborted, because its outcome decides whether the input is still unsaved.
    */
   async saveModelChanges(request: SaveRequest): Promise<RevisionViews> {
-    const body = await this.post("/reviews/changes", request);
+    const body = await this.post("changes", request);
     return parseRevisionViews(body, { model_id: request.model_id, notRevision: request.expected_revision });
   }
 
-  private async post(path: string, payload: object, signal?: AbortSignal): Promise<unknown> {
+  private async post(path: "context" | "refresh" | "changes", payload: object, signal?: AbortSignal): Promise<unknown> {
     const session = this.session.current();
     if (!session) {
       throw new ReviewApiError("permission_denied", "This app has no verified review session, so the model stays read-only.");
     }
+    if ("request" in session) {
+      let answer;
+      try {
+        answer = await session.request(path, payload, signal);
+      } catch (error) {
+        if (isAbort(error)) throw error;
+        throw new ReviewApiError("network_error", "Could not reach the local engine.");
+      }
+      if (answer.status < 200 || answer.status >= 300) throw reviewErrorFromResponse(answer.status, answer.body);
+      return answer.body;
+    }
     let response: Response;
     try {
-      response = await this.fetchImpl(new URL(path, `${this.baseUrl.replace(/\/$/, "")}/`), {
+      response = await this.fetchImpl(new URL(`/reviews/${path}`, `${this.baseUrl.replace(/\/$/, "")}/`), {
         method: "POST",
         headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" },
         body: JSON.stringify(payload),

@@ -117,8 +117,12 @@ export function parseAiStatus(value: unknown): AiStatus {
   return invalid();
 }
 
-export function parseAiDraft(value: unknown): AiDraft {
+export function parseAiDraft(value: unknown, expected?: { projectId: string; revision: string }): AiDraft {
   const raw = record(value);
+  if (expected) {
+    const source = record(raw.source);
+    if (source.model_id !== expected.projectId || source.revision !== expected.revision) return invalid();
+  }
   const summary = record(raw.summary);
   const provenance = record(raw.generated_by);
   const paths = list(raw.paths).map((value): AiPath => {

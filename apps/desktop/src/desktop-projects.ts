@@ -7,7 +7,8 @@
 // before, apart from the home page saying so. A Vite development server can use
 // the shared-example mock (?projectSource=mock) to try the screens.
 
-import { sameProposalSource, type AiClient } from "./ai-client";
+import { AiClient, sameProposalSource } from "./ai-client";
+import { nativeProposalRecovery, productionAiAdapters } from "./ai-native";
 import { AiProposalController } from "./ai-controller";
 import { AiProposalPanel } from "./ai-panel";
 import { aiMockRequested, createAiMock, mockProposalReplay } from "./ai-mock";
@@ -19,10 +20,11 @@ import type { ModelListResponse, ModelSummary } from "./model-types";
 import { AttackPathView } from "./path-view";
 import { ModelReportView, type ReportViewElements } from "./report-view";
 import { PROJECT_KIND, ProjectController } from "./project-controller";
-import { connectProjectHost, ProjectHostHolder } from "./project-host";
+import { connectProjectHost, nativeProjectRequest, ProjectHostHolder } from "./project-host";
 import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
 import { ProjectChrome } from "./project-view";
 import { EngineProjectWorkspace, WorkspaceClient, type ProjectSource, type ProjectWorkspaceProvider } from "./project-workspace";
+import { REVIEW_MATRIX } from "./review-contract";
 import { ReviewApiClient, type ReviewSessionSource } from "./review-client";
 import { ReviewWorkbench } from "./review-workbench";
 import type { ModelReport } from "./model-report";
@@ -111,7 +113,7 @@ export class ProjectAttackPathView extends AttackPathView {
 
 export interface ProjectBackend {
   workspace: ProjectWorkspaceProvider;
-  /** The host's token, for #288's /workspace/* and #289's /reviews/* routes. */
+  /** The native host session for workspace and review operations. */
   session: ReviewSessionSource;
   engineBase?: string;
   fetch?: typeof fetch;
@@ -136,14 +138,11 @@ export function projectBackend(parameters: URLSearchParams): ProjectBackend {
       mock: true, ready: Promise.resolve(), ai: aiDemo ? createAiMock(mock) : undefined };
   }
   const host = new ProjectHostHolder();
-  const session: ReviewSessionSource = {
-    current: () => {
-      const token = host.session();
-      return token ? { token } : undefined;
-    },
-  };
+  const session: ReviewSessionSource = { current: () => host.session() ? { request: nativeProjectRequest } : undefined };
   const ready = connectProjectHost().then((connected) => host.set(connected), () => undefined);
-  return { workspace: new EngineProjectWorkspace(host, new WorkspaceClient(session)), session, mock: false, ready };
+  const ai = productionAiAdapters();
+  return { workspace: new EngineProjectWorkspace(host, new WorkspaceClient(session)), session, mock: false, ready,
+    ai: { client: new AiClient(ai.transport), persistence: ai.persistence } };
 }
 
 export interface DesktopProjectsOptions {
@@ -238,17 +237,29 @@ export class DesktopProjects {
     side.append(options.pathSummary, this.workbench.element);
     const toolbar = options.workspace.querySelector(".path-view-toolbar");
     if (toolbar) {
+      let saving = false;
       const ai = new AiProposalController({
-        changed: (state) => panel.render(state),
+        changed: (state) => {
+          panel.render(state);
+          if (saving === ai.isSaving) return;
+          saving = ai.isSaving;
+          this.controller.unsavedChanged();
+          this.workbench.targetChanged();
+        },
         reloadCurrent: async (source) => {
           const target = this.controller.target();
           if (!target || !sameProposalSource({ projectId: target.projectId, revision: target.version.id }, source)) return false;
           return !!await this.controller.refreshVersions(true);
         },
         showSaved: async (source, revision, paths) => {
+          const before = this.controller.target();
+          const previousPaths = paths.length ? undefined : new Set((before?.version.id === source.revision
+            ? before.views : await client.refreshModel({
+              model_id: source.projectId, revision: source.revision, matrix: REVIEW_MATRIX,
+            })).graph.nodes.filter((node) => node.domain_type === "AttackPath").map(({ id }) => id));
           if (!await this.controller.openProposalVersion(source, revision)) return false;
           const saved = this.controller.target();
-          const pathId = this.controller.selectSavedProposal({ projectId: source.projectId, revision }, paths);
+          const pathId = this.controller.selectSavedProposal({ projectId: source.projectId, revision }, paths, previousPaths);
           const message = import.meta.env.DEV && backend.mock ? "Mock version saved in memory." : "Proposal version saved.";
           this.controller.showProposalSaveNotice(pathId ? message : `${message} The generated review targets are unavailable.`);
           if (pathId) {
@@ -271,6 +282,29 @@ export class DesktopProjects {
       }
       toolbar.after(panel.element);
       this.controller.attachProposals({ update: (target) => ai.setTarget(target), isSaving: () => ai.isSaving });
+      if (!backend.mock) {
+        void backend.ready.then(async () => {
+          if (!this.controller.projectsAvailable()) return;
+          const pendingSaves = await nativeProposalRecovery.pending();
+          for (const { projectId, revision, operationId } of pendingSaves) ai.restorePending({ projectId, revision }, operationId);
+          for (const pending of pendingSaves) {
+            if (this.controller.isOpen) break;
+            try {
+              const projectId = await nativeProposalRecovery.reopen(pending);
+              if (projectId === pending.projectId
+                && await this.controller.reopenPendingProposal(pending)) {
+                this.controller.navigate("paths");
+                ai.openPanel();
+                await ai.checkSave();
+                return;
+              }
+            } catch {
+              // The journal remains available when the user reopens its project.
+            }
+          }
+          if (pendingSaves.length) this.chrome.announce("Open the original project folder to check its pending proposal save.");
+        }).catch(() => this.chrome.announce("Pending proposal saves could not be read."));
+      }
     }
     // Unsaved review input lives in memory: ask before the window unloads with some.
     documentRoot.defaultView?.addEventListener("beforeunload", (event) => {

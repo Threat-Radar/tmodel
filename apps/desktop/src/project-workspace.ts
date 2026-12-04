@@ -151,17 +151,27 @@ export class WorkspaceClient {
   ) {}
 
   async listModels(): Promise<WorkspaceModel[]> {
-    return parseWorkspaceModels(await this.get("/workspace/models", {}));
+    return parseWorkspaceModels(await this.get("models", {}));
   }
 
   async versions(modelId: string): Promise<WorkspaceVersions> {
-    return parseWorkspaceVersions(await this.get("/workspace/versions", { model_id: modelId }), modelId);
+    return parseWorkspaceVersions(await this.get("versions", { model_id: modelId }), modelId);
   }
 
-  private async get(path: string, query: Record<string, string>): Promise<unknown> {
+  private async get(path: "models" | "versions", query: Record<string, string>): Promise<unknown> {
     const session = this.session.current();
     if (!session) throw new ReviewApiError("permission_denied", "The host's session token is required.");
-    const url = new URL(path, `${this.baseUrl.replace(/\/$/, "")}/`);
+    if ("request" in session) {
+      let answer;
+      try {
+        answer = await session.request(path, query);
+      } catch {
+        throw new ReviewApiError("network_error", "Could not reach the local engine.");
+      }
+      if (answer.status < 200 || answer.status >= 300) throw reviewErrorFromResponse(answer.status, answer.body);
+      return answer.body;
+    }
+    const url = new URL(`/workspace/${path}`, `${this.baseUrl.replace(/\/$/, "")}/`);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
     let response: Response;
     try {

@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiClient, GENERATION_TIMEOUT_MS } from "./ai-client";
-import { nativeAiAdapters } from "./ai-native";
+import { nativeAiAdapters, productionAiAdapters } from "./ai-native";
 import { ProposalSaveError } from "./ai-persistence";
 import contract from "./fixtures/ai-proposals-contract.json";
+import projectContract from "../../../engine/examples/ai-proposals/project-contract.json";
 
+const invoke = vi.hoisted(() => vi.fn());
 const close = vi.hoisted(() => vi.fn(async (_id: number) => {}));
 vi.mock("@tauri-apps/api/core", () => ({
+  invoke,
   Resource: class {
     constructor(readonly rid: number) {}
     close() { return close(this.rid); }
@@ -14,7 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 const source = { projectId: `project:${"a".repeat(32)}`, revision: "v007" };
 const ready = { status: 200, body: contract.examples.status_ready.answer };
-const draft = { status: 200, body: contract.examples.attack_paths.answer };
+const draft = { status: 200, body: { ...contract.examples.attack_paths.answer, source: { model_id: source.projectId, revision: source.revision } } };
 const saveRequest = { source, modelText: draft.body.model_text, operationId: "operation-1" };
 const receipt = {
   status: "committed",
@@ -42,6 +45,7 @@ function deferred<T>() {
 
 afterEach(() => {
   close.mockClear();
+  invoke.mockReset();
   vi.useRealTimers();
 });
 
@@ -72,7 +76,7 @@ describe("gated native AI adapters", () => {
     const refused = persistence.save(saveRequest, signal);
     await expect(refused).rejects.toBeInstanceOf(ProposalSaveError);
     await expect(refused).rejects.toMatchObject({
-      code: "refused",
+      code: "before_dispatch",
       message: "Could not open a verified connection to save this draft.",
     });
 
@@ -147,5 +151,54 @@ describe("gated native AI adapters", () => {
     answer.resolve(draft);
     await vi.advanceTimersByTimeAsync(0);
     expect(close).toHaveBeenCalledExactlyOnceWith(11);
+  });
+});
+
+describe("production AI IPC against the engine contract", () => {
+  const fixtures = projectContract.examples;
+  const generate = fixtures.generate;
+  const requestSource = { projectId: generate.request.body.model_id, revision: generate.request.body.revision };
+
+  it("matches the generation source and preserves all decoded draft characters when saving", async () => {
+    const modelText = generate.answer.model_text + "# Café 😺  \r\n";
+    const confirmation = { source: requestSource, operationId: "00000000-0000-4000-8000-000000000001", revision: "v002" };
+    invoke.mockResolvedValueOnce(7).mockResolvedValueOnce({ status: 200, body: { ...generate.answer, model_text: modelText } })
+      .mockResolvedValueOnce(8).mockResolvedValueOnce({ status: 200, body: { status: "committed", confirmation } });
+    const { transport, persistence } = productionAiAdapters();
+    const { signal } = new AbortController();
+    const parsed = await new AiClient(transport).generate(requestSource, signal);
+    expect(parsed.model_text).toBe(modelText);
+    await expect(persistence.save({ source: requestSource, operationId: confirmation.operationId, modelText: parsed.model_text }, signal))
+      .resolves.toEqual({ status: "committed", confirmation });
+    expect(invoke.mock.calls).toEqual([
+      ["open_ai_connection", { operation: "generate" }],
+      ["send_ai_operation", { connection: 7, operation: "generate", request: {
+        model_id: requestSource.projectId, revision: requestSource.revision,
+      } }],
+      ["open_ai_connection", { operation: "save" }],
+      ["send_ai_operation", { connection: 8, operation: "save", request: {
+        model_id: requestSource.projectId, expected_revision: requestSource.revision,
+        operation_id: confirmation.operationId, model_text: modelText,
+      } }],
+    ]);
+  });
+
+  it.each([undefined, { model_id: "project:other", revision: "v001" }, { model_id: requestSource.projectId, revision: "v002" }])
+    ("rejects an absent or mismatched generation source %j", async (source) => {
+      invoke.mockResolvedValueOnce(1).mockResolvedValueOnce({ status: 200, body: { ...generate.answer, source } });
+      await expect(new AiClient(productionAiAdapters().transport).generate(requestSource, new AbortController().signal))
+        .rejects.toMatchObject({ code: "invalid_response" });
+    });
+
+  it("uses the documented conflict envelope and treats malformed refusals as ambiguous", async () => {
+    invoke.mockResolvedValueOnce(1).mockResolvedValueOnce({ status: 409, body: {
+      error: { code: "revision_conflict", current_revision: "v008", message: "Reload before retrying." },
+    } }).mockResolvedValueOnce(2).mockResolvedValueOnce({ status: 409, body: {
+      error: { code: "revision_conflict", message: "Reload before retrying." },
+    } });
+    const { persistence } = productionAiAdapters();
+    const { signal } = new AbortController();
+    await expect(persistence.save(saveRequest, signal)).rejects.toMatchObject({ code: "conflict" });
+    await expect(persistence.save(saveRequest, signal)).resolves.toBeUndefined();
   });
 });

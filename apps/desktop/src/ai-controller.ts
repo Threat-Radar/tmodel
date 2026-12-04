@@ -28,6 +28,7 @@ type Availability = { status: "idle" | "checking" }
 export interface ProposalState extends DraftState {
   target?: ProposalTarget;
   open: boolean;
+  recoveryRevision?: string;
   availability: Availability;
   working: "generate" | "save" | "lookup" | "refresh" | "versions" | undefined;
   mock: boolean;
@@ -49,6 +50,7 @@ export class AiProposalController {
   private target?: ProposalTarget;
   private open = false;
   private readonly drafts = new Map<string, DraftState>();
+  private readonly pending = new Map<string, ProposalSource>();
   private availability: Availability = { status: "idle" };
   private working: ProposalState["working"];
   private readonly requests = new LatestRequestGuard();
@@ -60,14 +62,30 @@ export class AiProposalController {
     private readonly mock = false,
   ) {}
 
+  private key(source: ProposalSource): string {
+    return JSON.stringify([source.projectId, source.revision]);
+  }
+
+  private get currentSource(): ProposalSource | undefined {
+    return this.target && (this.pending.get(this.target.projectId) ?? this.target);
+  }
+
   private get currentDraft(): DraftState | undefined {
-    const target = this.target;
-    return target && this.drafts.get(JSON.stringify([target.projectId, target.revision]));
+    const source = this.currentSource;
+    return source && this.drafts.get(this.key(source));
+  }
+
+  restorePending(source: ProposalSource, operationId: string): void {
+    if (this.pending.has(source.projectId)) return;
+    this.pending.set(source.projectId, source);
+    this.drafts.set(this.key(source), { uncertain: operationId, message: UNCERTAIN });
+    this.render();
   }
 
   get state(): ProposalState {
     return {
       ...this.currentDraft, target: this.target, open: this.open, availability: this.availability,
+      recoveryRevision: this.currentSource?.revision !== this.target?.revision ? this.currentSource?.revision : undefined,
       working: this.working, mock: this.mock, generationAvailable: !!this.client,
       persistenceAvailable: !!this.persistence,
     };
@@ -79,8 +97,10 @@ export class AiProposalController {
 
   setTarget(target: ProposalTarget | undefined): void {
     if (!sameProposalSource(this.target, target)) {
-      this.requests.cancel();
-      this.working = undefined;
+      if (this.working !== "refresh" || this.target?.projectId !== target?.projectId) {
+        this.requests.cancel();
+        this.working = undefined;
+      }
       this.open = false;
       this.availability = { status: "idle" };
     } else if (target?.blocked && this.working === "generate") {
@@ -91,10 +111,10 @@ export class AiProposalController {
   }
 
   openPanel(): void {
-    if (!this.target || (this.target.blocked && !this.currentDraft?.draft)) return;
+    if (!this.target || (this.target.blocked && !this.currentDraft?.draft && !this.currentDraft?.uncertain && !this.currentDraft?.saved)) return;
     this.open = true;
     this.render();
-    if (!this.currentDraft?.draft && this.availability.status === "idle") void this.recheck();
+    if (!this.currentDraft?.draft && !this.currentDraft?.uncertain && !this.currentDraft?.saved && this.availability.status === "idle") void this.recheck();
   }
 
   dismiss(): void {
@@ -111,7 +131,7 @@ export class AiProposalController {
   async recheck(): Promise<void> {
     const entry = this.currentDraft;
     if (!this.open || !this.target || this.target.blocked || !this.client
-      || this.working || entry?.draft || this.availability.status === "checking") return;
+      || this.working || entry?.draft || entry?.uncertain || entry?.saved || this.availability.status === "checking") return;
     const request = this.requests.begin();
     if (entry && !entry.contextFull) entry.message = undefined;
     this.availability = { status: "checking" };
@@ -131,7 +151,7 @@ export class AiProposalController {
 
   async generate(): Promise<void> {
     const target = this.target;
-    if (!this.open || !target || target.blocked || !this.client || this.working || this.currentDraft?.draft
+    if (!this.open || !target || target.blocked || !this.client || this.working || this.currentDraft?.draft || this.pending.has(target.projectId)
       || this.availability.status !== "checked" || !this.availability.answer.ready) return;
     const key = JSON.stringify([target.projectId, target.revision]);
     const source = { projectId: target.projectId, revision: target.revision };
@@ -181,31 +201,54 @@ export class AiProposalController {
   private async persist(lookup: boolean): Promise<void> {
     const entry = this.currentDraft;
     const target = this.target;
+    const selected = this.currentSource;
     const persistence = this.persistence;
-    if (!this.open || !entry?.draft?.paths.length || !target || !persistence || this.working || entry.saved
-      || (lookup ? !entry.uncertain : !!(target.blocked || entry.uncertain || entry.conflict))) return;
+    if (!this.open || !entry || !target || !selected || !persistence || this.working || entry.saved
+      || (lookup ? !entry.uncertain : !entry.draft?.paths.length || !!(target.blocked || entry.uncertain || entry.conflict))) return;
 
-    const source = { projectId: target.projectId, revision: target.revision };
-    const operationId = entry.uncertain ?? crypto.randomUUID();
+    const source = { projectId: selected.projectId, revision: selected.revision };
+    const operationId = entry.uncertain ?? crypto.randomUUID().toLowerCase();
     const request = this.requests.begin();
     this.working = lookup ? "lookup" : "save";
+    this.pending.set(source.projectId, source);
     entry.message = undefined;
     this.render();
     try {
-      const modelText = entry.draft.model_text;
       const raw = await aiDeadline((signal) => lookup ? persistence.lookup(source, operationId, signal)
-        : persistence.save({ source, operationId, modelText }, signal),
+        : persistence.save({ source, operationId, modelText: entry.draft!.model_text }, signal),
       request.signal, SAVE_TIMEOUT_MS, new Error(UNCERTAIN));
       const outcome = parseProposalSaveOutcome(raw, source, operationId);
-      entry.uncertain = outcome.status === "unknown" ? operationId : undefined;
-      if (outcome.status === "committed") entry.saved = outcome.confirmation;
-      else entry.message = outcome.status === "unknown" ? UNCERTAIN : "The save did not commit. You can try again.";
+      if (outcome.status === "committed") {
+        entry.uncertain = undefined;
+        entry.saved = outcome.confirmation;
+      } else if (lookup && outcome.status === "not_committed") {
+        await persistence.finish?.(source, operationId);
+        entry.uncertain = undefined;
+        this.pending.delete(source.projectId);
+        entry.message = entry.draft ? "The save did not commit. You can try again."
+          : "The save did not commit. Generate a fresh draft from the current version.";
+      } else {
+        entry.uncertain = operationId;
+        entry.message = UNCERTAIN;
+      }
     } catch (error) {
       if (!lookup && error instanceof ProposalSaveError) {
-        entry.conflict = error.code === "conflict";
-        entry.message = entry.conflict
-          ? "A newer project version exists. Open the current version and generate a new draft."
-          : error.message;
+        try {
+          if (error.code !== "before_dispatch") await persistence.finish?.(source, operationId);
+          this.pending.delete(source.projectId);
+          entry.conflict = error.code === "conflict";
+          if (error.code === "regenerate") {
+            entry.draft = undefined;
+            this.availability = { status: "idle" };
+          }
+          entry.message = entry.conflict
+            ? "A newer project version exists. Open the current version and generate a new draft."
+            : error.code === "regenerate" ? "The engine no longer recognizes this draft. Generate a fresh proposal."
+            : error.message;
+        } catch {
+          entry.uncertain = operationId;
+          entry.message = UNCERTAIN;
+        }
       } else {
         entry.uncertain = operationId;
         entry.message = UNCERTAIN;
@@ -245,17 +288,19 @@ export class AiProposalController {
 
   async openSaved(): Promise<void> {
     const entry = this.currentDraft;
-    if (!this.open || !entry?.saved || !entry.draft || this.working) return;
+    if (!this.open || !entry?.saved || this.working) return;
     const request = this.requests.begin();
     this.working = "refresh";
     entry.message = undefined;
     this.render();
-    const { source, revision } = entry.saved;
+    const { source, revision, operationId } = entry.saved;
     try {
-      if (!await this.actions.showSaved(source, revision, entry.draft.paths)) {
+      if (!await this.actions.showSaved(source, revision, entry.draft?.paths ?? [])) {
         entry.message = REFRESH_FAILED;
       } else {
-        this.drafts.delete(JSON.stringify([source.projectId, source.revision]));
+        await this.persistence?.finish?.(source, operationId);
+        this.pending.delete(source.projectId);
+        this.drafts.delete(this.key(source));
       }
     } catch {
       entry.message = REFRESH_FAILED;

@@ -36,7 +36,7 @@ export class AiClient {
   async generate(source: ProposalSource, signal: AbortSignal): Promise<AiDraft> {
     const response = await this.request((signal) => this.transport.generate(source, signal), signal, GENERATION_TIMEOUT_MS,
       "Generation took more than five minutes. The engine may still be working. Wait a moment, then retry.");
-    return parseAiDraft(response);
+    return parseAiDraft(response, source);
   }
 
   private async request(

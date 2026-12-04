@@ -115,9 +115,10 @@ export class AiProposalPanel {
     const mock = import.meta.env.DEV && state.mock;
     this.state = state;
     this.entry.hidden = !target;
-    this.triggerLabel.textContent = draft ? "View Proposal Draft" : "Suggest Attack Paths";
+    const recovering = Boolean(state.uncertain || state.saved);
+    this.triggerLabel.textContent = recovering ? "Check Proposal Save" : draft ? "View Proposal Draft" : "Suggest Attack Paths";
     this.trigger.setAttribute("aria-expanded", String(open));
-    this.trigger.setAttribute("aria-disabled", String(!!target?.blocked && !draft));
+    this.trigger.setAttribute("aria-disabled", String(!!target?.blocked && !draft && !recovering));
     this.reason.textContent = target?.blocked ?? "";
     if (!open || !target) {
       if (!this.element.hidden) {
@@ -127,7 +128,8 @@ export class AiProposalPanel {
       return;
     }
 
-    this.source.innerHTML = html`<strong>${target.projectName}</strong> <span>· ${target.versionLabel}</span>`.value;
+    const versionLabel = state.recoveryRevision ? `Version ${Number(state.recoveryRevision.slice(1))}` : target.versionLabel;
+    this.source.innerHTML = html`<strong>${target.projectName}</strong> <span>· ${versionLabel}</span>`.value;
     this.close.disabled = this.controller.isSaving || working === "versions";
     const checked = availability.status === "checked" ? availability.answer : undefined;
     const error = availability.status === "failed" ? availability.error : undefined;
@@ -148,7 +150,7 @@ export class AiProposalPanel {
       ${mock ? html`<p class="ai-mock">Development mock · Sample inference and in-memory project versions</p>` : ""}
       ${target.blocked ? html`<p class="review-notice">${target.blocked}</p>` : ""}
       ${draft ? renderAiPreview(draft)
-        : !state.generationAvailable ? html`<p>${PRODUCTION_GENERATION}</p>`
+        : recovering ? "" : !state.generationAvailable ? html`<p>${PRODUCTION_GENERATION}</p>`
         : checked?.ready && !contextFull ? html`<div class="ai-readiness">
           <span>Model <strong>${checked.model ?? DEFAULT_AI_MODEL}</strong></span>
           <span class="ai-ready">${mock ? "Ready · sample response" : "Ready · local model"}</span>

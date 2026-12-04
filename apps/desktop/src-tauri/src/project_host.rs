@@ -1,5 +1,8 @@
 //! Native grants for #288 projects and #289 review sessions (#290's host contract).
 
+pub mod ai;
+
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
@@ -31,7 +34,30 @@ pub struct HostCredentials {
 }
 
 #[derive(Default)]
-pub struct ProjectHostState(Mutex<Option<HostCredentials>>);
+pub struct ProjectHostState {
+    credentials: Mutex<Option<HostCredentials>>,
+    folders: Mutex<HashMap<String, PathBuf>>,
+    journal_lock: Mutex<()>,
+}
+
+impl ProjectHostState {
+    fn remember_folder(&self, model: &str, path: PathBuf) -> Result<(), String> {
+        self.folders
+            .lock()
+            .map_err(|_| "Project folders are unavailable.")?
+            .insert(model.to_owned(), path);
+        Ok(())
+    }
+
+    fn folder(&self, model: &str) -> Result<PathBuf, String> {
+        self.folders
+            .lock()
+            .map_err(|_| "Project folders are unavailable.")?
+            .get(model)
+            .cloned()
+            .ok_or_else(|| "Open the project folder before saving.".into())
+    }
+}
 
 impl ProjectHostState {
     pub fn initialize(&self, directory: &Path) -> Result<HostCredentials, String> {
@@ -40,20 +66,23 @@ impl ProjectHostState {
             identity: reviewer_identity(directory)?,
         };
         *self
-            .0
+            .credentials
             .lock()
             .map_err(|_| "Project session is unavailable.")? = Some(credentials.clone());
         Ok(credentials)
     }
 
     pub fn clear(&self) {
-        if let Ok(mut value) = self.0.lock() {
+        if let Ok(mut value) = self.credentials.lock() {
             *value = None;
+        }
+        if let Ok(mut folders) = self.folders.lock() {
+            folders.clear();
         }
     }
 
     fn credentials(&self) -> Result<HostCredentials, String> {
-        self.0
+        self.credentials
             .lock()
             .map_err(|_| "Project session is unavailable.")?
             .clone()
@@ -160,88 +189,30 @@ fn raw_request(
     Ok((status, answer))
 }
 
-// Read exactly one bounded HTTP response, without waiting for EOF or consuming
-// bytes belonging to a later message. The proof deadline is absolute.
-fn framed_response(
-    socket: &mut TcpStream,
-    max_body: u64,
-    deadline: Instant,
-) -> Result<(u16, Value, bool), String> {
-    fn read(socket: &mut TcpStream, bytes: &mut [u8], deadline: Instant) -> Result<(), String> {
-        let mut offset = 0;
-        while offset < bytes.len() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err("The engine response timed out.".into());
-            }
-            socket
-                .set_read_timeout(Some(remaining))
-                .map_err(|_| "Cannot read from the engine.")?;
-            let end = bytes.len().min(offset + 65536);
-            let size = socket
-                .read(&mut bytes[offset..end])
-                .map_err(|_| "The engine response failed.")?;
-            if size == 0 {
-                return Err("The verified engine connection closed.".into());
-            }
-            offset += size;
-        }
-        Ok(())
-    }
-    let invalid = "The engine returned invalid HTTP framing.";
-    let mut header = Vec::new();
-    loop {
-        if header.len() >= 8192 {
-            return Err(invalid.into());
-        }
-        let mut byte = [0];
-        read(socket, &mut byte, deadline)?;
-        header.push(byte[0]);
-        if header.ends_with(b"\r\n\r\n") {
-            break;
-        }
-    }
-    let header = std::str::from_utf8(&header).map_err(|_| invalid)?;
-    let mut lines = header.split("\r\n");
-    let mut status_line = lines.next().ok_or(invalid)?.split_ascii_whitespace();
-    if !matches!(status_line.next(), Some("HTTP/1.0" | "HTTP/1.1")) {
-        return Err(invalid.into());
-    }
-    let status = status_line
-        .next()
-        .ok_or(invalid)?
-        .parse::<u16>()
-        .map_err(|_| invalid)?;
-    let mut length = None;
-    let mut connection = None;
-    for line in lines.take_while(|line| !line.is_empty()) {
-        let (key, value) = line.split_once(':').ok_or(invalid)?;
-        if key.eq_ignore_ascii_case("content-length") {
-            if length.is_some()
-                || value.trim().is_empty()
-                || !value.trim().bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return Err(invalid.into());
-            }
-            length = Some(value.trim().parse::<u64>().map_err(|_| invalid)?);
-        } else if key.eq_ignore_ascii_case("transfer-encoding") {
-            return Err(invalid.into());
-        } else if key.eq_ignore_ascii_case("connection") {
-            if connection.is_some() {
-                return Err(invalid.into());
-            }
-            connection = Some(value.trim());
-        }
-    }
-    let length = length.filter(|length| *length <= max_body).ok_or(invalid)?;
-    let mut body = vec![0; length as usize];
-    read(socket, &mut body, deadline)?;
-    let answer = serde_json::from_slice(&body).map_err(|_| "The engine returned invalid JSON.")?;
-    Ok((
-        status,
-        answer,
-        connection.is_some_and(|value| value.eq_ignore_ascii_case("keep-alive")),
-    ))
+fn verified_project_answer(
+    port: u16,
+    credentials: &HostCredentials,
+    method: &str,
+    route: &str,
+    body: &Value,
+) -> Result<EngineAnswer, String> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let connection = open_verified_connection(port, credentials, "Project", deadline)?;
+    let stream = connection.take()?;
+    let payload = if method == "POST" {
+        serde_json::to_vec(body).map_err(|_| "Invalid project request.")?
+    } else {
+        Vec::new()
+    };
+    send_authenticated(
+        &stream,
+        port,
+        &credentials.token,
+        method,
+        route,
+        &payload,
+        deadline,
+    )
 }
 
 fn verified_project_request(
@@ -250,36 +221,10 @@ fn verified_project_request(
     route: &str,
     body: &Value,
 ) -> Result<Value, String> {
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut socket = TcpStream::connect_timeout(&address, Duration::from_millis(500))
-        .map_err(|_| "The desktop engine is not available.")?;
-    socket
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|_| "Cannot write to the engine.")?;
-    let challenge = random_hex(32)?;
-    let probe = format!("GET /host/health?challenge={challenge} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Tmodel-Project: 1\r\n\r\n");
-    socket
-        .write_all(probe.as_bytes())
-        .map_err(|_| "The engine verification failed.")?;
-    let (status, answer, keep_alive) =
-        framed_response(&mut socket, 8192, Instant::now() + Duration::from_secs(2))?;
-    if status != 200 || !keep_alive || !verify_proof(&credentials.token, &challenge, &answer) {
-        return Err(
-            "The service on the engine port is not this desktop session's project engine.".into(),
-        );
-    }
-    // No reconnect or retry: bearer and native path grants use this proven socket.
-    let payload = serde_json::to_vec(body).map_err(|_| "Invalid project request.")?;
-    let header = format!("POST {route} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", credentials.token, payload.len());
-    socket
-        .write_all(header.as_bytes())
-        .and_then(|()| socket.write_all(&payload))
-        .map_err(|_| "The verified engine connection closed. Retry the project operation.")?;
-    let (status, answer, _) = framed_response(
-        &mut socket,
-        MAX_RESPONSE,
-        Instant::now() + Duration::from_secs(30),
-    )?;
+    let EngineAnswer {
+        status,
+        body: answer,
+    } = verified_project_answer(port, credentials, "POST", route, body)?;
     if !(200..300).contains(&status) {
         let message = answer
             .pointer("/error/message")
@@ -401,28 +346,25 @@ fn trusted_window(window: &WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn project_host_session(
-    window: WebviewWindow,
-    app: AppHandle,
-) -> Result<Option<String>, String> {
+pub async fn project_host_session(window: WebviewWindow, app: AppHandle) -> Result<bool, String> {
     trusted_window(&window)?;
     if !app.state::<EngineState>().owned() {
-        return Ok(None);
+        return Ok(false);
     }
     let Ok(credentials) = app.state::<ProjectHostState>().credentials() else {
-        return Ok(None);
+        return Ok(false);
     };
     tauri::async_runtime::spawn_blocking(move || {
         let deadline = Instant::now() + Duration::from_secs(60);
         while app.state::<EngineState>().owned() && Instant::now() < deadline {
             match verify_engine(ENGINE_PORT, &credentials) {
-                Ok(true) => return Ok(Some(credentials.token)),
-                Ok(false) => return Ok(None),
+                Ok(true) => return Ok(true),
+                Ok(false) => return Ok(false),
                 Err(_) => {} // Engine startup may still be in progress.
             }
             std::thread::sleep(Duration::from_millis(150));
         }
-        Ok(None)
+        Ok(false)
     })
     .await
     .map_err(|_| "The project session could not be verified.".to_string())?
@@ -461,48 +403,113 @@ fn verify_import_connection(
     port: u16,
     credentials: &HostCredentials,
 ) -> Result<ImportConnection, String> {
-    let unavailable = |_| "unverified_engine".to_string();
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut socket =
-        TcpStream::connect_timeout(&address, Duration::from_millis(500)).map_err(unavailable)?;
-    socket
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(unavailable)?;
-    let challenge = random_hex(32)?;
-    let probe = format!("GET /host/health?challenge={challenge} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Tmodel-Import: 1\r\n\r\n");
-    socket.write_all(probe.as_bytes()).map_err(unavailable)?;
-    verify_connection_proof(&socket, &credentials.token, &challenge)?;
-    socket
+    let connection =
+        open_verified_connection(port, credentials, "Import", Instant::now() + PROOF_TIMEOUT)?;
+    connection
+        .cancellation
         .set_read_timeout(Some(Duration::from_secs(180)))
-        .map_err(unavailable)?;
-    socket
+        .map_err(|_| "unverified_engine")?;
+    connection
+        .cancellation
         .set_write_timeout(Some(Duration::from_secs(30)))
-        .map_err(unavailable)?;
-    Ok(ImportConnection(VerifiedEngineConnection {
-        cancellation: socket.try_clone().map_err(unavailable)?,
-        verified: Mutex::new(Some(socket)),
-    }))
+        .map_err(|_| "unverified_engine")?;
+    Ok(ImportConnection(connection))
 }
 
-/// Verify the proof and continuation on the same socket before using it for an operation.
-fn verify_connection_proof(
-    socket: &TcpStream,
-    token: &str,
-    challenge: &str,
-) -> Result<(), &'static str> {
+const PROOF_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn open_verified_connection(
+    port: u16,
+    credentials: &HostCredentials,
+    scope: &str,
+    deadline: Instant,
+) -> Result<VerifiedEngineConnection, String> {
+    let unavailable = |_| "unverified_engine".to_string();
+    let deadline = deadline.min(Instant::now() + PROOF_TIMEOUT);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let socket = TcpStream::connect_timeout(
+        &address,
+        remaining(deadline)
+            .map_err(unavailable)?
+            .min(Duration::from_millis(500)),
+    )
+    .map_err(unavailable)?;
+    let challenge = random_hex(32)?;
+    let probe = format!("GET /host/health?challenge={challenge} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Tmodel-{scope}: 1\r\n\r\n");
+    write_before(&socket, probe.as_bytes(), deadline).map_err(unavailable)?;
     let proof = DeadlineReader {
-        socket,
-        deadline: Instant::now() + Duration::from_secs(2),
+        socket: &socket,
+        deadline,
     };
     let (answer, keep_alive) =
         read_engine_response(proof, MAX_PROOF_RESPONSE).map_err(|_| "unverified_engine")?;
-    if answer.status != 200 || !verify_proof(token, challenge, &answer.body) {
-        return Err("unverified_engine");
+    if answer.status != 200 || !verify_proof(&credentials.token, &challenge, &answer.body) {
+        return Err("unverified_engine".into());
     }
     if !keep_alive {
-        return Err("not_enabled");
+        return Err("not_enabled".into());
+    }
+    Ok(VerifiedEngineConnection {
+        cancellation: socket.try_clone().map_err(unavailable)?,
+        verified: Mutex::new(Some(socket)),
+    })
+}
+
+fn remaining(deadline: Instant) -> std::io::Result<Duration> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(std::io::ErrorKind::TimedOut.into());
+    }
+    Ok(remaining)
+}
+
+fn write_before(
+    mut socket: &TcpStream,
+    mut bytes: &[u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        socket.set_write_timeout(Some(remaining(deadline)?))?;
+        let written = socket.write(bytes)?;
+        if written == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        bytes = &bytes[written..];
     }
     Ok(())
+}
+
+fn send_authenticated(
+    socket: &TcpStream,
+    port: u16,
+    token: &str,
+    method: &str,
+    route: &str,
+    payload: &[u8],
+    deadline: Instant,
+) -> Result<EngineAnswer, String> {
+    let header = format!("{method} {route} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len());
+    write_before(socket, header.as_bytes(), deadline)
+        .and_then(|()| write_before(socket, payload, deadline))
+        .map_err(|_| "The verified engine request did not finish.")?;
+    let (answer, _) = read_engine_response(DeadlineReader { socket, deadline }, MAX_RESPONSE)?;
+    remaining(deadline).map_err(|_| "The engine response timed out.")?;
+    // The secret is native-only even if a faulty engine reflects it.
+    if contains_credential(&answer.body, token) {
+        return Err("The engine returned an invalid response.".into());
+    }
+    Ok(answer)
+}
+
+fn contains_credential(value: &Value, token: &str) -> bool {
+    match value {
+        Value::String(value) => value.contains(token),
+        Value::Array(items) => items.iter().any(|item| contains_credential(item, token)),
+        Value::Object(items) => items
+            .iter()
+            .any(|(key, value)| key.contains(token) || contains_credential(value, token)),
+        _ => false,
+    }
 }
 
 struct DeadlineReader<'a> {
@@ -533,7 +540,7 @@ fn read_engine_headers(mut headers: impl BufRead) -> Option<(u16, u64, bool)> {
         return None;
     }
     let mut length = None;
-    let mut keep_alive = false;
+    let mut connection = None;
     loop {
         line.clear();
         if headers.read_line(&mut line).ok()? == 0 {
@@ -544,17 +551,23 @@ fn read_engine_headers(mut headers: impl BufRead) -> Option<(u16, u64, bool)> {
         }
         let (key, value) = line.split_once(':')?;
         if key.eq_ignore_ascii_case("content-length") {
-            if length.is_some() {
+            if length.is_some()
+                || value.trim().is_empty()
+                || !value.trim().bytes().all(|byte| byte.is_ascii_digit())
+            {
                 return None;
             }
             length = Some(value.trim().parse::<u64>().ok()?);
-        } else if key.eq_ignore_ascii_case("transfer-encoding") {
+        } else if key.eq_ignore_ascii_case("transfer-encoding")
+            || (key.eq_ignore_ascii_case("connection")
+                && connection
+                    .replace(value.trim().eq_ignore_ascii_case("keep-alive"))
+                    .is_some())
+        {
             return None;
-        } else if key.eq_ignore_ascii_case("connection") {
-            keep_alive = value.trim().eq_ignore_ascii_case("keep-alive");
         }
     }
-    Some((status, length?, keep_alive))
+    Some((status, length?, connection.unwrap_or(false)))
 }
 
 #[derive(Serialize)]
@@ -644,6 +657,49 @@ pub async fn upload_import(
     tauri::async_runtime::spawn_blocking(move || send_import(&connection, ENGINE_PORT, request))
         .await
         .map_err(|_| "The import did not finish.".to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectOperation {
+    Models,
+    Versions,
+    Context,
+    Refresh,
+    Changes,
+}
+
+#[tauri::command]
+pub async fn project_host_request(
+    window: WebviewWindow,
+    app: AppHandle,
+    operation: ProjectOperation,
+    request: Value,
+) -> Result<EngineAnswer, String> {
+    trusted_window(&window)?;
+    if !app.state::<EngineState>().owned() {
+        return Err("This engine has no desktop project session.".into());
+    }
+    let credentials = app.state::<ProjectHostState>().credentials()?;
+    let (method, route) = match operation {
+        ProjectOperation::Models => ("GET", "/workspace/models".to_owned()),
+        ProjectOperation::Versions => {
+            let model = request
+                .get("model_id")
+                .and_then(Value::as_str)
+                .filter(|id| valid_model_id(id))
+                .ok_or("Choose an opened model.")?;
+            ("GET", format!("/workspace/versions?model_id={model}"))
+        }
+        ProjectOperation::Context => ("POST", "/reviews/context".to_owned()),
+        ProjectOperation::Refresh => ("POST", "/reviews/refresh".to_owned()),
+        ProjectOperation::Changes => ("POST", "/reviews/changes".to_owned()),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        verified_project_answer(ENGINE_PORT, &credentials, method, &route, &request)
+    })
+    .await
+    .map_err(|_| "The project request did not finish.".to_string())?
 }
 
 #[derive(Deserialize)]
@@ -786,7 +842,21 @@ pub async fn project_host_step(
                 ("/workspace/host/create-project", body)
             }
         };
-        let result = project_call(&credentials, route, body).map(Some);
+        let folder = if route != "/workspace/host/open-file" {
+            body.get("path")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .and_then(|path| fs::canonicalize(path).ok())
+        } else {
+            None
+        };
+        let result = project_call(&credentials, route, body).and_then(|model| {
+            if let Some(folder) = folder {
+                app.state::<ProjectHostState>()
+                    .remember_folder(&model, folder)?;
+            }
+            Ok(Some(model))
+        });
         drop(staged_model);
         result
     })

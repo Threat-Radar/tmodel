@@ -99,7 +99,7 @@ export class MockProjectBackend {
     proposals?: MockProposalReplay;
   } = {}) {
     this.host = {
-      session: () => MOCK_TOKEN,
+      session: () => true,
       hostProjectStep: (step) => this.hostStep(step),
     };
     this.workspace = new EngineProjectWorkspace(this.host, new WorkspaceClient(MOCK_SESSION, MOCK_ENGINE_BASE, this.fetch));

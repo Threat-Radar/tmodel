@@ -22,11 +22,12 @@ export interface ProposalPersistence {
   /** Authenticate, compare the current revision and atomically append a version. */
   save(request: ProposalSaveRequest, signal: AbortSignal): Promise<unknown>;
   /** Resolve this exact operation even if another version was saved afterward. */
+  finish?(source: ProposalSource, operationId: string): Promise<void>;
   lookup(source: ProposalSource, operationId: string, signal: AbortSignal): Promise<unknown>;
 }
 
 export class ProposalSaveError extends Error {
-  constructor(readonly code: "conflict" | "refused", message: string) {
+  constructor(readonly code: "conflict" | "refused" | "before_dispatch" | "regenerate", message: string) {
     super(message);
   }
 }
@@ -46,7 +47,7 @@ export function parseProposalSaveOutcome(
     && saved.operationId === operationId && typeof saved.revision === "string"
     && /^v\d{3,}$/.test(saved.revision)
     && Number.isSafeInteger(Number(saved.revision.slice(1)))
-    && Number(saved.revision.slice(1)) > Number(source.revision.slice(1))) {
+    && Number(saved.revision.slice(1)) === Number(source.revision.slice(1)) + 1) {
     return { status: "committed", confirmation: {
       source, operationId, revision: saved.revision,
     } };

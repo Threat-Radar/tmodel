@@ -40,7 +40,7 @@ describe("desktop projects wiring (#290)", () => {
     const backend = projectBackend(new URLSearchParams("projectSource=mock"));
     expect(backend.mock).toBe(true);
     expect(backend.workspace.status()).toEqual({ available: true });
-    expect(backend.session.current()?.token).toBe("development-mock-session-not-a-credential");
+    expect(backend.session.current()).toEqual({ token: "development-mock-session-not-a-credential" });
   });
 
   it("tells the review panel which path the attack-path view shows", () => {

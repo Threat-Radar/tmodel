@@ -353,24 +353,33 @@ export class ProjectController implements ReviewWorkbenchHost {
       projectName: target.projectName, versionLabel: versionLabel(target.version), blocked };
   }
 
+  async reopenPendingProposal(source: ProposalSource): Promise<boolean> {
+    if (this.isOpen || this.busy || this.opening !== undefined || !this.projectsAvailable()) return false;
+    const versions = await this.workspace.listVersions(source.projectId);
+    if (this.isOpen || this.busy || this.opening !== undefined || versions.project.id !== source.projectId) return false;
+    return this.open(versions, source.revision);
+  }
+
   /** A confirmed proposal save uses the same revision loader and providers as review. */
   async openProposalVersion(source: ProposalSource, revision: string): Promise<boolean> {
     const versions = this.versions;
-    if (!versions || this.loading || !sameProposalSource(this.proposalTarget(), source)) return false;
+    const original = this.shown;
+    if (!versions || this.loading || versions.project.id !== source.projectId) return false;
+    if (original?.version.id === revision) return true;
     const next = checkProjectVersions(await this.workspace.listVersions(source.projectId));
     const version = findVersion(next, revision);
     const parentIndex = next.versions.findIndex((candidate) => candidate.id === source.revision);
     if (next.project.id !== source.projectId || !version || parentIndex < 0
       || next.versions[parentIndex + 1] !== version) return false;
     const views = await this.client.refreshModel({ model_id: source.projectId, revision, matrix: REVIEW_MATRIX });
-    if (this.versions !== versions || this.loading || !sameProposalSource(this.proposalTarget(), source)) return false;
+    if (this.versions !== versions || this.shown !== original || this.loading) return false;
     this.loads.cancel();
     await this.show(next, version, views);
     return sameProposalSource(this.proposalTarget(), { projectId: source.projectId, revision });
   }
 
   /** Use the saved revision's route ID for the generated relationship and ordered steps. */
-  selectSavedProposal(source: ProposalSource, paths: readonly AiPath[]): string | undefined {
+  selectSavedProposal(source: ProposalSource, paths: readonly AiPath[], previousPaths?: ReadonlySet<string>): string | undefined {
     const target = this.target();
     if (!target || target.loading || target.projectId !== source.projectId
       || target.version.id !== source.revision) return undefined;
@@ -385,6 +394,16 @@ export class ProjectController implements ReviewWorkbenchHost {
       if (entry && this.workbench?.selectTarget({
         model_id: source.projectId, revision: source.revision, threat_id: path.threat, route_id: entry.route.id,
       })) return path.id;
+    }
+    // After reopening, the confirmed successor and its source identify the newly appended paths.
+    if (previousPaths) {
+      for (const { threat_id, route, effective } of target.views.reviewTargets.routes) {
+        const pathId = route.authored_path;
+        if (!effective || !pathId || previousPaths.has(pathId)
+          || !target.report.attackPaths.some((row) => row.id === pathId && row.threat?.id === threat_id)) continue;
+        if (this.workbench?.selectTarget({ model_id: source.projectId, revision: source.revision,
+          threat_id, route_id: route.id })) return pathId;
+      }
     }
     return undefined;
   }
@@ -547,7 +566,7 @@ export class ProjectController implements ReviewWorkbenchHost {
       notice: this.notice,
       riskSummaries: this.summaries(versions.project.id),
       unsaved: this.workbench?.unsavedForProject(versions.project.id) ?? 0,
-      saving: this.workbench?.isSaving ?? false,
+      saving: this.isSaving,
     });
   }
 }

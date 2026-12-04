@@ -18,14 +18,16 @@ import { ReviewWorkbench } from "./review-workbench";
 
 const { examples } = contract;
 const ready = { status: 200, body: examples.status_ready.answer };
-const success = { status: 200, body: examples.attack_paths.answer };
 const source = { projectId: "project:one", revision: "v001" };
+const success = { status: 200, body: { ...examples.attack_paths.answer, source: { model_id: source.projectId, revision: source.revision } } };
 const sourceTarget: ProposalTarget = { ...source, projectName: "Project One", versionLabel: "Version 1" };
 
 function setup(options: { transport?: Partial<AiTransport>; persistence?: ProposalPersistence; enabled?: boolean } = {}) {
   const transport = {
     status: vi.fn<AiTransport["status"]>().mockResolvedValue(ready),
-    generate: vi.fn<AiTransport["generate"]>().mockResolvedValue(success),
+    generate: vi.fn<AiTransport["generate"]>().mockImplementation(async ({ projectId, revision }) => ({
+      ...success, body: { ...success.body, source: { model_id: projectId, revision } },
+    })),
     ...options.transport,
   };
   const actions = {
@@ -406,7 +408,7 @@ describe("proposal persistence", () => {
     await controller.generate();
     await controller.save();
     const operationId = store.save.mock.calls[0][0].operationId;
-    const confirmation = { source, operationId, revision: "v004" };
+    const confirmation = { source, operationId, revision: "v002" };
     store.lookup.mockResolvedValueOnce({ status: "committed", confirmation: { ...confirmation, source: { ...source, projectId: "other" } } })
       .mockResolvedValueOnce({ status: "committed", confirmation });
     await controller.save();
@@ -416,7 +418,7 @@ describe("proposal persistence", () => {
     expect(actions.showSaved).not.toHaveBeenCalled();
     await controller.checkSave();
     expect(store.lookup).toHaveBeenCalledWith(source, operationId, expect.any(AbortSignal));
-    expect(actions.showSaved).toHaveBeenCalledWith(source, "v004", expect.any(Array));
+    expect(actions.showSaved).toHaveBeenCalledWith(source, "v002", expect.any(Array));
   });
 
   it("treats an aborted save as uncertain and ignores it in the next project", async () => {
@@ -582,5 +584,49 @@ describe("existing workspace and Review & Edit", () => {
     expect(updates.mock.lastCall?.[0]).toBeUndefined();
     expect(workbench.unsavedEverywhere).toBe(1);
     expect((chrome.bar as unknown as FakeElement).hidden).toBe(true);
+  });
+});
+
+describe("durable proposal recovery", () => {
+  it("restores a committed operation without an in-memory draft and clears it only after opening its exact revision", async () => {
+    const operations = { ...persistence(), finish: vi.fn().mockResolvedValue(undefined) };
+    const { controller, actions } = setup({ persistence: operations });
+    const operationId = "00000000-0000-4000-8000-000000000001";
+    operations.lookup.mockResolvedValue({ status: "committed", confirmation: { source, operationId, revision: "v002" } });
+    actions.showSaved.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    controller.restorePending(source, operationId);
+    controller.setTarget({ ...sourceTarget, blocked: "Historical version." });
+    controller.openPanel();
+    await controller.save();
+    await controller.checkSave();
+    expect(operations.lookup).toHaveBeenCalledExactlyOnceWith(source, operationId, expect.any(AbortSignal));
+    expect(actions.showSaved).toHaveBeenCalledExactlyOnceWith(source, "v002", []);
+    expect(controller.state.saved?.revision).toBe("v002");
+    expect(operations.finish).not.toHaveBeenCalled();
+    await controller.openSaved();
+    expect(operations.finish).toHaveBeenCalledExactlyOnceWith(source, operationId);
+    expect(operations.save).not.toHaveBeenCalled();
+  });
+
+  it("keeps a mismatched lookup pending and releases a correlated definitive non-commit only for its own project", async () => {
+    const operations = { ...persistence(), finish: vi.fn().mockResolvedValue(undefined) };
+    const { controller } = setup({ persistence: operations });
+    const operationId = "00000000-0000-4000-8000-000000000001";
+    controller.restorePending(source, operationId);
+    controller.setTarget({ ...sourceTarget, projectId: "project:other" });
+    controller.openPanel();
+    await controller.checkSave();
+    expect(operations.lookup).not.toHaveBeenCalled();
+    controller.setTarget(sourceTarget);
+    controller.openPanel();
+    operations.lookup.mockResolvedValueOnce({ status: "not_committed", source, operationId: "wrong" })
+      .mockResolvedValueOnce({ status: "not_committed", source, operationId });
+    await controller.checkSave();
+    expect(controller.state.uncertain).toBe(operationId);
+    expect(operations.finish).not.toHaveBeenCalled();
+    await controller.checkSave();
+    expect(operations.finish).toHaveBeenCalledExactlyOnceWith(source, operationId);
+    expect(controller.state.uncertain).toBeUndefined();
+    expect(operations.save).not.toHaveBeenCalled();
   });
 });

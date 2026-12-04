@@ -61,7 +61,7 @@ export function createAiMock(backend: MockProjectBackend) {
         return { status: examples.error_nothing_to_draft.status, body: examples.error_nothing_to_draft.answer };
       }
       generated.add(key(source));
-      return { status: generation.status, body: generation.answer };
+      return { status: generation.status, body: { ...generation.answer, source: { model_id: source.projectId, revision: source.revision } } };
     },
   };
   const persistence: ProposalPersistence = {

@@ -50,7 +50,7 @@ function engine(statusFor?: (path: string) => number) {
 
 function host(answer: string | null): ProjectHost & { steps: HostProjectStep[] } {
   const steps: HostProjectStep[] = [];
-  return { steps, session: () => TOKEN, hostProjectStep: async (step) => { steps.push(step); return answer; } };
+  return { steps, session: () => true, hostProjectStep: async (step) => { steps.push(step); return answer; } };
 }
 
 describe("#288 workspace contract (the team's design)", () => {
