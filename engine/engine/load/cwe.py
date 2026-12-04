@@ -206,9 +206,11 @@ MAPPED: Mapping[tuple[str, str], str] = MappingProxyType(
 MITRE_PARTY = "party:mitre-cwe"
 # What an entry read from MITRE's file says it comes from; a local weakness says `local`.
 SOURCE = "mitre-cwe"
-# CWE's relationship natures (RelatedNatureEnumeration, CWE XML Schema 7.3), in schema
-# order. 4.20 writes six of them; ParentOf, CanFollow and RequiredBy are declared but
-# never written (library record `cwe`, distilled/messages.yaml).
+# CWE's relationship natures (RelatedNatureEnumeration), in schema order: schema 7.3's
+# nine, then Overlaps, which schema 8.0 adds (cwe_schema_v8.0.xsd, L1846) and CWE 4.21
+# already writes in its 7.4 file (library record `cwe-4-21`; #280). 4.20 writes six of
+# them and 4.21 seven; ParentOf, CanFollow and RequiredBy are declared but never written
+# (library record `cwe`, distilled/messages.yaml).
 NATURES = (
     "ChildOf",
     "ParentOf",
@@ -219,6 +221,7 @@ NATURES = (
     "Requires",
     "CanAlsoBe",
     "PeerOf",
+    "Overlaps",
 )
 # Membership is a Has_Member or Member_Of element on a category or a view, not a
 # Nature. Here it is a nature of its own, spelled as the natures are.
@@ -232,8 +235,9 @@ RELATIONSHIP_FIELDS: Mapping[str, str] = MappingProxyType(
 )
 RELATIONSHIP_ELEMENTS = frozenset({"Related_Weakness", *MEMBERSHIP})
 # The inverse pairs the schema declares, derived where CWE writes only one side. The
-# other natures have none: CanAlsoBe "is not necessarily reciprocal" (L973), and
-# PeerOf and StartsWith name no inverse.
+# other natures have none: CanAlsoBe "is not necessarily reciprocal" (schema 7.3, L973), and
+# PeerOf, StartsWith and Overlaps name no inverse (schema 8.0 says only that an
+# Overlaps target "has some overlap" with the entry).
 INVERSE: Mapping[str, str] = MappingProxyType(
     {
         "ChildOf": "ParentOf",
@@ -873,9 +877,9 @@ def select(
     """The relationships in `views` (every view when None) whose source is `source` (any).
 
     With `derived`, the declared inverses come after the written ones, so an entry's
-    relationships include the inverses of those that name it. A PeerOf, CanAlsoBe or
-    StartsWith has no declared inverse, so it is found only from the entry that
-    writes it.
+    relationships include the inverses of those that name it. A PeerOf, CanAlsoBe,
+    Overlaps or StartsWith has no declared inverse, so it is found only from the entry
+    that writes it.
     """
     pool = with_inverses(stated) if derived else tuple(stated)
     return [

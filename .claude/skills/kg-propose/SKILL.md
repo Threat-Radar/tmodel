@@ -1,6 +1,6 @@
 ---
 name: kg-propose
-description: Propose additions, edits or removals to a tmodel knowledge graph, an attack-path threat model (spec/vectors/mvp-*, tv-*, pv-*), an SDL model (sdl-*) or the saved KG views the Graph tab loads, as proposals only, with `tmodel propose`. For Claude Code, Grok Bot or any agent. An agent proposes; only the sponsor accepts, with `tmodel accept` in a pull request.
+description: Propose additions, edits or removals to a tmodel knowledge graph, an attack-path threat model (spec/vectors/mvp-*, tv-*, pv-*), an imported starter model (im-*), an SDL model (sdl-*) or the saved KG views the Graph tab loads, as proposals only, with `tmodel propose`. For Claude Code, Grok Bot or any agent. An agent proposes; only the sponsor accepts, with `tmodel accept` in a pull request.
 ---
 
 # KG propose: patch → proposal → sponsor decides in a PR
@@ -44,6 +44,12 @@ For SDL content (practices, evidence, requirement sources), also read `.claude/s
      a note.
    - An id never changes; to rename an id, remove the object and add a new one. Reviews cannot
      be added, edited or removed.
+   - What a Review judged stays as it was judged (PROC-0002): the assertion itself, its
+     reviewer (a Party, and its `party_kind`), what says which thing an object it names is
+     (`catalog_ref`, `alias_ids`, `identifiers`, `version`, `source_ref`), and the steps and
+     `realizes_threat` of a reviewed attack path. No route the app shows comes to show a
+     review it did not show, or another verdict. To change one, propose a new object or
+     attack path with a new assertion, which the sponsor reviews afresh.
 4. **Check, then write.** `tmodel propose patch.yaml --dry-run`, then `tmodel propose patch.yaml`.
    A refusal lists every problem and writes nothing. Common causes are an existing id, a dangling
    reference, a pending change to the same object, a decision key, or a view query that

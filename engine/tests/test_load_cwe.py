@@ -4,8 +4,9 @@ Runs on `fixtures/cwe/cwec_v4.20-sample.xml`, built from the library's 13 exampl
 (12 entries and 3 external references, copied verbatim from CWE 4.20), and compares what
 it reads with what the library's extraction says an importer must find
 (`fixtures/cwe/expected.json`, from its examples/expected.yaml). Set TMODEL_CWE_FULL to
-MITRE's cwec_v4.20.xml.zip to check the whole release against the extraction's
-catalog-stats.yaml as well.
+MITRE's cwec_v4.20.xml.zip, cwec_v4.21.xml.zip or both, separated by `:`, to check each
+whole release as well (`conftest.py`): 4.20 against the extraction's catalog-stats.yaml,
+and 4.21 against the counts #280 locks in.
 """
 
 import io
@@ -40,7 +41,6 @@ DERIVED = {
     "m2_mapping_decision",
     "modification_dates_ascending",
 }
-FULL_SHA256 = "3976f599e5e5200219a3108bb896d06e2a88fbb293369e1883cb423a5e9d7d50"
 SAMPLE_NUMBERS = [1093, 1174, 1187, 373, 689, 692, 710, 769, 79]  # in file order
 
 
@@ -978,9 +978,8 @@ def test_every_reference_resolves_inside_the_objects(catalog):
 # --- the whole release, when MITRE's file is at hand --------------------------------------------
 
 
-@pytest.mark.skipif(not os.environ.get("TMODEL_CWE_FULL"), reason="TMODEL_CWE_FULL not set")
-def test_the_whole_420_release_matches_the_extraction():
-    full = cwe.load_catalog(os.environ["TMODEL_CWE_FULL"], FULL_SHA256)
+def test_the_whole_420_release_matches_the_extraction(cwe_full):
+    full = cwe.load_catalog(*cwe_full("4.20"))
     assert (full.version, full.schema, full.unknown) == ("4.20", "7.3", ())
     counts = (len(full.weaknesses), len(full.categories), len(full.views), len(full.references))
     assert counts == (969, 422, 59, 1026)  # catalog-stats.yaml: counts
@@ -1013,6 +1012,45 @@ def test_the_whole_420_release_matches_the_extraction():
         )
     links = full.links()
     assert (links["attack_pattern_links"], links["observed_examples"]) == (1212, 3134)
+
+
+def test_the_whole_421_release_matches_its_counts(cwe_full):
+    # CWE 4.21, the release the app serves since #262 (#280). The library's cwe-4-21
+    # summary counts its weaknesses, categories and views; a reading of the XML with
+    # ElementTree alone gave every other number here.
+    full = cwe.load_catalog(*cwe_full("4.21"))
+    assert (full.version, full.schema, full.unknown) == ("4.21", "7.4", ())
+    counts = (len(full.weaknesses), len(full.categories), len(full.views), len(full.references))
+    assert counts == (984, 431, 62, 1081)
+    assert Counter(w.status for w in full.weaknesses) == {
+        "Incomplete": 498,
+        "Draft": 432,
+        "Stable": 26,
+        "Deprecated": 28,
+    }
+    assert Counter(w.usage for w in full.weaknesses) == {
+        "Allowed": 755,
+        "Allowed-with-Review": 100,
+        "Prohibited": 85,
+        "Discouraged": 44,
+    }
+    history = {"Weakness": full.weaknesses, "Category": full.categories, "View": full.views}
+    for kind, (modifications, submissions, names) in {
+        "Weakness": (14708, 984, 774),
+        "Category": (1677, 431, 134),
+        "View": (191, 62, 17),
+    }.items():
+        found = Counter()
+        for entry in history[kind]:
+            for name, values in entry.fields["Content_History"][0].items():
+                found[name] += len(values)
+        assert (found["Modification"], found["Submission"], found["Previous_Entry_Name"]) == (
+            modifications,
+            submissions,
+            names,
+        )
+    links = full.links()
+    assert (links["attack_pattern_links"], links["observed_examples"]) == (1212, 3183)
 
 
 # --- helpers -----------------------------------------------------------------------------------

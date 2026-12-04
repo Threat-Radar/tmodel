@@ -2,26 +2,33 @@
 
 Runs on the CWE sample (`fixtures/cwe/`, 12 entries and 3 references copied verbatim
 from CWE 4.20), which the import keeps whole, and on imports that are made to lose one
-thing, which the report must name. Set TMODEL_CWE_FULL to MITRE's cwec_v4.20.xml.zip to
-check the whole release, and that the committed report is the one the release gives.
+thing, which the report must name. Set TMODEL_CWE_FULL to MITRE's cwec_v4.20.xml.zip,
+cwec_v4.21.xml.zip or both, separated by `:`, to check each whole release, and that its
+committed report is the one the release gives (`conftest.py`).
 """
 
 import dataclasses
+import hashlib
 import json
 import os
+import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+import yaml
 
 from engine.load import cwe, cwe_reconcile
 from engine.load.cwe_reconcile import main, reconcile, to_markdown
+from engine.load.library import load_library
 
 TESTS = Path(__file__).resolve().parent
 SAMPLE = TESTS / "fixtures" / "cwe" / "cwec_v4.20-sample.xml"
 SAMPLE_SHA256 = "e26b565b22747a93e88a999f24d1578299e53d6669011bb9c015e690fef26b43"
-FULL_SHA256 = "3976f599e5e5200219a3108bb896d06e2a88fbb293369e1883cb423a5e9d7d50"
-REPORT_420 = TESTS.parents[1] / "design-log" / "0058-cwe-reconciliation" / "report-cwe-4.20.md"
+REPORTS = TESTS.parents[1] / "design-log" / "0058-cwe-reconciliation"  # report-cwe-<version>.md
 
 
 @pytest.fixture(scope="module")
@@ -1023,9 +1030,431 @@ def test_a_file_that_changes_between_the_two_reads_is_refused(monkeypatch):
     assert len(reads) == 2
 
 
-@pytest.mark.skipif(not os.environ.get("TMODEL_CWE_FULL"), reason="TMODEL_CWE_FULL not set")
-def test_the_whole_420_release_is_lossless_and_the_committed_report_is_its_report():
-    full = reconcile(os.environ["TMODEL_CWE_FULL"], FULL_SHA256)
+def test_a_deprecated_entry_a_view_reaches_is_not_among_those_none_reaches(tmp_path):
+    # CWE 4.21 deprecates three weaknesses its views still reach: "the 64 deprecated
+    # entries" would have claimed all 67 of them (#280 review)
+    old = (
+        'ID="1174" Name="ASP.NET Misconfiguration: Improper Model Validation" '
+        'Abstraction="Variant" Structure="Simple" Status="Draft"'
+    )
+    changed = reconcile(_edited(tmp_path, old, old.replace('"Draft"', '"Deprecated"')))
+    assert changed["views"]["deprecated_in_file"] == 4
+    without = [x["id"] for x in changed["views"]["entries_without_view"]]
+    assert without == ["CWE-373", "CWE-709", "CWE-769", "CWE-1187"]
+    sentence = "4 are reached by none: {} and the 1 implicit view"
+    assert sentence.format("3 of the 4 deprecated entries") in to_markdown(changed)
+    # with every deprecated entry unreached, as in 4.20, the sentence is as it was
+    assert sentence.format("the 3 deprecated entries") in to_markdown(reconcile(SAMPLE))
+
+
+# --- the releases CI reconciles (#280) ---------------------------------------------------
+
+LIBRARY = TESTS / "fixtures" / "library"  # its cwe record pins no CWE release
+
+
+def _library(tmp_path, *releases):
+    """The test library with `cwe` pinning MITRE's 4.20 zip, and a record for each
+    (id, version, supersedes) in `releases`; `supersedes` None writes no link."""
+    root = tmp_path / "lib"
+    shutil.copytree(LIBRARY, root)
+    path = root / "records" / "other" / "cwe" / "record.yaml"
+    text = path.read_text(encoding="utf-8")
+    content = 'content:\n  url: https://cwe.mitre.org/\n  sha256: ""\n'
+    assert text.count(content) == 1
+
+    def pinned(version):
+        url = f"https://cwe.mitre.org/data/xml/cwec_v{version}.xml.zip"
+        digest = hashlib.sha256(version.encode()).hexdigest()
+        return text.replace(content, f'content:\n  url: {url}\n  sha256: "{digest}"\n')
+
+    path.write_text(pinned("4.20"), encoding="utf-8")
+    for record_id, version, supersedes in releases:
+        new = pinned(version).replace("id: cwe\n", f"id: {record_id}\n", 1)
+        if supersedes is not None:
+            new = new.replace("  supersedes: []\n", f"  supersedes:\n    - {supersedes}\n", 1)
+        folder = root / "records" / "other" / record_id
+        folder.mkdir(parents=True)
+        (folder / "record.yaml").write_text(new, encoding="utf-8")
+    return root
+
+
+def _releases(root):
+    return [(r["record"], r["version"]) for r in cwe_reconcile.pinned_releases(load_library(root))]
+
+
+def _rewritten(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_the_releases_are_the_line_from_cwe_oldest_first(tmp_path):
+    root = _library(tmp_path, ("cwe-4-22", "4.22", "cwe-4-21"), ("cwe-4-21", "4.21", "cwe"))
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21"), ("cwe-4-22", "4.22")]
+    assert cwe_reconcile.pinned_releases(load_library(root))[0] == {
+        "record": "cwe",
+        "version": "4.20",
+        "url": "https://cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+        "sha256": hashlib.sha256(b"4.20").hexdigest(),
+    }
+
+
+def test_a_link_written_on_the_older_record_joins_the_line(tmp_path):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", None))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "  superseded_by: []\n",
+        "  superseded_by:\n    - cwe-4-21\n",
+    )
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21")]
+
+
+def test_a_cwe_list_record_no_link_joins_to_the_line_is_refused(tmp_path):
+    # It could be a newer release whose link was lost, so it is refused, as the engine
+    # refuses it (kriishnaa-18's review of #307), not left out.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-5-0", "5.0", None))
+    with pytest.raises(cwe.CweError, match="no link joins to its cwe line: cwe-5-0"):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_release_that_pins_no_digest_is_refused(tmp_path):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"))
+    record = root / "records" / "other" / "cwe-4-21" / "record.yaml"
+    _rewritten(record, hashlib.sha256(b"4.21").hexdigest(), "")
+    with pytest.raises(cwe.CweError, match="cwe-4-21 record pins no SHA-256"):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_served_record_that_pins_no_cwe_list_file_is_refused(tmp_path):
+    # Not a CWE List file, so not in the line: the engine refuses it first (#307) and
+    # gives its own reason.
+    root = _library(tmp_path, ("cwe-next", "4.21", "cwe"))
+    _rewritten(
+        root / "records" / "other" / "cwe-next" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.21.xml.zip",
+        "https://capec.mitre.org/data/xml/capec_v3.9.xml",
+    )
+    with pytest.raises(cwe.CweError, match="passes through cwe-next, which pins no CWE List file"):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+# kriishnaa-18's review of 95d8c17: what the engine knows as a release, with its whole version
+
+
+@pytest.mark.parametrize("newer", [True, False])
+def test_a_release_ci_cannot_download_from_mitre_is_refused_not_left_out(tmp_path, newer):
+    # A CWE List file's name, so the engine knows it as a release, but not MITRE's URL:
+    # refused whether it is the newest release or one behind cwe, not left out of CI.
+    version = "4.21" if newer else "4.19"
+    root = _library(tmp_path, ("cwe-next", version, "cwe" if newer else None))
+    if not newer:  # behind cwe: cwe supersedes it
+        _rewritten(
+            root / "records" / "other" / "cwe" / "record.yaml",
+            "  supersedes: []\n",
+            "  supersedes:\n    - cwe-next\n",
+        )
+    _rewritten(
+        root / "records" / "other" / "cwe-next" / "record.yaml",
+        f"https://cwe.mitre.org/data/xml/cwec_v{version}.xml.zip",
+        f"https://example.org/cwec_v{version}.xml.zip",
+    )
+    with pytest.raises(
+        cwe.CweError,
+        match=rf"cwe-next record pins CWE {version} at https://example.org/cwec_v{version}"
+        r"\.xml\.zip, which CI cannot reconcile",
+    ):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_patch_release_keeps_its_whole_version_in_the_line(tmp_path):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe-4-20-1"), ("cwe-4-20-1", "4.20.1", "cwe"))
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-20-1", "4.20.1"), ("cwe-4-21", "4.21")]
+
+
+def test_a_patch_release_behind_cwe_sorts_before_it(tmp_path):
+    root = _library(tmp_path, ("cwe-4-19-1", "4.19.1", None), ("cwe-4-21", "4.21", "cwe"))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "  supersedes: []\n",
+        "  supersedes:\n    - cwe-4-19-1\n",
+    )
+    assert _releases(root) == [("cwe-4-19-1", "4.19.1"), ("cwe", "4.20"), ("cwe-4-21", "4.21")]
+
+
+def test_a_patch_release_no_link_joins_is_refused_not_left_out(tmp_path):
+    # 95d8c17 left 4.19.1 out without a word: two numbers only.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-4-19-1", "4.19.1", None))
+    with pytest.raises(cwe.CweError, match="no link joins to its cwe line: cwe-4-19-1"):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+# kriishnaa-18's re-review of 1688071: CI's releases and the engine's served one agree
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_cwe_list_url_that_cannot_be_read_is_refused_not_left_out(tmp_path, capsys, linked):
+    # The engine refuses it, since it could be a newer release (cwe.release_version, #307),
+    # and CI gives the engine's reason. On 1688071, CI left the unlinked one out without a
+    # word, and refused the linked one only because its engine served it.
+    root = _library(
+        tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-4-22", "4.22", "cwe-4-21" if linked else None)
+    )
+    _rewritten(
+        root / "records" / "other" / "cwe-4-22" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+        "https://[cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+    )
+    library = load_library(root)
+    reason = "cwe-4-22 record names a CWE List file in a URL that cannot be read"
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe.served_record(library)
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe_reconcile.pinned_releases(library)
+    assert main(["--releases", str(root)]) == 2
+    assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("where", ["newer record", "older record only", "through a patch"])
+def test_the_newest_release_ci_reconciles_is_the_one_the_engine_serves(tmp_path, where):
+    # A link written only on the older record put 4.21 in CI's list while the engine,
+    # which followed only `supersedes` before #307, served 4.20.
+    if where == "through a patch":
+        releases = (("cwe-4-21", "4.21", "cwe-4-20-1"), ("cwe-4-20-1", "4.20.1", "cwe"))
+    else:
+        releases = (("cwe-4-21", "4.21", "cwe" if where == "newer record" else None),)
+    root = _library(tmp_path, *releases)
+    if where == "older record only":
+        _rewritten(
+            root / "records" / "other" / "cwe" / "record.yaml",
+            "  superseded_by: []\n",
+            "  superseded_by:\n    - cwe-4-21\n",
+        )
+    library = load_library(root)
+    assert cwe.served_record(library).id == "cwe-4-21"
+    assert cwe_reconcile.pinned_releases(library)[-1]["record"] == "cwe-4-21"
+
+
+def test_a_served_release_older_than_the_newest_ci_reconciles_is_refused(tmp_path, monkeypatch):
+    # A link written only on the older record, and a stand-in for the engine before #307,
+    # which served cwe (4.20) for it while CI checked 4.21.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", None))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "  superseded_by: []\n",
+        "  superseded_by:\n    - cwe-4-21\n",
+    )
+    library = load_library(root)
+    monkeypatch.setattr(cwe, "served_record", lambda library: library.get("cwe"))
+    with pytest.raises(
+        cwe.CweError,
+        match=r"the CWE release the engine serves \(cwe, 4\.20\) is older than the newest one "
+        r"CI reconciles \(cwe-4-21, 4\.21\)",
+    ):
+        cwe_reconcile.pinned_releases(library)
+
+
+def test_with_two_mistakes_ci_gives_the_engines_reason(tmp_path):
+    # A fork, and a URL that names a CWE List file but cannot be read: CI asks the engine
+    # before it reads any record, so it names the fork, as the engine does (the review
+    # pass on this round).
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("cwe-4-22", "4.22", "cwe"))
+    _rewritten(
+        root / "records" / "other" / "cwe-4-22" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+        "https://[cwe.mitre.org/data/xml/cwec_v4.22.xml.zip",
+    )
+    library = load_library(root)
+    reason = "the library's CWE line forks: cwe-4-21, cwe-4-22 each supersede cwe"
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe.served_record(library)
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe_reconcile.pinned_releases(library)
+
+
+def test_a_cwe_record_whose_url_cannot_be_read_gets_the_engines_reason(tmp_path):
+    # Before this round, CI said only that the cwe record pins no CWE release.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"))
+    _rewritten(
+        root / "records" / "other" / "cwe" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+        "https://[cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+    )
+    reason = "the library's cwe record names a CWE List file in a URL that cannot be read"
+    with pytest.raises(cwe.CweError, match=re.escape(reason)):
+        cwe_reconcile.pinned_releases(load_library(root))
+
+
+def test_a_release_keeps_its_files_spelling_of_its_version(tmp_path):
+    # MITRE does not pad a number with a zero, but a file that did would be named as it is
+    # in CI, and read as 4.21 by the engine, so CI does not refuse it against itself.
+    root = _library(tmp_path, ("cwe-4-21", "4.021", "cwe"))
+    assert cwe.release_version(load_library(root).get("cwe-4-21")) == (4, 21)
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.021")]
+
+
+WORKFLOW = TESTS.parents[1] / ".github" / "workflows" / "cwe.yml"
+
+
+def _ci_step():
+    """CI's whole-release step for a release, read from cwe.yml: its run text, the test
+    files it runs, and its -k selection, so these tests follow the workflow."""
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    (step,) = [
+        s
+        for s in jobs["reconcile"]["steps"]
+        if s.get("name") == "The release's whole-release tests"
+    ]
+    run = step["run"]
+    (selection,) = re.findall(r'-k "([^"]+)"', run)
+    return run, re.findall(r"tests/test_\w+\.py", run), selection
+
+
+def _ci_job_tests(**env):
+    """CI's whole-release step for a release, with TMODEL_CWE_FULL naming no file, so
+    every whole-release test skips, and `env` added."""
+    _run, files, selection = _ci_step()
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("TMODEL_CWE_")}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *files, "-k", selection],
+        cwd=TESTS.parent,
+        env={**clean, **env},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+
+
+def test_ci_sets_the_required_release_from_the_jobs_version():
+    # Without the variable, or with an empty VERSION, the check would be off without a word.
+    run, files, _selection = _ci_step()
+    assert 'TMODEL_CWE_REQUIRE="${VERSION:?}"' in run
+    assert [Path(f).stem for f in files] == [
+        "test_load_cwe",
+        "test_cwe_relationships",
+        "test_cwe_reconcile",
+    ]
+
+
+def test_ci_fails_a_release_whose_whole_release_tests_all_skip():
+    # 95d8c17's job for a release passed with every whole-release test skipped. The error
+    # names each file the workflow runs, with how many of its tests passed on the release.
+    run = _ci_job_tests(TMODEL_CWE_REQUIRE="4.21")
+    assert run.returncode == 1, run.stdout
+    assert "error: TMODEL_CWE_REQUIRE=4.21, but too few tests of CWE 4.21 passed in " in run.stdout
+    for f in _ci_step()[1]:
+        assert f"{Path(f).stem} (0 of " in run.stdout
+
+
+def test_without_a_required_release_those_tests_may_skip():
+    run = _ci_job_tests()
+    assert run.returncode == 0, run.stdout
+    assert "skipped" in run.stdout and "passed" not in run.stdout
+
+
+@pytest.mark.parametrize("second", ["skips", "passes"])
+def test_ci_counts_only_the_tests_that_passed_on_the_release(tmp_path, second):
+    # A file was counted once a test was handed the zip, so one that skipped after that,
+    # or a test deselected next to one that ran, still counted (the review of these fixes).
+    fake = tmp_path / "cwec_v9.9.xml.zip"
+    fake.write_bytes(b"a stand-in for MITRE's zip")
+    digest = hashlib.sha256(fake.read_bytes()).hexdigest()
+    conftest = (TESTS / "conftest.py").read_text(encoding="utf-8")
+    (tmp_path / "conftest.py").write_text(
+        conftest + f'\nCWE_RELEASES["9.9"] = "{digest}"\n', encoding="utf-8"
+    )
+    one = "def test_one(cwe_full):\n    cwe_full('9.9')\n"
+    then = "    pytest.skip('after the file')\n" if second == "skips" else ""
+    two = f"def test_two(cwe_full):\n    cwe_full('9.9')\n{then}"
+    for name, body in [
+        ("test_load_cwe", one),
+        ("test_cwe_relationships", one),
+        ("test_cwe_reconcile", f"import pytest\n\n\n{one}\n\n{two}"),
+    ]:
+        (tmp_path / f"{name}.py").write_text(body, encoding="utf-8")
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("TMODEL_CWE_")}
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            str(tmp_path),
+        ],
+        cwd=tmp_path,
+        env={**clean, "TMODEL_CWE_FULL": str(fake), "TMODEL_CWE_REQUIRE": "9.9"},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    if second == "skips":
+        assert run.returncode == 1, run.stdout
+        assert "passed in test_cwe_reconcile (1 of 2)" in run.stdout
+    else:
+        assert run.returncode == 0, run.stdout
+
+
+def test_a_record_whose_url_cannot_be_read_is_not_a_release(tmp_path, capsys):
+    # urlparse raises ValueError for it, which made --releases end in a traceback.
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"), ("odd", "4.20", None))
+    _rewritten(
+        root / "records" / "other" / "odd" / "record.yaml",
+        "https://cwe.mitre.org/data/xml/cwec_v4.20.xml.zip",
+        "https://[bad/report.pdf",
+    )
+    assert _releases(root) == [("cwe", "4.20"), ("cwe-4-21", "4.21")]
+    assert main(["--releases", str(root)]) == 0
+
+
+def test_the_command_prints_a_patch_releases_whole_version(tmp_path, capsys):
+    root = _library(tmp_path, ("cwe-4-20-1", "4.20.1", "cwe"))
+    assert main(["--releases", str(root)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert [(r["version"], r["url"].rsplit("/", 1)[1]) for r in printed] == [
+        ("4.20", "cwec_v4.20.xml.zip"),
+        ("4.20.1", "cwec_v4.20.1.xml.zip"),
+    ]
+
+
+def test_a_library_whose_cwe_record_pins_no_release_is_refused():
+    with pytest.raises(cwe.CweError, match="the library's cwe record pins no CWE release"):
+        cwe_reconcile.pinned_releases(load_library(LIBRARY))
+
+
+def test_the_command_prints_the_releases_as_json(tmp_path, capsys):
+    root = _library(tmp_path, ("cwe-4-21", "4.21", "cwe"))
+    assert main(["--releases", str(root)]) == 0
+    assert [r["version"] for r in json.loads(capsys.readouterr().out)] == ["4.20", "4.21"]
+
+
+def test_the_command_says_why_it_cannot_list_the_releases(tmp_path, capsys):
+    assert main(["--releases", str(LIBRARY)]) == 2
+    assert capsys.readouterr().err == "error: the library's cwe record pins no CWE release\n"
+    root = _library(tmp_path)
+    (root / "records" / "other" / "cwe" / "record.yaml").write_text("id: [", encoding="utf-8")
+    assert main(["--releases", str(root)]) == 2  # a library the build would refuse
+    assert capsys.readouterr().err.startswith("error: ")
+
+
+@pytest.mark.parametrize("extra", [["x.zip"], ["--json"], ["--check", "r.md"]])
+def test_releases_takes_no_other_argument(extra):
+    with pytest.raises(SystemExit) as stopped:
+        main(["--releases", "lib", *extra])
+    assert stopped.value.code == 2
+
+
+def test_the_command_needs_a_file_or_releases():
+    with pytest.raises(SystemExit) as stopped:
+        main([])
+    assert stopped.value.code == 2
+
+
+def test_the_whole_420_release_is_lossless_and_the_committed_report_is_its_report(cwe_full):
+    full = reconcile(*cwe_full("4.20"))
     assert full["lossless"] is True
     assert full["entries"]["by_kind_in_file"] == {"Weakness": 969, "Category": 422, "View": 59}
     assert full["references"]["in_file"] == 1026
@@ -1062,20 +1491,62 @@ def test_the_whole_420_release_is_lossless_and_the_committed_report_is_its_repor
         "the 64 deprecated entries (2 of them implicit views) and the 15 other implicit views"
         in (to_markdown(full))
     )
-    assert to_markdown(full) == REPORT_420.read_text(encoding="utf-8")
+    assert to_markdown(full) == (REPORTS / "report-cwe-4.20.md").read_text(encoding="utf-8")
 
 
-@pytest.mark.skipif(not os.environ.get("TMODEL_CWE_FULL"), reason="TMODEL_CWE_FULL not set")
-def test_on_the_whole_release_a_wrong_name_fails_the_ci_check(monkeypatch):
-    # @paria03's case on the pinned release: CWE-79 served with another name and no
+def test_the_whole_421_release_is_lossless_and_the_committed_report_is_its_report(cwe_full):
+    # CWE 4.21, the release the app serves since #262 (#280)
+    full = reconcile(*cwe_full("4.21"))
+    assert full["lossless"] is True
+    assert full["entries"]["by_kind_in_file"] == {"Weakness": 984, "Category": 431, "View": 62}
+    assert full["references"]["in_file"] == 1081
+    rel = full["relationships"]
+    assert (rel["in_file"], rel["imported"], rel["distinct_in_file"]) == (6785, 6785, 6785)
+    assert full["fields"]["checked"] == 2558 and full["fields"]["unknown"] == []
+    without = full["views"]["entries_without_view"]
+    assert full["views"]["entries_reached"] == 1398 and len(without) == 79
+    assert sum(1 for x in without if x["status"] == "Deprecated") == 64
+    assert all(x["view_type"] == "Implicit" for x in without if x["status"] != "Deprecated")
+    assert full["views"]["named"]["entries_reached"] == full["views"]["named"]["imported"] == 1015
+    for link in full["links"].values():
+        assert link["values_differ"] == []
+    assert (
+        full["links"]["attack_pattern_links"]["in_file"],
+        full["links"]["observed_examples"]["in_file"],
+    ) == (1212, 3183)
+    assert full["values"] == {"compared": 1477, "values_differ": [], "not_compared": []}
+    answers = full["answers"]
+    assert (answers["lookups"]["entries"], answers["lookups"]["weaknesses"]) == (1477, 984)
+    assert answers["lookups"]["entries_differ"] == answers["lookups"]["exports_differ"] == []
+    assert answers["catalog_differs"] == answers["not_read"] == answers["links_differ"] == []
+    assert answers["field_counts_differ"] == []
+    assert {k: (o["in_file"], o["exported"]) for k, o in full["objects"].items()} == {
+        "weaknesses": (984, 984),
+        "attack_patterns": (450, 450),
+        "vulnerabilities": (2202, 2202),
+        "assertions": (4384, 4384),
+    }
+    for o in full["objects"].values():
+        assert o["missing"] == o["extra"] == o["repeated_differently"] == o["values_differ"] == []
+    report = to_markdown(full)
+    # what 4.20 does not have: the reference fields 4.21 first uses, and its new nature
+    for row in ("| `Alt_URL` | 6 | 6 |", "| `Rationale` | 10 | 10 |", "| Overlaps | 3 | 3 |"):
+        assert row in report
+    assert report == (REPORTS / "report-cwe-4.21.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("version", ["4.20", "4.21"])
+def test_on_the_whole_release_a_wrong_name_fails_the_ci_check(monkeypatch, cwe_full, version):
+    # @paria03's case on each release CI checks: CWE-79 served with another name and no
     # description, its fields intact. The command CI runs must fail (#249, fourth review).
+    path, sha256 = cwe_full(version)
     wrong = {"name": "Wrong weakness name", "description": ""}
     _losing(monkeypatch, lambda catalog: _with_entry(catalog, "CWE-79", **wrong))
-    full = os.environ["TMODEL_CWE_FULL"]
-    assert main([full, "--sha256", FULL_SHA256, "--check", str(REPORT_420)]) == 1
+    full, report = str(path), str(REPORTS / f"report-cwe-{version}.md")
+    assert main([full, "--sha256", sha256, "--check", report]) == 1
     # and for the loss itself, not only because the report's text changed (#249 review)
-    assert main([full, "--sha256", FULL_SHA256]) == 1
-    lossy = reconcile(full, FULL_SHA256)
+    assert main([full, "--sha256", sha256]) == 1
+    lossy = reconcile(full, sha256)
     assert lossy["lossless"] is False
     assert [(x["entry"], x["value"]) for x in lossy["values"]["values_differ"]] == [
         ("CWE-79", "name"),

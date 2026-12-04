@@ -244,7 +244,7 @@ export class MockProjectBackend {
     const tagged = { ...retag(answer, model.model_id, version.version), history };
     // A read-only file and an older version are snapshots: the engine permits nothing on them.
     if (!model.editable || version !== this.current(model)) {
-      tagged.permitted_actions = { submit_review: false, save_feasibility: false, save_impacts: false, correct_own_review: false, accept_proposal: false };
+      tagged.permitted_actions = { create_risk_score: false, submit_review: false, save_feasibility: false, save_impacts: false, correct_own_review: false, accept_proposal: false };
     }
     return json(200, tagged);
   }

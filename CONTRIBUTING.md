@@ -197,10 +197,14 @@ declares (DL-0057). The project's own weakness types, `tr-weak-NNNN`, load besid
 CWE's from the YAML file named in `TMODEL_LOCAL_WEAKNESSES`, whose format the docstring
 of `engine/engine/load/local_weaknesses.py` gives; where the team keeps that file is
 not decided yet. To check that the import loses nothing from a catalog file, run
-`python -m engine.load.cwe_reconcile cwec_v4.20.xml.zip`: it prints the reconciliation
-report and exits 1 on any loss, and the `cwe` workflow runs it on MITRE's release
-(DL-0058). After a change to the import, add `--write
-design-log/0058-cwe-reconciliation/report-cwe-4.20.md` to refresh the committed report.
+`python -m engine.load.cwe_reconcile cwec_v4.21.xml.zip`: it prints the reconciliation
+report and exits 1 on any loss. The `cwe` workflow runs it on each release in the
+library's CWE line (`python -m engine.load.cwe_reconcile --releases library` lists
+them), each against its committed report,
+`design-log/0058-cwe-reconciliation/report-cwe-<version>.md` (DL-0058). After a change
+to the import, or with a newly pinned release, add `--write` and that path to refresh
+or add the report. To run the whole-release tests, set `TMODEL_CWE_FULL` to MITRE's
+files, separated by `:` (`engine/tests/conftest.py`).
 
 ```sh
 curl -LO https://cwe.mitre.org/data/xml/cwec_v4.21.xml.zip   # the file the record pins

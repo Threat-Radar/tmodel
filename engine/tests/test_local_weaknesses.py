@@ -220,6 +220,15 @@ def _change(path, value):
 REL = {"nature": "ChildOf", "target": "CWE-710", "view": "CWE-1000"}
 
 
+def test_a_local_weakness_may_write_overlaps(tmp_path):
+    # Overlaps is one of CWE's natures since #280 (schema 8.0), so a local file may write it
+    doc = _change(["weaknesses", 0, "relationships"], [{**REL, "nature": "Overlaps"}])
+    one, _ = local_weaknesses.load_local(_written(tmp_path, doc)).weaknesses
+    assert [(r.nature, r.target, r.view) for r in one.relationships] == [
+        ("Overlaps", "CWE-710", 1000)
+    ]
+
+
 @pytest.mark.parametrize(
     "path, value, message",
     [

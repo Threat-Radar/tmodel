@@ -4,7 +4,8 @@
                                start the local engine (loopback only); --projects also
                                serves the project folders the host opens (#288),
                                --enable-import the app's Import New Product screen
-                               (#287), and --enable-ai its AI-proposed attack paths (#302)
+                               (#287), and --enable-ai its AI-proposed attack paths (#302),
+                               with --projects for a project's version too (DL-0086)
   tmodel health [--json]       ask the running engine whether it is healthy
   tmodel version [--json]      ask the running engine for its version
   tmodel risk FILE --matrix annex-h-table-h8 [--goal G] [--json]
@@ -783,7 +784,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--enable-ai",
         action="store_true",
-        help="answer POST /ai/attack-paths through a local Ollama (#302); off by default",
+        help="answer POST /ai/attack-paths through a local Ollama (#302), and with "
+        "--projects the host's drafts and saves for a project's version (DL-0086); off by "
+        "default",
     )
     serve.set_defaults(func=_serve)
 
@@ -943,7 +946,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     imported.add_argument("--report", help="write the import report here instead of printing it")
     imported.add_argument(
-        "--force", action="store_true", help="replace the model or report if it exists"
+        "--force",
+        action="store_true",
+        help="replace the model or report if it exists, as it was when the import started",
     )
     imported.set_defaults(func=_import_sbom)
 

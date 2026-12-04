@@ -55,9 +55,57 @@ def test_core_examples_come_first_and_the_order_is_stable():
     first = core.list_models()
     assert first == core.list_models()
     kinds = [model["kind"] for model in first["models"]]
-    assert kinds == sorted(kinds, key=["core", "worked", "proposal", "other"].index)
+    assert kinds == sorted(kinds, key=["core", "worked", "proposal", "imported", "other"].index)
     core_files = [m["file"] for m in first["models"] if m["kind"] == "core"]
     assert core_files == sorted(core_files)
+
+
+def test_an_imported_model_has_its_own_kind_after_the_proposals(tmp_path, monkeypatch):
+    # #281: a model `tmodel import-sbom` wrote (im-) is tool-made, not AI-drafted (pv-).
+    source = (VECTORS / "pv-01-can-injection-theft.yaml").read_text(encoding="utf-8")
+    (tmp_path / "pv-01-can-injection-theft.yaml").write_text(source, encoding="utf-8")
+    (tmp_path / "im-01-example.yaml").write_text(source, encoding="utf-8")
+    monkeypatch.setattr(core, "APPROVED_VECTOR_DIRECTORY", tmp_path)
+    models = core.list_models()["models"]
+    assert [(m["file"], m["kind"]) for m in models] == [
+        ("pv-01-can-injection-theft.yaml", "proposal"),
+        ("im-01-example.yaml", "imported"),
+    ]
+    # where it came from, never its review state, which its Reviews give (#293 review)
+    assert models[1]["kind_label"] == "Imported starter model (from an SBOM)"
+
+
+def test_an_imported_models_label_stays_its_origin_once_it_is_reviewed(tmp_path, monkeypatch):
+    # A person accepts the threat a copy of pv-01 holds: the review state changes, the label
+    # (where the model came from) does not (kriishnaa-18's review of #293).
+    import yaml
+
+    doc = yaml.safe_load((VECTORS / "pv-01-can-injection-theft.yaml").read_text(encoding="utf-8"))
+    path = next(p for p in doc["attack_paths"])
+    link = next(
+        a
+        for a in doc["assertions"]
+        if a.get("predicate") == "realizes_threat" and a.get("subject") == path["id"]
+    )
+    link["assertion_status"] = "accepted"
+    doc["parties"].append({"id": "party:reviewer", "name": "Reviewer", "party_kind": "person"})
+    doc["reviews"] = [r for r in doc.get("reviews") or [] if r.get("reviews") != link["id"]] + [
+        {
+            "id": "review:accept",
+            "name": "Accepted",
+            "reviews": link["id"],
+            "reviewer": "party:reviewer",
+            "review_status": "accepted",
+            "justification": "Checked against the source.",
+        }
+    ]
+    imported = tmp_path / "im-01-example.yaml"
+    imported.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(core, "APPROVED_VECTOR_DIRECTORY", tmp_path)
+    [model] = core.list_models()["models"]
+    assert model["kind_label"] == "Imported starter model (from an SBOM)"
+    assert "unreviewed" not in model["kind_label"].lower()
+    assert model["reviewed_threats"] >= 1
 
 
 def test_titles_and_descriptions_come_from_the_model_itself():

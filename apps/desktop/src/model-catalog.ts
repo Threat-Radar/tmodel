@@ -77,7 +77,9 @@ export function modelSummaryLine(model: ModelSummary): string {
 export function modelReviewLabel(model: ModelSummary): string {
   const threats = model.counts.threats ?? 0;
   if (threats === 0) return "No threats";
-  if (model.kind === "proposal" && model.reviewed_threats === 0) return "Unreviewed";
+  // The accepted count, for every kind of model: "Unreviewed" would hide a person's
+  // rejections, since a model with rejected threats and none accepted has no accepted
+  // review either (kriishnaa-18's review of #293).
   return `${model.reviewed_threats}/${threats} accepted`;
 }
 

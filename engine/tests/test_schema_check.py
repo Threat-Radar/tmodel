@@ -18,6 +18,7 @@ from engine.load.vector import load_vector_document
 VECTORS = core.APPROVED_VECTOR_DIRECTORY
 CONTAINERS = {"mvp-": "ExampleModelCore", "pv-": "ExampleModelProposed", "tv-": "ExampleModel"}
 CONTAINERS["sdl-"] = "ExampleModelSdl"
+CONTAINERS["im-"] = "ExampleModelProposed"  # made by tmodel import-sbom (#281)
 CASES = yaml.safe_load(
     (Path(__file__).parent / "fixtures" / "schema-check-cases.yaml").read_text(encoding="utf-8")
 )
