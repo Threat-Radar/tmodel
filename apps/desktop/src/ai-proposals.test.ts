@@ -1,3 +1,13 @@
+// @ts-expect-error Vitest runs this in Node without app-wide Node types.
+import { spawnSync } from "node:child_process";
+// @ts-expect-error See above.
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+// @ts-expect-error See above.
+import { tmpdir } from "node:os";
+// @ts-expect-error See above.
+import { join } from "node:path";
+// @ts-expect-error See above.
+import process from "node:process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiClient, GENERATION_TIMEOUT_MS, type AiTransport } from "./ai-client";
 import { parseAiDraft, parseAiStatus, readAiError } from "./ai-contract";
@@ -319,12 +329,41 @@ describe("AI generation", () => {
 });
 
 describe("proposal preview", () => {
+  const chrome = [
+    process.env.CHROME_PATH,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ].find((path) => path && existsSync(path));
+
+  it.skipIf(!chrome && !process.env.CI)("shows proposed status and counts as text", () => {
+    if (!chrome) throw new Error("Set CHROME_PATH to run the proposal overview check");
+    const markup = encodeURIComponent(renderAiOverview(parseAiDraft(success.body)).value);
+    const page = `<!doctype html><body><script>
+      const overview = document.createElement("template");
+      overview.innerHTML = decodeURIComponent(${JSON.stringify(markup)});
+      document.body.textContent = overview.content.textContent;
+    </script></body>`;
+    const profile = mkdtempSync(join(tmpdir(), "tmodel-ai-overview-"));
+    try {
+      const result = spawnSync(chrome, [
+        "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+        ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+        `--user-data-dir=${profile}`, "--dump-dom", `data:text/html;charset=utf-8,${encodeURIComponent(page)}`,
+      ], { encoding: "utf8", timeout: 20_000 });
+      if (result.status !== 0) throw new Error(`Chrome failed: ${result.error ?? result.stderr}`);
+      for (const field of ["AI-proposed", "2 paths", "2 threats", "4 steps"]) expect(result.stdout).toContain(field);
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  }, 25_000);
+
   it("shows returned fields, proposed status and provenance, while escaping untrusted text", () => {
     const input = structuredClone(success.body);
     input.paths[0].name = '<img src=x onerror="alert(1)">';
     const draft = parseAiDraft(input);
-    const overview = renderAiOverview(draft).value.replace(/<[^>]+>/g, "");
-    for (const field of ["AI-proposed", "2 paths", "2 threats", "4 steps"]) expect(overview).toContain(field);
     const rendered = renderAiPreview(draft).value;
     for (const field of ["Denial of service through the TLS library",
       "The service stops answering its clients", "Open many connections at once", "CWE-770", "CAPEC-125",
