@@ -58,7 +58,7 @@ recovery rehearsal exercised that path with temporary files.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Frontend | `npm --prefix apps/desktop test -- --exclude src/canvas-layout.test.ts --exclude src/path-view.browser.test.ts --exclude src/risk-contrast.test.ts --testNamePattern '^(?!.*shows proposed status and counts as text)'` | 987 passed, 30 Chrome-dependent tests omitted after the user requested native testing. An earlier automated run showed the canvas popover-focus failure. The final run excluded that test. |
+| Frontend | `npm --prefix apps/desktop test -- --exclude src/canvas-layout.test.ts --exclude src/path-view.browser.test.ts --exclude src/risk-contrast.test.ts --testNamePattern '^(?!.*shows proposed status and counts as text)'` | 987 passed, 30 Chrome-dependent tests omitted after the user requested native testing. An earlier automated run showed the canvas popover-focus failure. The full follow-up run below includes it. |
 | Frontend typecheck and production build | `npm --prefix apps/desktop run typecheck`, `npm --prefix apps/desktop run build` | Passed. Vite reported its chunk-size warning. |
 | Engine | `cd engine && .venv/bin/python -m pytest -q` | 2,343 passed, 25 skipped. |
 | Engine lint, format and CLI | `cd engine && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/tmodel health --in-process` | Passed. |
@@ -88,8 +88,8 @@ the test journal and reviewer identity in a dedicated application data directory
 - The temporary project used the supplied Alpine 3.24.2 CycloneDX and Grype
   fixtures and `linux/arm64/v8`. File-picker automation stopped responding after
   file selection in the app's Import screen. The engine CLI prepared the project
-  input instead. Completing the two-file import through the native UI remains
-  unverified. Bundled library retrieval passed in the packaging suite.
+  input for that rehearsal. The follow-up below completed the two-file import
+  through the native UI. Bundled library retrieval passed in the packaging suite.
 - Local `qwen3.5:9b` generated three unreviewed proposals from the Alpine Version 1
   through the native AI panel and saved them as Version 2. A second native run
   kept generating while a synthetic review field was changed. Explicit Stop then
@@ -110,3 +110,44 @@ the test journal and reviewer identity in a dedicated application data directory
   leaving the previously shown revision available. Retry loaded the requested
   revision after the sidecar resumed. Rust and frontend tests cover the other
   native failures and ambiguous dispatched writes.
+
+
+### Follow-up verification — 2026-12-05
+
+- **Native Alpine import.** In the same optimized, signature-verified QA bundle,
+  select each file row in the macOS picker and click **Open** directly. Both
+  selections returned to the import form. The earlier automated selection using
+  Return or a double-click lost the app window in the accessibility session.
+  The successful button interaction on the same build points to the picker
+  automation as the source of that failure. The importer, picker and application
+  code received no follow-up changes.
+- With the checked-in Alpine 3.24.2 CycloneDX and Grype fixtures and
+  `linux/arm64/v8`, the native preview reported **17 components, 15
+  vulnerabilities, 9 weaknesses and 45 assertions**. **Create project** opened the
+  new temporary project at Version 1, and its Model Report and Graph workspace
+  loaded. The fixture copies matched the checked-in SHA-256 digests. The new
+  `project.json` had exactly one version, `v001`. Its source digest matched
+  `original.yaml`, and the original and `versions/v001.yaml` were byte-for-byte
+  identical. Parsing v001 independently confirmed the preview counts and platform.
+- **Full frontend.** Using Google Chrome 158.0.8127.108 with the repository's
+  headless flags, the complete run passed **1,017 tests across 66 files, zero
+  failures and zero skips**. The focused confirmation passed **all 30** previously
+  omitted browser tests, including both contrast themes. The earlier popover
+  outside-focus assertion also failed on the merged #305 baseline at a different
+  viewport width. It passed both follow-up runs, consistent with existing
+  intermittent behavior. Test source and assertions stayed intact.
+- **Merge and pin.** GitHub and local `origin/main` both resolved to
+  `c63a30fa2a6e79d4b2fba399cf022b55c2029342`. It is an ancestor of the branch,
+  and `git merge-tree --write-tree origin/main HEAD` produced HEAD's tree.
+  The seven original signed-off commits and the recorded library pin were verified.
+
+The frontend commands used for the follow-up were:
+
+```sh
+export CHROME_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+npm --prefix apps/desktop test -- --maxWorkers=1
+npm --prefix apps/desktop test -- --maxWorkers=1 \
+  src/canvas-layout.test.ts src/path-view.browser.test.ts \
+  src/risk-contrast.test.ts src/ai-proposals.test.ts \
+  -t 'application layout in a real browser|fits refreshed desktop paths after the review panel reveals them|risk button contrast in a real browser|shows proposed status and counts as text'
+```
