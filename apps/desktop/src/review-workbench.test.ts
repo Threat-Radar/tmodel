@@ -883,6 +883,7 @@ describe("first assessment for a threat without a route", () => {
       const path = new URL(String(input)).pathname;
       if (!path.startsWith("/reviews/")) return backend.fetch(input, init);
       const payload = JSON.parse(String(init?.body));
+      if (payload.model_id !== ID) return backend.fetch(input, init);
       const prior = payload.revision === "v001";
       if (path === "/reviews/context") {
         contexts.push(payload);
@@ -994,8 +995,13 @@ describe("first assessment for a threat without a route", () => {
     h.workbench.handleChange(target({ "data-review-field": "impact", "data-target": scoreId,
       "data-category": "privacy" }, { value: "major" }));
     expect(h.workbench.unsavedCount).toBe(1);
-    h.controller.close();
-    await h.controller.openProject();
+    const original = h.controller.openProjectVersions!;
+    expect(await h.controller.createProject(SECOND_SOURCE)).toBe(true);
+    await tick();
+    expect(h.controller.target()?.projectId).toBe(SECOND_ID);
+    expect(h.workbench.unsavedCount).toBe(0);
+    expect(h.workbench.unsavedForProject(ID)).toBe(1);
+    expect(await h.controller.open(original)).toBe(true);
     await tick();
     expect(h.workbench.unsavedCount).toBe(1);
   });
