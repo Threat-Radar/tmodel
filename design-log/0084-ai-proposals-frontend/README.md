@@ -4,9 +4,9 @@ id: DL-0084
 title: "AI proposal generation in the desktop project workspace"
 type: process
 status: draft
-version: "0.2.1"
+version: "0.2.2"
 date: "2026-11-28"
-updated: "2026-12-04"
+updated: "2026-12-05"
 record: DL-0084
 human_owner: kriishnaa-18
 defers_to: ARCH-0001
@@ -25,30 +25,22 @@ to the existing workbench.
 
 ## Integration status
 
-PR #305 incorporates #296 at `f9c1d6b`, including #295 at `6544c4c`
-and #291 at `898f9c8`. The stack includes #303 through its merge into main
-at `aff8d9a`. Import, native project grants and authenticated human review run
-together. The library checkout matches the stack's
-`f0411710a7d571a285808d51124f4082fbdeb753` pin. The built sidecar contains
-CWE 4.21 and CAPEC 3.9.
+PR #305 targets main and completes the production desktop
+integration for #302. Its backend dependencies have merged:
 
-The final fetch found #291 merged into main at `c9fd3bf` and #295 advanced to
-`36ea669`. The review, AI and workspace contracts used here match those tips.
-#305 takes its dependencies through #296, whose tip is still `f9c1d6b`.
+- #293: imported starter models and import integrity.
+- #309: authenticated project AI generation, persistence and
+  operation-ID recovery.
+- #311: first human RiskScore creation and threat-only assessment.
 
-The packaged macOS build imported the Alpine SBOM and Grype scan for
-`linux/arm64/v8`, created Version 1 and reopened it from disk. Suggest Attack
-Paths reported that generation from the saved version requires engine support.
-A separate synthetic review project retained a rejection and impact edit during
-navigation. Saving created Version 2 and changed calculated safety risk from
-3 to 2. Reopening restored Version 2, and Version 1 remained read-only with its
-original risk. The judgments were test inputs for the synthetic project.
-Frontend tests cover cancellation, timeouts, stale versions, operation-ID
-recovery, graph fitting and light/dark browser layouts. All 972 passed in the
-single-worker run. Parallel reruns intermittently failed the Library popover
-focus assertion, whose test and inputs match #296. The native AI workflow still
-requires the engine work below. The packaged engine reported
-`ollama_not_running` for the configured Qwen model on the test Mac.
+The library pin remains
+`f0411710a7d571a285808d51124f4082fbdeb753`.
+The bundled sidecar contains CWE 4.21 and CAPEC 3.9.
+
+Earlier development rehearsals used synthetic projects and
+recorded Ollama responses. Production integration and live
+native application validation are now complete, as documented
+in the verification sections below.
 
 ## Placement and behavior
 
@@ -59,10 +51,10 @@ Generation reports an indeterminate wait with a five-minute deadline. **Stop wai
 cancels the client request and discards its eventual response. The engine may finish
 the request independently and return busy on an immediate retry.
 The engine reports an exhausted context as HTTP 422 with code `generation_failed`
-and reason `context_full`. The panel explains the context limit and asks users
-to increase the context length in their local model settings or import a smaller
-threat model before trying again. **Retry After Adjusting Settings** lets users
-retry the same project revision. The guidance stays with that revision through
+and reason `context_full`. The panel explains the engine's fixed 8,192-token context
+limit and recommends importing a smaller threat model.
+Changing local Ollama settings does not override the context
+budget supplied by the engine. The guidance stays with that revision through
 availability checks until the next generation attempt. Ordinary generation
 failures, including those with missing or unrecognized reasons, retain the
 existing guidance and allow another attempt.
@@ -246,8 +238,10 @@ unknown. The pending record survived quitting the app. After relaunch,
 lookup settled it in project metadata and the native host cleared the
 record. The original three versions remained.
 
-The recorded responses came from a local fixture. Live Ollama inference
-was unavailable on this Mac because the runtime and local model were absent.
+The recorded responses came from a local fixture. At this
+stage of testing, live Ollama inference was unavailable because
+the runtime and local model were absent. Both were installed
+before the final live native rehearsal documented below.
 The production frontend parsers also passed the captured engine responses
 for Alpine generation, committed and non-committed lookups, first assessment
 and the subsequent human review. The intermittent Chrome popover-focus
@@ -274,8 +268,80 @@ The rebuilt optimized bundle passed the installed-engine checks. With
 Ollama and Qwen already installed, a live smoke test through the bundled
 engine generated one proposal for the synthetic fixture, saved the exact
 draft as Version 2 and returned the same receipt on lookup. The app
-launch was also checked. The live generation smoke did not use the
-desktop picker workflow.
+launch was also checked. This initial live API smoke test did not use the desktop
+picker workflow. The subsequent native application rehearsal
+completed that acceptance check.
+
+## Final live native application rehearsal
+
+The final implementation at `e701c23` was independently tested
+using the optimized packaged macOS application and live local
+`qwen3.5:9b` inference.
+
+- Imported the Alpine SBOM and Grype scan through the native
+  file pickers using `linux/arm64/v8`.
+- Imported 17 components and 15 vulnerabilities and created
+  Version 1.
+- Generated three AI proposals in 103.1 seconds.
+- Previewed the generated draft and saved Version 2.
+- Created the first human RiskScore using synthetic Severe
+  Safety impact, Medium feasibility and explicit No stakeholder.
+- Saved the assessment, review, rationale and annotation
+  atomically as Version 3.
+- Verified calculated Safety risk 4, with the remaining
+  impact categories unresolved.
+- Switched between two existing projects and reopened the
+  saved assessment with its review history and ratings intact.
+
+These ratings and review decisions were synthetic test inputs,
+not an actual product risk assessment.
+
+## What the agent produced
+
+- Revision-scoped AI proposal generation and preview controls.
+- Authenticated native engine transport and production adapters.
+- Operation-ID-based proposal persistence and restart recovery.
+- First-RiskScore creation within the existing review workbench.
+- Threat-only assessment, revision-scoped drafts and recovery
+  handling.
+- Regression tests, executable fixtures and packaged application
+  validation.
+
+## What a human accepted
+
+The frontend owner accepted the additive backend contracts
+from #309 and #311 and retained the existing Attack Paths
+and Review & Edit interfaces.
+
+The accepted workflow keeps AI-generated paths as proposals,
+requires explicit human review and risk ratings, and saves
+changes as new project revisions.
+
+The frontend contract agreement and requested corrections
+are recorded in #310 and #311. Ty's approving review of #305
+verified the native AI transport against the engine contract
+and identified non-blocking follow-up work.
+
+## What a human rejected, and why
+
+The frontend owner rejected introducing a separate assessment
+screen in favor of extending the existing Scenario impact
+and Route feasibility controls.
+
+The initial #311 contract was not accepted without
+engine-enforced stakeholder eligibility, threat-only selection,
+final-candidate damage validation and updated executable
+fixtures. These corrections were required to preserve human
+assessment scope and prevent invalid saved risk scores.
+
+The initial production integration was withheld from submission
+after independent review identified defects in same-label
+conflict recovery, canonical save receipt validation and
+first-RiskScore recovery attribution. The owner required
+corrections before pushing the implementation.
+
+Matching persisted ratings alone are not accepted as evidence
+that a particular user's uncertain review save committed.
 
 ## Alternatives and limits
 
