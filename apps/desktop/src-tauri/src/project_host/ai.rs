@@ -111,7 +111,14 @@ pub async fn open_ai_connection(
     let credentials = app.state::<ProjectHostState>().credentials()?;
     let socket = tauri::async_runtime::spawn_blocking({
         let credentials = credentials.clone();
-        move || open_verified_connection(ENGINE_PORT, &credentials, "Ai", deadline)
+        move || {
+            let scope = if operation == AiOperation::Status {
+                "Project"
+            } else {
+                "Ai"
+            };
+            open_verified_connection(ENGINE_PORT, &credentials, scope, deadline)
+        }
     })
     .await
     .map_err(|_| "unverified_engine".to_string())??;

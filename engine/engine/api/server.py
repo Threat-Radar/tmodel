@@ -486,7 +486,13 @@ def serve(
 
     if port is None:
         port = int(os.environ.get("TMODEL_ENGINE_PORT", DEFAULT_PORT))
-    ai = AiService() if ai_enabled else None  # validate AI settings before binding
+    ai = None
+    ai_configuration_error = None
+    if ai_enabled:
+        try:
+            ai = AiService()
+        except ValueError as exc:
+            ai_configuration_error = str(exc)
     httpd = make_desktop_server(
         host,
         port,
@@ -502,6 +508,7 @@ def serve(
         ai,
         workspace=getattr(configured, "workspace", None),
         host_token=getattr(configured, "host_token", None),
+        configuration_error=ai_configuration_error,
     )
     bound_host, bound_port = httpd.server_address[:2]
     print(
@@ -517,6 +524,8 @@ def serve(
         )
         if httpd.RequestHandlerClass.ai_operations:
             print("AI proposals for projects: on, for the host (DL-0086)", flush=True)
+    elif ai_configuration_error:
+        print(f"AI proposals: disabled; {ai_configuration_error}.", flush=True)
     if exit_with_parent:
         _shutdown_when_stdin_closes(httpd)
     try:

@@ -147,18 +147,21 @@ class AiService:
         }
 
 
-def _not_enabled_status() -> dict[str, Any]:
+def _not_enabled_status(configuration_error: str | None) -> dict[str, Any]:
     start = "Start the engine with: tmodel serve --enable-ai"
-    try:
-        llm = Ollama()
-    except ValueError as exc:  # a TMODEL_OLLAMA_URL or TMODEL_AI_MODEL the engine refuses
+    if configuration_error is None:
+        try:
+            llm = Ollama()
+        except ValueError as exc:
+            configuration_error = str(exc)
+    if configuration_error is not None:
         return {
             "enabled": False,
             "ready": False,
             "reason": "not_enabled",
             "ollama": {"url": None, "running": None, "version": None},
             "model": {"name": None, "installed": None},
-            "setup": [f"Change the engine's settings: {exc}.", start],
+            "setup": [f"Change the engine's settings: {configuration_error}.", start],
         }
     return {
         "enabled": False,
@@ -176,6 +179,7 @@ class AiRoutes:
     it (#297's `_read_body` clash)."""
 
     ai: AiService | None = None
+    ai_configuration_error: str | None = None
     ai_projects: ProjectAi | None = None  # the host's project operations, when on
     ai_host_token: str | None = None
 
@@ -224,7 +228,11 @@ class AiRoutes:
                 raise AiError("permission_denied", "Forbidden host or origin.")
             path = urlsplit(self.path).path
             if (method, path) == ("GET", STATUS):
-                return 200, (self.ai.status() if self.ai else _not_enabled_status())
+                return 200, (
+                    self.ai.status()
+                    if self.ai
+                    else _not_enabled_status(self.ai_configuration_error)
+                )
             if (method, path) != ("POST", ATTACK_PATHS):
                 raise AiError("not_found", "Unknown operation.")
             if self.ai is None:
@@ -431,6 +439,7 @@ def install_ai_routes(
     *,
     workspace: ProjectWorkspace | None = None,
     host_token: str | None = None,
+    configuration_error: str | None = None,
 ) -> None:
     """Answer /ai/* on this server: drafting with `ai`, or, with none, as not enabled.
 
@@ -447,6 +456,7 @@ def install_ai_routes(
         (AiRoutes, base),
         {
             "ai": ai,
+            "ai_configuration_error": configuration_error,
             "ai_projects": projects,
             "ai_host_token": token,
             "ai_operations": projects is not None,

@@ -32,7 +32,9 @@ hosts file says it is (`127.0.0.1` is the default for that reason).
 `TMODEL_OLLAMA_URL` (a loopback URL only), `TMODEL_AI_MODEL` and `TMODEL_AI_KEEP_ALIVE`
 change the defaults. The engine also needs the pinned CWE and CAPEC releases
 (`TMODEL_CWE_CATALOG`, `TMODEL_CAPEC_CATALOG`), as the weakness and attack pattern
-tables do.
+tables do. If the URL or model settings are refused, the engine starts with project,
+import and review support. AI proposals stay disabled until the settings are corrected
+and the engine is restarted. The desktop panel shows which setting to correct.
 
 ## The routes
 
@@ -61,7 +63,9 @@ follows the setup steps.
 `ollama_not_running`, `model_missing`, `model_unverified` (Ollama's list gives the model
 no SHA-256 digest) or `model_not_local` (the model runs on Ollama's
 servers; `setup` then says how to use a local one). An installed model's entry also
-says `"local": true` or `false`. `setup` is `null` when ready.
+says `"local": true` or `false`. `setup` is `null` when ready. With invalid
+startup settings, `not_enabled` includes configuration guidance, with null URL and
+model name and no copy of the rejected values.
 
 ### `POST /ai/attack-paths`
 
