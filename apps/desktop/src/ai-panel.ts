@@ -1,5 +1,6 @@
 import { type AiProposalController, type ProposalState } from "./ai-controller";
 import { DEFAULT_AI_MODEL, type AiUnavailableReason } from "./ai-contract";
+import { FORGET_PROPOSAL_WARNING } from "./ai-persistence";
 import { renderAiOverview, renderAiPreview } from "./ai-preview";
 import { html } from "./safe-html";
 
@@ -31,6 +32,7 @@ export class AiProposalPanel {
   private lastContent = "";
   private lastActions = "";
   private copyCommand?: string;
+  private confirmingForget?: string;
   private state?: ProposalState;
 
   constructor(
@@ -93,7 +95,10 @@ export class AiProposalPanel {
     this.element.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        controller.dismiss();
+        if (this.confirmingForget) {
+          this.confirmingForget = undefined;
+          this.render(controller.state);
+        } else controller.dismiss();
       }
     });
     this.element.addEventListener("click", (event) => {
@@ -104,6 +109,14 @@ export class AiProposalPanel {
       else if (action === "stop") controller.cancelGeneration();
       else if (action === "save") void controller.save();
       else if (action === "lookup") void controller.checkSave();
+      else if (action === "forget" || action === "cancel-forget") {
+        this.confirmingForget = action === "forget" ? controller.state.uncertain : undefined;
+        this.render(controller.state);
+      } else if (action === "confirm-forget") {
+        const pending = controller.state.pendingSaves.find(({ pending }) => pending.operationId === this.confirmingForget);
+        this.confirmingForget = undefined;
+        if (pending) void controller.forgetPending(pending.pending);
+      }
       else if (action === "refresh") void controller.openSaved();
       else if (action === "reload") void controller.reloadCurrent();
       else if (action === "copy") void this.copy();
@@ -114,6 +127,7 @@ export class AiProposalPanel {
     const { target, open, availability, working, draft, contextFull } = state;
     const mock = import.meta.env.DEV && state.mock;
     this.state = state;
+    if (!open || this.confirmingForget !== state.uncertain) this.confirmingForget = undefined;
     this.entry.hidden = !target;
     const recovering = Boolean(state.uncertain || state.saved);
     this.triggerLabel.textContent = recovering ? "Check Proposal Save" : draft ? "View Proposal Draft" : "Suggest Attack Paths";
@@ -158,12 +172,17 @@ export class AiProposalPanel {
         </div><p class="ai-muted">Generation may take up to five minutes.</p>`
         : checked?.reason ? html`<p><strong>${readiness[checked.reason]}</strong></p>${instructions}`
         : error ? html`<p><strong>${error.message}</strong></p>${setup.length ? instructions : ""}` : ""}
+      ${state.recoveryProblem ? html`<p class="review-notice" role="status">${state.recoveryProblem.message}</p>` : ""}
+      ${this.confirmingForget ? html`<p>${FORGET_PROPOSAL_WARNING}</p>` : ""}
       ${draft && !state.persistenceAvailable ? html`<p class="review-notice">${PRODUCTION_SAVE}</p>` : ""}`.value;
 
     const actionMarkup = working === "generate" ? button("stop", "Stop waiting")
       : working ? html``
       : state.saved ? button("refresh", "Open Saved Version", true)
-      : state.uncertain ? button("lookup", "Check Save Outcome", true)
+      : state.uncertain
+        ? this.confirmingForget
+          ? html`${button("cancel-forget", "Keep Tracking")}${button("confirm-forget", "Forget Pending Save", true)}`
+          : html`${button("lookup", "Check Save Outcome", true)}${state.recoveryProblem?.canForget ? button("forget", "Forget Pending Save…") : ""}`
       : state.conflict ? button("reload", "Refresh Project Versions")
       : target.blocked ? html``
       : draft ? draft.paths.length
@@ -191,6 +210,7 @@ export class AiProposalPanel {
       : working === "lookup" ? "Checking the save outcome…"
       : working === "refresh" ? "Opening the saved version…"
       : working === "versions" ? "Refreshing project versions…"
+      : working === "forget" ? "Updating proposal save tracking…"
       : availability.status === "checking" ? "Checking local AI availability…"
       : error?.message === state.message ? "" : state.message ?? "";
     if (this.element.hidden) {

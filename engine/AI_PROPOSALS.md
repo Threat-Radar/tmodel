@@ -261,6 +261,22 @@ operation ids as not saved. The app reads any of them as unknown.
 The save and lookup answers use the names #305's `ai-persistence.ts` reads (`projectId`,
 `operationId`), so the host passes them on unchanged.
 
+### Desktop recovery
+
+The desktop journal records the exact operation and original project folder identity
+before sending a save. A lookup against the original folder resolves ordinary
+interrupted saves. Temporary engine or project read failures keep the record pending
+and offer another check. If the recorded folder is missing or has been replaced,
+the desktop app can forget the tracking record after confirmation. Forgetting leaves
+the outcome unknown and preserves any saved version. Opening the original folder
+still permits a lookup while the record exists. A replacement opened in the app is
+reloaded before dismissal, and the next draft must be generated from its current
+version.
+
+Unsaved human review changes on the same source revision can coexist with generation.
+Resolve them before saving a proposal. A review save that advances the project
+requires generation from the new revision.
+
 ## What a draft adds to the model
 
 The shape of mvp-01's AI-proposed path, so Review & Edit lists each one:

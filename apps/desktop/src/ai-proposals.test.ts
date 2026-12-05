@@ -14,7 +14,7 @@ import { parseAiDraft, parseAiStatus, readAiError } from "./ai-contract";
 import { AiProposalController, type ProposalTarget } from "./ai-controller";
 import { createAiMock, mockProposalImport, mockProposalReplay } from "./ai-mock";
 import { AiProposalPanel } from "./ai-panel";
-import { parseProposalSaveOutcome, ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
+import { parseProposalSaveOutcome, PendingRecoveryError, ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
 import { renderAiOverview, renderAiPreview } from "./ai-preview";
 import { parseImportResult } from "./import-client";
 import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
@@ -55,6 +55,27 @@ function persistence() {
     })),
     lookup: vi.fn<ProposalPersistence["lookup"]>().mockResolvedValue({ status: "unknown" }),
   };
+}
+
+function proposalPanel(controller: AiProposalController) {
+  const doc = new FakeDocument();
+  // FakeDocument does not parse innerHTML. Supply the nodes the panel queries in its template.
+  const createElement = doc.createElement.bind(doc);
+  const panelNodes = new Map<string, FakeElement>();
+  vi.spyOn(doc, "createElement").mockImplementation((tag) => {
+    const element = createElement(tag);
+    vi.spyOn(element, "querySelector").mockImplementation((selector) => {
+      const child = createElement("div");
+      panelNodes.set(selector, child);
+      element.append(child);
+      return child;
+    });
+    return Object.assign(element, {
+      contains: (node: FakeElement | null) => node !== null && element.all().includes(node),
+    });
+  });
+  const panel = new AiProposalPanel(doc.as(), controller);
+  return { panel, panelNodes };
 }
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -210,23 +231,7 @@ describe("AI generation", () => {
 
   it("explains the fixed context limit and allows an explicit retry on the same revision", async () => {
     const { controller, transport } = setup();
-    const doc = new FakeDocument();
-    // FakeDocument does not parse innerHTML. Supply the nodes the panel queries in its template.
-    const createElement = doc.createElement.bind(doc);
-    const panelNodes = new Map<string, FakeElement>();
-    vi.spyOn(doc, "createElement").mockImplementation((tag) => {
-      const element = createElement(tag);
-      vi.spyOn(element, "querySelector").mockImplementation((selector) => {
-        const child = createElement("div");
-        panelNodes.set(selector, child);
-        element.append(child);
-        return child;
-      });
-      return Object.assign(element, {
-        contains: (node: FakeElement | null) => node !== null && element.all().includes(node),
-      });
-    });
-    const panel = new AiProposalPanel(doc.as(), controller);
+    const { panel, panelNodes } = proposalPanel(controller);
     const footer = panelNodes.get(".ai-panel-actions")!;
     const status = panelNodes.get(".ai-status")!;
     const contextFull = examples.error_context_full;
@@ -761,6 +766,43 @@ describe("durable proposal recovery", () => {
     await controller.openSaved();
     expect(operations.finish).toHaveBeenCalledExactlyOnceWith(source, operationId);
     expect(operations.save).not.toHaveBeenCalled();
+  });
+
+  it("requires confirmation and authoritative refresh before forgetting an unavailable save", async () => {
+    const pending = { ...source, operationId: crypto.randomUUID() };
+    const saves = { ...persistence(), forget: vi.fn().mockResolvedValue(undefined) };
+    const { actions, controller, transport } = setup({ persistence: saves });
+    const { panel, panelNodes } = proposalPanel(controller);
+    actions.changed.mockImplementation((state) => panel.render(state));
+    controller.restorePending(source, pending.operationId);
+    controller.openPanel();
+    saves.lookup.mockRejectedValueOnce(new PendingRecoveryError("temporary"));
+    await controller.checkSave();
+    expect(controller.state.recoveryProblem?.canForget).toBe(false);
+    expect(saves.forget).not.toHaveBeenCalled();
+    saves.lookup.mockRejectedValueOnce(new PendingRecoveryError("identity_changed"));
+    await controller.checkSave();
+    const click = (action: string) => (panel.element as unknown as FakeElement)
+      .dispatch("click", target({ "data-ai-action": action }));
+    click("forget");
+    expect(panelNodes.get(".ai-panel-content")!.innerHTML).toContain("original outcome will remain unknown");
+    click("cancel-forget");
+    expect(saves.forget).not.toHaveBeenCalled();
+    click("forget");
+    actions.reloadCurrent.mockResolvedValueOnce(false);
+    click("confirm-forget");
+    await flush();
+    expect(saves.forget).not.toHaveBeenCalled();
+    expect(controller.state.uncertain).toBe(pending.operationId);
+    click("forget");
+    click("confirm-forget");
+    await flush();
+    expect(actions.reloadCurrent).toHaveBeenCalledWith(expect.objectContaining(source));
+    expect(saves.forget).toHaveBeenCalledWith(pending);
+    expect(controller.state.uncertain).toBeUndefined();
+    expect(controller.state.draft).toBeUndefined();
+    expect(saves.save).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
   });
 
   it("keeps a mismatched lookup pending and releases a correlated definitive non-commit only for its own project", async () => {

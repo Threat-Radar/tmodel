@@ -453,13 +453,14 @@ export class ProjectController implements ReviewWorkbenchHost {
     return this.viewVersion(versionId);
   }
 
-  async refreshVersions(openLatest = false, reloadContents = false): Promise<ProjectVersions | undefined> {
+  async refreshVersions(openLatest = false, reloadContents = false, forPendingProposal = false): Promise<ProjectVersions | undefined> {
     const versions = this.versions;
-    if (!versions || this.isSaving) return undefined;
+    const blocked = () => forPendingProposal ? this.workbench?.isSaving : this.isSaving;
+    if (!versions || blocked()) return undefined;
     const request = this.versionLists.begin();
     try {
       const next = checkProjectVersions(await this.workspace.listVersions(versions.project.id, request.signal));
-      if (!this.versionLists.isCurrent(request) || this.versions !== versions || this.isSaving) return undefined;
+      if (!this.versionLists.isCurrent(request) || this.versions !== versions || blocked()) return undefined;
       if (next.project.id !== versions.project.id) throw new Error("The workspace returned another project's versions.");
       this.versions = next;
       const shown = this.shown && findVersion(next, this.shown.version.id);
