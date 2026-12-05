@@ -973,6 +973,8 @@ describe("first assessment for a threat without a route", () => {
     h.workbench.handleClick(target({ "data-review-action": "load-version", "data-version": "v002" }));
     await tick();
     expect(h.workbench.unsavedCount).toBe(3);
+    expect(h.body()).toContain("discard it to edit this version's review or existing assessments");
+    expect(h.body()).not.toContain('data-review-field="impact"');
     expect(h.body()).not.toContain("Use draft on this version");
     expect(h.save().getAttribute("aria-disabled")).toBe("true");
     await h.workbench.save();
@@ -982,6 +984,20 @@ describe("first assessment for a threat without a route", () => {
     await tick();
     expect(h.body()).not.toContain('data-review-field="initial-impact"');
     expect(h.workbench.unsavedCount).toBe(3);
+    await h.controller.viewVersion("v002");
+    await tick();
+    expect(h.workbench.unsavedCount).toBe(3);
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    expect(h.body()).toContain('data-review-field="impact"');
+    const scoreId = impactOnly.create.response.created_risk_score_id;
+    h.workbench.handleChange(target({ "data-review-field": "impact", "data-target": scoreId,
+      "data-category": "privacy" }, { value: "major" }));
+    expect(h.workbench.unsavedCount).toBe(1);
+    h.controller.close();
+    await h.controller.openProject();
+    await tick();
+    expect(h.workbench.unsavedCount).toBe(1);
   });
 
   it("keeps the creation outcome uncertain when the successor only matches ratings", async () => {
