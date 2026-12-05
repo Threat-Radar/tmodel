@@ -111,7 +111,14 @@ pub async fn open_ai_connection(
     let credentials = app.state::<ProjectHostState>().credentials()?;
     let socket = tauri::async_runtime::spawn_blocking({
         let credentials = credentials.clone();
-        move || open_verified_connection(ENGINE_PORT, &credentials, "Ai", deadline)
+        move || {
+            let scope = if operation == AiOperation::Status {
+                "Project"
+            } else {
+                "Ai"
+            };
+            open_verified_connection(ENGINE_PORT, &credentials, scope, deadline)
+        }
     })
     .await
     .map_err(|_| "unverified_engine".to_string())??;
@@ -179,12 +186,16 @@ pub async fn send_ai_operation(
                 let path = identity
                     .journal_file(&journal)
                     .ok_or_else(|| SendFailure::refused("Invalid proposal save identifiers."))?;
-                if let Some(entry) = read_entry(&path).map_err(SendFailure::refused)? {
-                    if entry.identity != identity || !entry.matches_folder(&folder) {
-                        return Err(SendFailure::refused(
-                            "Open the original project folder to check this proposal save.",
-                        ));
-                    }
+                let entry = read_entry(&path)
+                    .map_err(SendFailure::refused)?
+                    .filter(|entry| entry.identity == identity)
+                    .ok_or_else(|| {
+                        SendFailure::refused("This proposal save is no longer tracked.")
+                    })?;
+                if !entry.matches_folder(&folder) {
+                    return Err(SendFailure::refused(
+                        "Open the original project folder to check this proposal save.",
+                    ));
                 }
             }
         }
@@ -194,12 +205,12 @@ pub async fn send_ai_operation(
             &socket,
             ENGINE_PORT,
             &connection.credentials.token,
-            method,
-            route,
+            (method, route),
             &payload,
             connection.deadline,
+            MAX_RESPONSE,
         )
-        .map_err(SendFailure::unknown)
+        .map_err(|error| SendFailure::unknown(error.message()))
     })
     .await
     .map_err(|_| SendFailure::unknown("The AI operation did not finish."))?
@@ -258,6 +269,17 @@ struct JournalEntry {
     inode: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryProblem {
+    FolderUnavailable,
+    IdentityChanged,
+    ProjectUnreadable,
+    Temporary,
+    NoLongerPending,
+    OriginalAvailable,
+}
+
 impl JournalEntry {
     fn new(identity: PendingSave, folder: PathBuf) -> Result<Self, String> {
         let (device, inode) =
@@ -273,6 +295,22 @@ impl JournalEntry {
     fn folder_identity(folder: &Path) -> Option<(u64, u64)> {
         let metadata = fs::symlink_metadata(folder).ok()?;
         metadata.is_dir().then(|| (metadata.dev(), metadata.ino()))
+    }
+
+    fn original_folder(&self) -> Result<(), RecoveryProblem> {
+        match fs::symlink_metadata(&self.folder) {
+            Ok(metadata)
+                if metadata.is_dir()
+                    && (metadata.dev(), metadata.ino()) == (self.device, self.inode) =>
+            {
+                Ok(())
+            }
+            Ok(_) => Err(RecoveryProblem::IdentityChanged),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(RecoveryProblem::FolderUnavailable)
+            }
+            Err(_) => Err(RecoveryProblem::ProjectUnreadable),
+        }
     }
 
     fn matches_folder(&self, folder: &Path) -> bool {
@@ -401,51 +439,124 @@ pub async fn pending_ai_saves(
     Ok(results)
 }
 
+fn pending_entry(app: &AppHandle, pending: &PendingSave) -> Result<JournalEntry, RecoveryProblem> {
+    let directory = journal_directory(app).map_err(|_| RecoveryProblem::Temporary)?;
+    let path = pending
+        .journal_file(&directory)
+        .ok_or(RecoveryProblem::NoLongerPending)?;
+    read_entry(&path)
+        .map_err(|_| RecoveryProblem::Temporary)?
+        .filter(|entry| entry.identity == *pending)
+        .ok_or(RecoveryProblem::NoLongerPending)
+}
+
+#[tauri::command]
+pub async fn check_pending_ai_project(
+    window: WebviewWindow,
+    app: AppHandle,
+    pending: PendingSave,
+) -> Result<(), RecoveryProblem> {
+    trusted_window(&window).map_err(|_| RecoveryProblem::Temporary)?;
+    let entry = pending_entry(&app, &pending)?;
+    if app
+        .state::<ProjectHostState>()
+        .folder(&pending.project_id)
+        .is_ok_and(|folder| entry.matches_folder(&folder))
+    {
+        return Ok(());
+    }
+    entry.original_folder()
+}
+
 #[tauri::command]
 pub async fn reopen_pending_ai_project(
     window: WebviewWindow,
     app: AppHandle,
     pending: PendingSave,
-) -> Result<String, String> {
-    trusted_window(&window)?;
-    if !app.state::<EngineState>().owned() {
-        return Err("This engine has no desktop project session.".into());
-    }
-    let path = pending
-        .journal_file(&journal_directory(&app)?)
-        .ok_or("Invalid proposal save identifiers.")?;
-    let entry = read_entry(&path)?
-        .filter(|entry| entry.identity == pending)
-        .ok_or("This proposal save is no longer pending.")?;
-    let credentials = app.state::<ProjectHostState>().credentials()?;
+) -> Result<String, RecoveryProblem> {
+    let credentials =
+        owned_project_credentials(&window, &app).map_err(|_| RecoveryProblem::Temporary)?;
+    let entry = pending_entry(&app, &pending)?;
     tauri::async_runtime::spawn_blocking(move || {
-        // Verify the on-disk project before granting the saved path to the engine.
-        if !entry.matches_folder(&entry.folder) {
-            return Err("The original project folder is unavailable.".into());
+        entry.original_folder()?;
+        // Read the same project metadata that workspace validates without following
+        // a link or blocking on something other than a regular file.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(entry.folder.join("project.json"))
+            .map_err(|_| RecoveryProblem::ProjectUnreadable)?;
+        if !file
+            .metadata()
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_RESPONSE)
+        {
+            return Err(RecoveryProblem::ProjectUnreadable);
         }
-        let metadata = File::open(entry.folder.join("project.json"))
-            .and_then(|file| {
-                serde_json::from_reader::<_, Value>(file.take(MAX_RESPONSE))
-                    .map_err(std::io::Error::other)
-            })
-            .map_err(|_| "The pending project's folder could not be read.")?;
+        let metadata: Value = serde_json::from_reader(file.take(MAX_RESPONSE))
+            .map_err(|_| RecoveryProblem::ProjectUnreadable)?;
         if metadata.get("id").and_then(Value::as_str) != Some(pending.project_id.as_str()) {
-            return Err("The saved location now contains a different project.".into());
+            return Err(RecoveryProblem::ProjectUnreadable);
         }
         let model = project_call(
             &credentials,
             "/workspace/host/open-project",
             json!({"path": entry.folder}),
-        )?;
+        )
+        .map_err(|_| RecoveryProblem::Temporary)?;
         if model != pending.project_id {
-            return Err("The engine reopened a different project.".into());
+            return Err(RecoveryProblem::IdentityChanged);
         }
+        entry.original_folder()?;
         app.state::<ProjectHostState>()
-            .remember_folder(&model, entry.folder)?;
+            .remember_folder(&model, entry.folder)
+            .map_err(|_| RecoveryProblem::Temporary)?;
         Ok(model)
     })
     .await
-    .map_err(|_| "The pending project could not be reopened.".to_string())?
+    .map_err(|_| RecoveryProblem::Temporary)?
+}
+
+#[tauri::command]
+pub async fn forget_pending_ai_save(
+    window: WebviewWindow,
+    app: AppHandle,
+    pending: PendingSave,
+) -> Result<(), RecoveryProblem> {
+    trusted_window(&window).map_err(|_| RecoveryProblem::Temporary)?;
+    let host = app.state::<ProjectHostState>();
+    let _guard = host
+        .journal_lock
+        .lock()
+        .map_err(|_| RecoveryProblem::Temporary)?;
+    let entry = pending_entry(&app, &pending)?;
+    if host
+        .folder(&pending.project_id)
+        .is_ok_and(|folder| entry.matches_folder(&folder))
+    {
+        return Err(RecoveryProblem::OriginalAvailable);
+    }
+    forget_pending(
+        &journal_directory(&app).map_err(|_| RecoveryProblem::Temporary)?,
+        &entry,
+    )
+}
+
+fn forget_pending(directory: &Path, entry: &JournalEntry) -> Result<(), RecoveryProblem> {
+    match entry.original_folder() {
+        Err(RecoveryProblem::FolderUnavailable | RecoveryProblem::IdentityChanged) => {}
+        Err(problem) => return Err(problem),
+        Ok(()) => return Err(RecoveryProblem::OriginalAvailable),
+    }
+    let path = entry
+        .identity
+        .journal_file(directory)
+        .ok_or(RecoveryProblem::NoLongerPending)?;
+    remove_pending(directory, &path).map_err(|_| RecoveryProblem::Temporary)
+}
+
+fn remove_pending(directory: &Path, path: &Path) -> std::io::Result<()> {
+    fs::remove_file(path)?;
+    File::open(directory)?.sync_all()
 }
 
 #[tauri::command]
@@ -468,8 +579,7 @@ pub async fn finish_pending_ai_save(
         if entry.identity != pending {
             return Err("A different proposal save is pending for this project.".into());
         }
-        fs::remove_file(path)
-            .and_then(|()| File::open(directory)?.sync_all())
+        remove_pending(&directory, &path)
             .map_err(|_| "Cannot clear the resolved proposal save record.")?;
     }
     Ok(())
@@ -587,10 +697,10 @@ mod tests {
                 &socket,
                 port,
                 &credentials().token,
-                method,
-                route,
+                (method, route),
                 &payload,
                 deadline,
+                MAX_RESPONSE,
             )
             .unwrap();
             assert_eq!(answer.body["text"], exact);
@@ -617,6 +727,47 @@ mod tests {
             .encode(&json!({"model_text": "\n".repeat(MAX_MODEL_TEXT),
             "extra": "a".repeat(64 * 1024)}))
             .is_err());
+    }
+
+    #[test]
+    fn forgetting_requires_the_original_folder_to_be_missing_or_replaced() {
+        let root =
+            std::env::temp_dir().join(format!("tmodel-forget-test-{}", random_hex(12).unwrap()));
+        fs::create_dir(&root).unwrap();
+        let project = root.join("original");
+        fs::create_dir(&project).unwrap();
+        let pending = PendingSave {
+            project_id: format!("project:{}", "a".repeat(32)),
+            revision: "v001".into(),
+            operation_id: "01234567-0123-4567-89ab-0123456789ab".into(),
+        };
+        let journal = root.join("journal");
+        fs::create_dir(&journal).unwrap();
+        let entry = JournalEntry::new(pending.clone(), project.clone()).unwrap();
+        assert!(record_pending(&journal, entry).is_ok());
+        let path = pending.journal_file(&journal).unwrap();
+        let reopened = read_entry(&path).unwrap().unwrap();
+        assert_eq!(
+            forget_pending(&journal, &reopened),
+            Err(RecoveryProblem::OriginalAvailable)
+        );
+        let moved = root.join("renamed");
+        fs::rename(&project, &moved).unwrap();
+        assert_eq!(
+            reopened.original_folder(),
+            Err(RecoveryProblem::FolderUnavailable)
+        );
+        assert!(reopened.matches_folder(&moved));
+        assert!(read_entry(&path).unwrap().is_some());
+        fs::create_dir(&project).unwrap();
+        assert_eq!(
+            reopened.original_folder(),
+            Err(RecoveryProblem::IdentityChanged)
+        );
+        assert!(forget_pending(&journal, &reopened).is_ok());
+        assert!(read_entry(&path).unwrap().is_none());
+        assert!(project.is_dir() && moved.is_dir());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

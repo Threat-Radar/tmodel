@@ -1,6 +1,6 @@
 import { AiError } from "./ai-contract";
 import type { AiResponse, AiTransport, ProposalSource } from "./ai-client";
-import { ProposalSaveError, type ProposalPersistence, type ProposalSaveRequest } from "./ai-persistence";
+import { PendingRecoveryError, ProposalSaveError, type PendingProposalSave, type ProposalPersistence, type ProposalSaveRequest } from "./ai-persistence";
 import { withNativeConnection } from "./native-connection";
 
 /** Desktop IPC bindings supplied once the authenticated engine operations are
@@ -42,10 +42,6 @@ export function nativeAiAdapters(commands: NativeAiCommands): {
 
 type Operation = Parameters<NativeAiCommands["open"]>[0];
 
-export interface PendingProposalSave extends ProposalSource {
-  operationId: string;
-}
-
 async function invokeHost<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(command, args);
@@ -53,10 +49,17 @@ async function invokeHost<T>(command: string, args?: Record<string, unknown>): P
 
 export const nativeProposalRecovery = {
   pending: () => invokeHost<PendingProposalSave[]>("pending_ai_saves"),
-  reopen: (pending: PendingProposalSave) => invokeHost<string>("reopen_pending_ai_project", { pending }),
+  reopen: (pending: PendingProposalSave) => recover<string>("reopen_pending_ai_project", pending),
+  forget: (pending: PendingProposalSave) => recover<void>("forget_pending_ai_save", pending),
   finish: (source: ProposalSource, operationId: string) =>
     invokeHost<void>("finish_pending_ai_save", { pending: { ...source, operationId } }),
 };
+
+function recover<T>(command: string, pending: PendingProposalSave): Promise<T> {
+  return invokeHost<T>(command, { pending }).catch((reason: unknown) => {
+    throw new PendingRecoveryError(reason);
+  });
+}
 
 function send(connection: number, operation: Operation, request: object): Promise<AiResponse> {
   return invokeHost<AiResponse>("send_ai_operation", { connection, operation, request });
@@ -105,8 +108,17 @@ export function productionAiAdapters() {
       const answer = await send(connection, "lookup", {
         model_id: source.projectId, revision: source.revision, operation_id: operationId,
       });
-      return answer.status === 200 ? answer.body : undefined;
+      if (answer.status !== 200) throw new PendingRecoveryError("temporary");
+      return answer.body;
     },
   });
-  return { ...adapters, persistence: { ...adapters.persistence, finish: nativeProposalRecovery.finish } };
+  return { ...adapters, persistence: {
+    ...adapters.persistence,
+    finish: nativeProposalRecovery.finish,
+    forget: nativeProposalRecovery.forget,
+    lookup: async (source: ProposalSource, operationId: string, signal: AbortSignal) => {
+      await recover<void>("check_pending_ai_project", { ...source, operationId });
+      return adapters.persistence.lookup(source, operationId, signal);
+    },
+  } };
 }

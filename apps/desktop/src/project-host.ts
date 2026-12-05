@@ -5,6 +5,7 @@
 // with (engine/MODEL_WORKSPACE.md). The host also owns the session token the
 // /workspace/* and /reviews/* routes need, and keeps it in native memory.
 
+import { ReviewApiError } from "./review-contract";
 import { withNativeConnection } from "./native-connection";
 
 /** One host step: a native picker, then #288's host-only route. */
@@ -103,4 +104,24 @@ export async function nativeProjectRequest(
     (connection) => invoke<Answer>("read_project", { connection, request }),
     signal,
   );
+}
+
+
+const transportFailures: Readonly<Record<string, { code: string; message: string }>> = {
+  connection: { code: "network_error", message: "The connection to the local engine was lost or could not be opened. If it keeps happening, reopen the app." },
+  ownership: { code: "permission_denied", message: "The desktop app could not verify its local engine session. Reopen the app to reconnect." },
+  not_enabled: { code: "workspace_failure", message: "This operation is disabled in the local engine. Reopen the desktop app to start its engine." },
+  timeout: { code: "native_timeout", message: "The local engine took too long to answer. Large projects may need more time. Check project history before retrying a save." },
+  oversized: { code: "native_oversized", message: "The engine response exceeds the desktop size limit. Try a smaller model or open an earlier version." },
+  malformed: { code: "malformed_response", message: "The local engine sent an invalid or incomplete response. Reopen the app if the issue persists." },
+  invalid_request: { code: "validation_error", message: "The desktop app could not prepare this project request. Reload the project and try again." },
+};
+
+export function nativeProjectFailure(error: unknown): Error {
+  if (error instanceof Error && error.name === "AbortError") return error;
+  const detail = error as { code?: unknown; dispatched?: unknown } | null;
+  if (detail?.code === "cancelled") return new DOMException("The project read was cancelled.", "AbortError");
+  const failure = typeof detail?.code === "string" && Object.prototype.hasOwnProperty.call(transportFailures, detail.code)
+    ? transportFailures[detail.code] : transportFailures.connection;
+  return new ReviewApiError(failure.code, failure.message, { dispatched: detail?.dispatched !== false });
 }

@@ -103,21 +103,26 @@ class LlmError(Exception):
 
 
 def _loopback_url(url: str) -> str:
-    parts = urlsplit(url)
-    host = parts.hostname or ""
+    message = (
+        "the Ollama URL must be http:// on this machine, without credentials or extra URL parts"
+    )
     try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
         loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
         port = parts.port  # out of range or not a number: ValueError, as for a bad host
     except ValueError:
-        loopback, port = False, None
+        raise ValueError(message) from None
     if (
         parts.scheme != "http"
         or not loopback
         or port == 0
         or parts.path not in ("", "/")
         or parts.query
+        or parts.fragment
+        or parts.username is not None
     ):
-        raise ValueError(f"the Ollama URL must be http:// on this machine, not {url!r}")
+        raise ValueError(message)
     return url.rstrip("/")
 
 
@@ -158,11 +163,8 @@ class Ollama:
 
     def __post_init__(self) -> None:
         self.url = _loopback_url(self.url)
-        if is_cloud_name(self.model):  # before any prompt: `serve --enable-ai` fails fast
-            raise ValueError(
-                f"{self.model!r} runs on Ollama's servers, not this machine; the AI "
-                "proposals use only local models"
-            )
+        if is_cloud_name(self.model):
+            raise ValueError("the configured model runs on Ollama's servers; choose a local model")
 
     def _call(
         self,

@@ -377,7 +377,8 @@ export class ReviewWorkbench {
       views = await this.client.saveModelChanges(plan.request);
     } catch (error) {
       this.saving = false;
-      if (!(error instanceof ReviewApiError) || ["network", "malformed", "unexpected"].includes(error.kind)) {
+      if (!(error instanceof ReviewApiError) || (error.details.dispatched !== false
+        && ["network", "malformed", "unexpected"].includes(error.kind))) {
         this.pendingSaves.set(target.projectId, {
           request: plan.request, reviewerId: context.reviewer_id, draft, submitted, status: "pending",
           message: `The app could not confirm whether a new version was saved. ${message(error)} Your draft is kept. Reload version history to check before saving again.`,
@@ -574,6 +575,11 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
         this.showAlert(html`<p>${this.blocked} ${kept}</p>
 <button type="button" class="review-secondary" data-review-action="retry">Reload the review</button>`);
         return;
+      case "network":
+      case "malformed":
+      case "unexpected":
+        this.showAlert(html`<p>The save could not be sent. ${error.message} ${kept}</p>`);
+        return;
       case "save_failure":
         this.showAlert(html`<p>${error.message} Nothing was saved. ${kept} Try Save New Version again.</p>`);
         return;
@@ -689,7 +695,7 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
     if (state.status !== "ready" || this.saving || !target?.editable || target.loading) return;
     const context = state.context;
     const existing = this.currentDraft(false);
-    if (this.pendingDraft(existing) || (existing?.creation && existing.baseRevision !== context.revision)) return;
+    if (this.pendingDraft(existing) || this.staleCreation(existing, context.revision)) return;
     const draft = this.currentDraft(true);
     if (!draft) return;
     const unsavedBefore = draftChangeCount(draft);
@@ -747,6 +753,10 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
       project.set(draftKey(next.threatId, next.routeId, next.baseRevision), next);
     }
     return next;
+  }
+
+  private staleCreation(draft: RouteDraft | undefined, revision: string): boolean {
+    return Boolean(draft?.creation && draft.baseRevision !== revision);
   }
 
   private carryDraft(): void {
@@ -926,11 +936,15 @@ ${current ? html`<button type="button" class="review-secondary" data-review-acti
     }
     const context = state.context;
     const draft = this.draftFor(context.threat.id, context.route?.id ?? null);
+    const staleCreation = this.staleCreation(draft, context.revision);
     const allowed = Object.entries(context.permitted_actions).some(([name, value]) => name !== "accept_proposal" && value);
     const stale = draft && draft.baseRevision !== context.revision
       ? html`<p class="review-flag">These unsaved changes were made on ${revisionName(target.versions, draft.baseRevision)}. This is ${versionLabel(target.version)}: check them against it before saving.</p>
-${draft.creation && target.editable && context.permitted_actions.create_risk_score && !this.pendingDraft(draft)
-  ? html`<button type="button" class="review-secondary" data-review-action="carry-draft">Use draft on this version</button>` : ""}` : "";
+${staleCreation && target.editable && !this.pendingDraft(draft)
+  ? context.permitted_actions.create_risk_score
+    ? html`<p>Use the draft on this version to continue editing it.</p><button type="button" class="review-secondary" data-review-action="carry-draft">Use draft on this version</button>`
+    : html`<p>The first-assessment draft cannot be used on this version. Review its values below, then discard it to edit this version's review or existing assessments.</p>`
+  : ""}` : "";
     const readOnly = target.editable && !allowed
       ? html`<p class="review-notice">This session can read this version but cannot review or rate it.</p>` : "";
     const outcome = this.outcome ? html`<p class="review-saved">${this.outcome.text}</p>` : "";
@@ -939,7 +953,7 @@ ${draft.creation && target.editable && context.permitted_actions.create_risk_sco
       draft,
       names: this.names,
       versions: target.versions,
-      editable: target.editable,
+      editable: target.editable && !staleCreation,
       saving: this.saving || this.pendingDraft(draft),
       problems: this.problems,
     });

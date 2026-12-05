@@ -1,8 +1,8 @@
 import { AiClient, aiDeadline, sameProposalSource, type ProposalSource } from "./ai-client";
 import { AiError, type AiDraft, type AiPath, type AiStatus } from "./ai-contract";
 import {
-  parseProposalSaveOutcome, ProposalSaveError,
-  type ConfirmedProposalSave, type ProposalPersistence,
+  parseProposalSaveOutcome, PendingRecoveryError, ProposalSaveError,
+  type ConfirmedProposalSave, type PendingProposalSave, type ProposalPersistence,
 } from "./ai-persistence";
 import { LatestRequestGuard } from "./request-guard";
 
@@ -10,6 +10,7 @@ export interface ProposalTarget extends ProposalSource {
   projectName: string;
   versionLabel: string;
   blocked?: string;
+  saveBlocked?: string;
 }
 
 interface DraftState {
@@ -17,6 +18,7 @@ interface DraftState {
   message?: string;
   contextFull?: boolean;
   uncertain?: string;
+  recoveryProblem?: PendingRecoveryError;
   conflict?: boolean;
   saved?: ConfirmedProposalSave;
 }
@@ -29,8 +31,9 @@ export interface ProposalState extends DraftState {
   target?: ProposalTarget;
   open: boolean;
   recoveryRevision?: string;
+  pendingSaves: readonly { pending: PendingProposalSave; problem?: PendingRecoveryError }[];
   availability: Availability;
-  working: "generate" | "save" | "lookup" | "refresh" | "versions" | undefined;
+  working: "generate" | "save" | "lookup" | "refresh" | "versions" | "forget" | undefined;
   mock: boolean;
   generationAvailable: boolean;
   persistenceAvailable: boolean;
@@ -85,6 +88,12 @@ export class AiProposalController {
   get state(): ProposalState {
     return {
       ...this.currentDraft, target: this.target, open: this.open, availability: this.availability,
+      pendingSaves: [...this.pending.values()].flatMap((source) => {
+        const draft = this.drafts.get(this.key(source));
+        return draft?.uncertain
+          ? [{ pending: { ...source, operationId: draft.uncertain }, problem: draft.recoveryProblem }]
+          : [];
+      }),
       recoveryRevision: this.currentSource?.revision !== this.target?.revision ? this.currentSource?.revision : undefined,
       working: this.working, mock: this.mock, generationAvailable: !!this.client,
       persistenceAvailable: !!this.persistence,
@@ -92,19 +101,23 @@ export class AiProposalController {
   }
 
   get isSaving(): boolean {
-    return this.working === "save" || this.working === "lookup" || this.working === "refresh";
+    return this.working === "save" || this.working === "lookup" || this.working === "refresh" || this.working === "forget";
   }
 
   setTarget(target: ProposalTarget | undefined): void {
     if (!sameProposalSource(this.target, target)) {
-      if (this.working !== "refresh" || this.target?.projectId !== target?.projectId) {
+      const previous = this.target;
+      if (this.working === "generate" && previous && previous.projectId === target?.projectId) {
+        this.drafts.set(this.key(target), {
+          message: "The project version changed during generation. Generate proposals from the current version.",
+        });
+      }
+      if ((this.working !== "refresh" && this.working !== "forget") || previous?.projectId !== target?.projectId) {
         this.requests.cancel();
         this.working = undefined;
       }
       this.open = false;
       this.availability = { status: "idle" };
-    } else if (target?.blocked && this.working === "generate") {
-      this.cancelGeneration();
     }
     this.target = target;
     this.render();
@@ -119,7 +132,6 @@ export class AiProposalController {
 
   dismiss(): void {
     if (this.isSaving || this.working === "versions") return;
-    this.cancelGeneration();
     if (this.availability.status === "checking") {
       this.requests.cancel();
       this.availability = { status: "idle" };
@@ -204,7 +216,7 @@ export class AiProposalController {
     const selected = this.currentSource;
     const persistence = this.persistence;
     if (!this.open || !entry || !target || !selected || !persistence || this.working || entry.saved
-      || (lookup ? !entry.uncertain : !entry.draft?.paths.length || !!(target.blocked || entry.uncertain || entry.conflict))) return;
+      || (lookup ? !entry.uncertain : !entry.draft?.paths.length || !!(target.blocked || target.saveBlocked || entry.uncertain || entry.conflict))) return;
 
     const source = { projectId: selected.projectId, revision: selected.revision };
     const operationId = entry.uncertain ?? crypto.randomUUID().toLowerCase();
@@ -212,6 +224,7 @@ export class AiProposalController {
     this.working = lookup ? "lookup" : "save";
     this.pending.set(source.projectId, source);
     entry.message = undefined;
+    entry.recoveryProblem = undefined;
     this.render();
     try {
       const raw = await aiDeadline((signal) => lookup ? persistence.lookup(source, operationId, signal)
@@ -230,6 +243,7 @@ export class AiProposalController {
       } else {
         entry.uncertain = operationId;
         entry.message = UNCERTAIN;
+        if (lookup) entry.recoveryProblem = new PendingRecoveryError("temporary");
       }
     } catch (error) {
       if (!lookup && error instanceof ProposalSaveError) {
@@ -252,6 +266,7 @@ export class AiProposalController {
       } else {
         entry.uncertain = operationId;
         entry.message = UNCERTAIN;
+        if (lookup) entry.recoveryProblem = error instanceof PendingRecoveryError ? error : new PendingRecoveryError("temporary");
       }
     } finally {
       if (this.requests.isCurrent(request)) {
@@ -260,6 +275,40 @@ export class AiProposalController {
         if (entry.saved) await this.openSaved();
         else this.render();
       }
+    }
+  }
+
+  reportPendingFailure(pending: PendingProposalSave, error: unknown): void {
+    const entry = this.drafts.get(this.key(pending));
+    if (entry?.uncertain !== pending.operationId) return;
+    entry.recoveryProblem = error instanceof PendingRecoveryError ? error : new PendingRecoveryError("temporary");
+    this.render();
+  }
+
+  async forgetPending(pending: PendingProposalSave): Promise<void> {
+    const key = this.key(pending);
+    const entry = this.drafts.get(key);
+    const forget = this.persistence?.forget;
+    if (entry?.uncertain !== pending.operationId || !entry.recoveryProblem?.canForget || !forget || this.working) return;
+    this.working = "forget";
+    this.render();
+    try {
+      const target = this.target;
+      if (target?.projectId === pending.projectId && !await this.actions.reloadCurrent?.(target)) {
+        entry.message = "Refresh the current project version before forgetting this save.";
+        return;
+      }
+      await forget(pending);
+      this.pending.delete(pending.projectId);
+      this.drafts.delete(key);
+      // A new generation must have a fresh readiness check and current project source.
+      this.availability = { status: "idle" };
+    } catch (error) {
+      this.reportPendingFailure(pending, error);
+    } finally {
+      this.working = undefined;
+      this.render();
+      if (this.open) void this.recheck();
     }
   }
 

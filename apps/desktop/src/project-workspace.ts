@@ -12,11 +12,12 @@
 
 import { DEFAULT_ENGINE_URL } from "./engine";
 import type { HostProjectStep, ProjectHost, ProjectStart } from "./project-host";
-import { NO_HOST_REASON } from "./project-host";
+import { nativeProjectFailure, NO_HOST_REASON } from "./project-host";
 import type { ReviewSessionSource } from "./review-client";
 import { isAbort } from "./review-client";
 import { malformed, ReviewApiError, reviewErrorFromResponse } from "./review-contract";
 import type { RiskCalculation } from "./risk-calculation";
+import { IMPACT_CATEGORIES } from "./risk-categories";
 
 export interface ProjectSummary {
   id: string;
@@ -167,7 +168,7 @@ export class WorkspaceClient {
         answer = await session.request(path, query, signal);
       } catch (error) {
         if (isAbort(error)) throw error;
-        throw new ReviewApiError("network_error", "Could not reach the local engine.");
+        throw nativeProjectFailure(error);
       }
       if (answer.status < 200 || answer.status >= 300) throw reviewErrorFromResponse(answer.status, answer.body);
       return answer.body;
@@ -264,7 +265,7 @@ export function riskSummaryFromMetadata(summary: unknown): VersionRiskSummary | 
   if ((entries.length === 0 && assessments === null)
     || !entries.every(([, value]) => value === null || (typeof value === "number" && Number.isFinite(value)))) return null;
   return {
-    categories: entries.map(([category, highest]) => ({ category, highest: highest as number | null })),
+    categories: orderCategories(entries.map(([category, highest]) => ({ category, highest: highest as number | null }))),
     assessments,
     incomplete: incomplete !== null && (assessments === null || incomplete <= assessments) ? incomplete : null,
   };
@@ -301,8 +302,8 @@ export function versionOptionLabel(version: ProjectVersion): string {
 }
 
 /**
- * The version-level summary of an engine risk answer: its own categories, in
- * its own order, each with the highest value any assessment derived. Nothing is
+ * The version-level summary of an engine risk answer, with the highest value
+ * any assessment derived per category. Nothing is
  * calculated here beyond choosing that highest value.
  */
 export function riskSummaryOf(risk: RiskCalculation): VersionRiskSummary {
@@ -318,10 +319,18 @@ export function riskSummaryOf(risk: RiskCalculation): VersionRiskSummary {
     }
   }
   return {
-    categories,
+    categories: orderCategories(categories),
     assessments: risk.assessments.length,
     incomplete: risk.assessments.filter((assessment) => !assessment.complete).length,
   };
+}
+
+function orderCategories(categories: VersionRiskSummary["categories"]): VersionRiskSummary["categories"] {
+  const rank = (category: string) => {
+    const index = IMPACT_CATEGORIES.findIndex((known) => known === category);
+    return index < 0 ? IMPACT_CATEGORIES.length : index;
+  };
+  return [...categories].sort((left, right) => rank(left.category) - rank(right.category));
 }
 
 export function riskSummaryText(summary: VersionRiskSummary | null): string {

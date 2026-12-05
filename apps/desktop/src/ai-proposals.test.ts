@@ -14,7 +14,7 @@ import { parseAiDraft, parseAiStatus, readAiError } from "./ai-contract";
 import { AiProposalController, type ProposalTarget } from "./ai-controller";
 import { createAiMock, mockProposalImport, mockProposalReplay } from "./ai-mock";
 import { AiProposalPanel } from "./ai-panel";
-import { parseProposalSaveOutcome, ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
+import { parseProposalSaveOutcome, PendingRecoveryError, ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
 import { renderAiOverview, renderAiPreview } from "./ai-preview";
 import { parseImportResult } from "./import-client";
 import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
@@ -55,6 +55,27 @@ function persistence() {
     })),
     lookup: vi.fn<ProposalPersistence["lookup"]>().mockResolvedValue({ status: "unknown" }),
   };
+}
+
+function proposalPanel(controller: AiProposalController) {
+  const doc = new FakeDocument();
+  // FakeDocument does not parse innerHTML. Supply the nodes the panel queries in its template.
+  const createElement = doc.createElement.bind(doc);
+  const panelNodes = new Map<string, FakeElement>();
+  vi.spyOn(doc, "createElement").mockImplementation((tag) => {
+    const element = createElement(tag);
+    vi.spyOn(element, "querySelector").mockImplementation((selector) => {
+      const child = createElement("div");
+      panelNodes.set(selector, child);
+      element.append(child);
+      return child;
+    });
+    return Object.assign(element, {
+      contains: (node: FakeElement | null) => node !== null && element.all().includes(node),
+    });
+  });
+  const panel = new AiProposalPanel(doc.as(), controller);
+  return { panel, panelNodes };
 }
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -210,23 +231,7 @@ describe("AI generation", () => {
 
   it("explains the fixed context limit and allows an explicit retry on the same revision", async () => {
     const { controller, transport } = setup();
-    const doc = new FakeDocument();
-    // FakeDocument does not parse innerHTML. Supply the nodes the panel queries in its template.
-    const createElement = doc.createElement.bind(doc);
-    const panelNodes = new Map<string, FakeElement>();
-    vi.spyOn(doc, "createElement").mockImplementation((tag) => {
-      const element = createElement(tag);
-      vi.spyOn(element, "querySelector").mockImplementation((selector) => {
-        const child = createElement("div");
-        panelNodes.set(selector, child);
-        element.append(child);
-        return child;
-      });
-      return Object.assign(element, {
-        contains: (node: FakeElement | null) => node !== null && element.all().includes(node),
-      });
-    });
-    const panel = new AiProposalPanel(doc.as(), controller);
+    const { panel, panelNodes } = proposalPanel(controller);
     const footer = panelNodes.get(".ai-panel-actions")!;
     const status = panelNodes.get(".ai-status")!;
     const contextFull = examples.error_context_full;
@@ -266,6 +271,41 @@ describe("AI generation", () => {
     expect(transport.generate).toHaveBeenLastCalledWith(source, expect.any(AbortSignal));
     expect(controller.state.draft?.paths).toHaveLength(2);
     expect(controller.state.message).toBeUndefined();
+  });
+
+  it("keeps generating while review edits block saving, including with the panel closed", async () => {
+    const saves = persistence();
+    const { controller, transport } = setup({ persistence: saves });
+    let deliver!: (answer: typeof success) => void;
+    vi.mocked(transport.generate).mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
+    await openReady(controller);
+    const generation = controller.generate();
+    const [, signal] = vi.mocked(transport.generate).mock.calls[0];
+    controller.setTarget({ ...sourceTarget, saveBlocked: "Save or discard your review changes before saving proposals." });
+    controller.dismiss();
+    expect(signal.aborted).toBe(false);
+    expect(controller.state.working).toBe("generate");
+    deliver(success);
+    await generation;
+    controller.openPanel();
+    expect(controller.state.draft?.paths).toHaveLength(2);
+    await controller.save();
+    expect(saves.save).not.toHaveBeenCalled();
+    controller.setTarget(sourceTarget);
+    await controller.save();
+    expect(saves.save).toHaveBeenCalledOnce();
+  });
+
+  it("labels revision invalidation without reporting that Stop was pressed", async () => {
+    const { controller, transport } = setup();
+    vi.mocked(transport.generate).mockImplementationOnce(() => new Promise(() => {}));
+    await openReady(controller);
+    const generation = controller.generate();
+    controller.setTarget({ ...sourceTarget, revision: "v002" });
+    await generation;
+    expect(controller.state.message).toContain("project version changed");
+    expect(controller.state.message).not.toContain("Stopped waiting");
+    expect(vi.mocked(transport.generate).mock.calls[0][1].aborted).toBe(true);
   });
 
   it("times out, signals cancellation, and supports retry", async () => {
@@ -692,7 +732,8 @@ describe("existing workspace and Review & Edit", () => {
     project.showReview();
     await tick();
     workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, { value: "Unsubmitted review" }));
-    expect(updates.mock.lastCall?.[0].blocked).toMatch(/review changes/);
+    expect(updates.mock.lastCall?.[0].saveBlocked).toMatch(/review changes/);
+    expect(updates.mock.lastCall?.[0].blocked).toBeUndefined();
     expect(workbench.unsavedForProject(first.projectId)).toBe(1);
     backend.addVersionElsewhere(first.projectId);
     await project.refreshVersions();
@@ -725,6 +766,43 @@ describe("durable proposal recovery", () => {
     await controller.openSaved();
     expect(operations.finish).toHaveBeenCalledExactlyOnceWith(source, operationId);
     expect(operations.save).not.toHaveBeenCalled();
+  });
+
+  it("requires confirmation and authoritative refresh before forgetting an unavailable save", async () => {
+    const pending = { ...source, operationId: crypto.randomUUID() };
+    const saves = { ...persistence(), forget: vi.fn().mockResolvedValue(undefined) };
+    const { actions, controller, transport } = setup({ persistence: saves });
+    const { panel, panelNodes } = proposalPanel(controller);
+    actions.changed.mockImplementation((state) => panel.render(state));
+    controller.restorePending(source, pending.operationId);
+    controller.openPanel();
+    saves.lookup.mockRejectedValueOnce(new PendingRecoveryError("temporary"));
+    await controller.checkSave();
+    expect(controller.state.recoveryProblem?.canForget).toBe(false);
+    expect(saves.forget).not.toHaveBeenCalled();
+    saves.lookup.mockRejectedValueOnce(new PendingRecoveryError("identity_changed"));
+    await controller.checkSave();
+    const click = (action: string) => (panel.element as unknown as FakeElement)
+      .dispatch("click", target({ "data-ai-action": action }));
+    click("forget");
+    expect(panelNodes.get(".ai-panel-content")!.innerHTML).toContain("original outcome will remain unknown");
+    click("cancel-forget");
+    expect(saves.forget).not.toHaveBeenCalled();
+    click("forget");
+    actions.reloadCurrent.mockResolvedValueOnce(false);
+    click("confirm-forget");
+    await flush();
+    expect(saves.forget).not.toHaveBeenCalled();
+    expect(controller.state.uncertain).toBe(pending.operationId);
+    click("forget");
+    click("confirm-forget");
+    await flush();
+    expect(actions.reloadCurrent).toHaveBeenCalledWith(expect.objectContaining(source));
+    expect(saves.forget).toHaveBeenCalledWith(pending);
+    expect(controller.state.uncertain).toBeUndefined();
+    expect(controller.state.draft).toBeUndefined();
+    expect(saves.save).not.toHaveBeenCalled();
+    expect(transport.generate).not.toHaveBeenCalled();
   });
 
   it("keeps a mismatched lookup pending and releases a correlated definitive non-commit only for its own project", async () => {

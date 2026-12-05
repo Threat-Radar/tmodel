@@ -32,7 +32,9 @@ hosts file says it is (`127.0.0.1` is the default for that reason).
 `TMODEL_OLLAMA_URL` (a loopback URL only), `TMODEL_AI_MODEL` and `TMODEL_AI_KEEP_ALIVE`
 change the defaults. The engine also needs the pinned CWE and CAPEC releases
 (`TMODEL_CWE_CATALOG`, `TMODEL_CAPEC_CATALOG`), as the weakness and attack pattern
-tables do.
+tables do. If the URL or model settings are refused, the engine starts with project,
+import and review support. AI proposals stay disabled until the settings are corrected
+and the engine is restarted. The desktop panel shows which setting to correct.
 
 ## The routes
 
@@ -61,7 +63,9 @@ follows the setup steps.
 `ollama_not_running`, `model_missing`, `model_unverified` (Ollama's list gives the model
 no SHA-256 digest) or `model_not_local` (the model runs on Ollama's
 servers; `setup` then says how to use a local one). An installed model's entry also
-says `"local": true` or `false`. `setup` is `null` when ready.
+says `"local": true` or `false`. `setup` is `null` when ready. With invalid
+startup settings, `not_enabled` includes configuration guidance, with null URL and
+model name and no copy of the rejected values.
 
 ### `POST /ai/attack-paths`
 
@@ -256,6 +260,22 @@ lookup answers it; and `workspace_failure` also when the project already lists 1
 operation ids as not saved. The app reads any of them as unknown.
 The save and lookup answers use the names #305's `ai-persistence.ts` reads (`projectId`,
 `operationId`), so the host passes them on unchanged.
+
+### Desktop recovery
+
+The desktop journal records the exact operation and original project folder identity
+before sending a save. A lookup against the original folder resolves ordinary
+interrupted saves. Temporary engine or project read failures keep the record pending
+and offer another check. If the recorded folder is missing or has been replaced,
+the desktop app can forget the tracking record after confirmation. Forgetting leaves
+the outcome unknown and preserves any saved version. Opening the original folder
+still permits a lookup while the record exists. A replacement opened in the app is
+reloaded before dismissal, and the next draft must be generated from its current
+version.
+
+Unsaved human review changes on the same source revision can coexist with generation.
+Resolve them before saving a proposal. A review save that advances the project
+requires generation from the new revision.
 
 ## What a draft adds to the model
 

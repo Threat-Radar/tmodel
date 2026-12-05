@@ -63,6 +63,8 @@
 .ai-panel-actions {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   border-top: 1px solid var(--divider);
   border-radius: 0 0 var(--radius-panel) var(--radius-panel);
 }
@@ -160,3 +162,6 @@
 @media (min-width: 1500px) {
   .path-view-main:has(.ai-panel:not([hidden])) { overflow-y: auto; }
 }
+
+.ai-detached-recovery:not([hidden]) { display: grid; gap: var(--space-2); }
+.ai-detached-recovery button + button { margin-inline-start: var(--space-2); }

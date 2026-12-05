@@ -56,6 +56,20 @@ describe("review client (#289 operations)", () => {
       .rejects.toBeInstanceOf(ReviewApiError);
   });
 
+  it.each([
+    ["connection", "network_error", /connection to the local engine/],
+    ["ownership", "permission_denied", /verify its local engine/],
+    ["timeout", "native_timeout", /took too long/],
+    ["oversized", "native_oversized", /size limit/],
+    ["malformed", "malformed_response", /invalid or incomplete response/],
+  ])("keeps native %s distinct without forwarding diagnostics", async (code, expected, message) => {
+    const request = vi.fn().mockRejectedValue({ code, dispatched: true, detail: TOKEN });
+    const client = new ReviewApiClient({ current: () => ({ request }) });
+    await expect(client.saveModelChanges(contract.save.request as SaveRequest))
+      .rejects.toMatchObject({ code: expected, message, details: { dispatched: true } });
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it("lets an abandoned refresh stay abandoned", async () => {
     const controller = new AbortController();
     const client = new ReviewApiClient(session, "http://127.0.0.1:47811", (async (_input: RequestInfo | URL, init?: RequestInit) => {
