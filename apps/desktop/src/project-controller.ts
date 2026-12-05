@@ -66,6 +66,7 @@ export class ProjectController implements ReviewWorkbenchHost {
   private retryProject?: { versions: ProjectVersions; versionId: string; error: string };
   private shownExample?: ModelSummary;
   private readonly loads = new LatestRequestGuard();
+  private readonly versionLists = new LatestRequestGuard();
   private readonly opens = new LatestRequestGuard();
   private readonly riskSummaries = new Map<string, Map<string, VersionRiskSummary>>();
   private workbench?: ReviewWorkbench;
@@ -228,6 +229,7 @@ export class ProjectController implements ReviewWorkbenchHost {
     const unsaved = this.workbench?.unsavedForProject(this.versions.project.id) ?? 0;
     const name = this.versions.project.name;
     this.opens.cancel();
+    this.versionLists.cancel();
     this.opening = undefined;
     this.loads.cancel();
     this.versions = undefined;
@@ -301,6 +303,7 @@ export class ProjectController implements ReviewWorkbenchHost {
     // Publish the new header and views in the same turn, after all revision data is ready.
     if (opening) {
       this.loads.cancel();
+      this.versionLists.cancel();
       this.notice = undefined;
       this.retryVersion = undefined;
     }
@@ -449,12 +452,13 @@ export class ProjectController implements ReviewWorkbenchHost {
     return this.viewVersion(versionId);
   }
 
-  async refreshVersions(openLatest = false): Promise<ProjectVersions | undefined> {
+  async refreshVersions(openLatest = false, reloadContents = false): Promise<ProjectVersions | undefined> {
     const versions = this.versions;
     if (!versions || this.isSaving) return undefined;
+    const request = this.versionLists.begin();
     try {
-      const next = checkProjectVersions(await this.workspace.listVersions(versions.project.id));
-      if (this.versions !== versions || this.isSaving) return undefined;
+      const next = checkProjectVersions(await this.workspace.listVersions(versions.project.id, request.signal));
+      if (!this.versionLists.isCurrent(request) || this.versions !== versions || this.isSaving) return undefined;
       if (next.project.id !== versions.project.id) throw new Error("The workspace returned another project's versions.");
       this.versions = next;
       const shown = this.shown && findVersion(next, this.shown.version.id);
@@ -463,13 +467,19 @@ export class ProjectController implements ReviewWorkbenchHost {
       this.error = undefined;
       this.renderChrome();
       this.workbench?.targetChanged();
-      if (openLatest && !await this.viewVersion(currentVersion(next).id)) return undefined;
+      if (openLatest) {
+        const revision = currentVersion(next).id;
+        const loaded = await (reloadContents ? this.load(revision) : this.viewVersion(revision));
+        if (!loaded || !this.versionLists.isCurrent(request)) return undefined;
+      }
       return next;
     } catch (error) {
-      if (this.versions !== versions) return undefined;
+      if (isAbort(error) || !this.versionLists.isCurrent(request) || this.versions !== versions) return undefined;
       this.error = `Could not reload the version list: ${message(error)}`;
       this.renderChrome();
       return undefined;
+    } finally {
+      this.versionLists.complete(request);
     }
   }
 

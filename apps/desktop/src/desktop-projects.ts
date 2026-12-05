@@ -249,7 +249,7 @@ export class DesktopProjects {
         reloadCurrent: async (source) => {
           const target = this.controller.target();
           if (!target || !sameProposalSource({ projectId: target.projectId, revision: target.version.id }, source)) return false;
-          return !!await this.controller.refreshVersions(true);
+          return !!await this.controller.refreshVersions(true, true);
         },
         showSaved: async (source, revision, paths) => {
           const before = this.controller.target();

@@ -349,7 +349,8 @@
    "review_targets": {
     "model_id": "local:one",
     "revision": "r1",
-    "routes": []
+    "routes": [],
+    "threats": []
    },
    "model": {
     "id": "local:one",
@@ -2484,6 +2485,16 @@
        "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787"
       ]
      }
+    ],
+    "threats": [
+     {
+      "threat_id": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "route_id": null
+     },
+     {
+      "threat_id": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "route_id": null
+     }
     ]
    },
    "model": {
@@ -2592,7 +2603,20 @@
     }
    ],
    "risk_scores": [],
+   "risk_score_creation": {
+    "damage_scenarios": [
+     {
+      "id": "damage-scenario:ai-exhaust-the-tls-library-s-memory",
+      "name": "The service stops answering its clients",
+      "description": "AI-proposed damage (qwen3.5:9b), not reviewed."
+     }
+    ],
+    "stakeholders": [],
+    "stakeholder_optional": true,
+    "problems": []
+   },
    "permitted_actions": {
+    "create_risk_score": true,
     "submit_review": true,
     "save_feasibility": true,
     "save_impacts": false,
@@ -2685,7 +2709,20 @@
     }
    ],
    "risk_scores": [],
+   "risk_score_creation": {
+    "damage_scenarios": [
+     {
+      "id": "damage-scenario:ai-overflow-the-decompressor-to-run-code",
+      "name": "An attacker runs code inside the container",
+      "description": "AI-proposed damage (qwen3.5:9b), not reviewed."
+     }
+    ],
+    "stakeholders": [],
+    "stakeholder_optional": true,
+    "problems": []
+   },
    "permitted_actions": {
+    "create_risk_score": true,
     "submit_review": true,
     "save_feasibility": true,
     "save_impacts": false,

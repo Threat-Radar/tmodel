@@ -43,11 +43,12 @@ export function parseProposalSaveOutcome(
   if (answer.status === "not_committed" && sameProposalSource(answer.source, source)
     && answer.operationId === operationId) return { status: "not_committed" };
   const saved = answer.confirmation;
+  const parent = Number(source.revision.slice(1));
+  const label = (number: number) => `v${String(number).padStart(3, "0")}`;
   if (answer.status === "committed" && saved && sameProposalSource(saved.source, source)
     && saved.operationId === operationId && typeof saved.revision === "string"
-    && /^v\d{3,}$/.test(saved.revision)
-    && Number.isSafeInteger(Number(saved.revision.slice(1)))
-    && Number(saved.revision.slice(1)) === Number(source.revision.slice(1)) + 1) {
+    && Number.isSafeInteger(parent + 1) && parent >= 1
+    && source.revision === label(parent) && saved.revision === label(parent + 1)) {
     return { status: "committed", confirmation: {
       source, operationId, revision: saved.revision,
     } };

@@ -364,6 +364,8 @@ export function confirmedSave(
       const review = ownReview(matching, update.assertion_id);
       const entry = submitted.reviews.get(update.assertion_id);
       if (entry && review
+        && matching.history.some((item) => item.revision === revision && item.review.id === review.id
+          && item.review.reviewer === reviewerId)
         && (update.review_id === undefined || review.id === update.review_id)
         && review.review_status === update.verdict
         && review.justification === update.rationale
@@ -371,17 +373,20 @@ export function confirmedSave(
         confirmed.reviews.set(update.assertion_id, entry);
       }
     }
-    for (const update of request.impacts ?? []) {
-      const score = matching.risk_scores.find((score) =>
-        score.id === update.risk_score_id && score.damage_scenario === update.damage_scenario_id
-        && score.for_stakeholder === update.stakeholder_id);
-      if (!score) continue;
-      const values = new Map<ImpactCategory, SeverityValue | null>();
-      for (const [category, value] of submitted.impacts.get(score.id) ?? []) {
-        if ((score.impact[category] ?? null) === value) values.set(category, value);
-      }
-      if (values.size > 0) confirmed.impacts.set(score.id, values);
+  }
+  // The context identifies its reader. A matching Review written in the
+  // successor provides authorship evidence for accompanying ratings.
+  if (!matching || !confirmed.reviews.size) return confirmed;
+  for (const update of request.impacts ?? []) {
+    const score = matching.risk_scores.find((score) =>
+      score.id === update.risk_score_id && score.damage_scenario === update.damage_scenario_id
+      && score.for_stakeholder === update.stakeholder_id);
+    if (!score) continue;
+    const values = new Map<ImpactCategory, SeverityValue | null>();
+    for (const [category, value] of submitted.impacts.get(score.id) ?? []) {
+      if ((score.impact[category] ?? null) === value) values.set(category, value);
     }
+    if (values.size > 0) confirmed.impacts.set(score.id, values);
   }
   if (views?.model_id === request.model_id && views.revision === revision
     && views.reviewTargets.routes.some(({ threat_id, route }) => threat_id === request.threat_id && route.id === request.route_id)) {

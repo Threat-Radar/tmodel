@@ -5,6 +5,8 @@
 // with (engine/MODEL_WORKSPACE.md). The host also owns the session token the
 // /workspace/* and /reviews/* routes need, and keeps it in native memory.
 
+import { withNativeConnection } from "./native-connection";
+
 /** One host step: a native picker, then #288's host-only route. */
 export type HostProjectStep =
   /** Choose a project folder: POST /workspace/host/open-project {path}. */
@@ -94,7 +96,11 @@ export async function nativeProjectRequest(
   signal?.throwIfAborted();
   const { invoke } = await import("@tauri-apps/api/core");
   signal?.throwIfAborted();
-  const answer = await invoke<{ status: number; body: unknown }>("project_host_request", { operation, request });
-  signal?.throwIfAborted();
-  return answer;
+  type Answer = { status: number; body: unknown };
+  if (operation === "changes") return invoke<Answer>("save_project_changes", { request });
+  return withNativeConnection(
+    () => invoke<number>("open_project_read", { operation }),
+    (connection) => invoke<Answer>("read_project", { connection, request }),
+    signal,
+  );
 }

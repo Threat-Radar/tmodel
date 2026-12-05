@@ -111,9 +111,11 @@ For native development and building a `.dmg`, follow
 
 ### Generate and review proposals in the macOS app
 
-1. Install and open [Ollama for macOS](https://ollama.com/download). In Terminal,
-   run `ollama pull qwen3.5:9b` for the default model. The download is about
-   6.55 GB. Use a Mac with at least 16 GB of memory for this model.
+1. Install and open [Ollama for macOS](https://ollama.com/download). Ollama
+   requires [macOS 14 or newer](https://docs.ollama.com/macos). In Terminal, run
+   `ollama pull qwen3.5:9b` for the default model. Allow about 8 GB of disk space
+   for the [model download](https://ollama.com/library/qwen3.5:9b), plus free space
+   for Ollama and project files. A Mac with 16 GB or more of memory is recommended.
 2. Stop any standalone `tmodel serve` using the desktop port, then open the
    packaged tmodel app. It starts its bundled engine with project import and AI
    operations enabled. Open or create a project, then select

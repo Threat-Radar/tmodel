@@ -4,7 +4,7 @@ import { parseAiDraft, parseAiStatus, readAiError } from "./ai-contract";
 import { AiProposalController, type ProposalTarget } from "./ai-controller";
 import { createAiMock, mockProposalImport, mockProposalReplay } from "./ai-mock";
 import { AiProposalPanel } from "./ai-panel";
-import { ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
+import { parseProposalSaveOutcome, ProposalSaveError, type ProposalPersistence } from "./ai-persistence";
 import { renderAiOverview, renderAiPreview } from "./ai-preview";
 import { parseImportResult } from "./import-client";
 import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
@@ -198,7 +198,7 @@ describe("AI generation", () => {
     expect(readAiError(503, busy).message).toMatch(/still generating another draft/);
   });
 
-  it("guides the user to adjust context settings and allows an explicit retry on the same revision", async () => {
+  it("explains the fixed context limit and allows an explicit retry on the same revision", async () => {
     const { controller, transport } = setup();
     const doc = new FakeDocument();
     // FakeDocument does not parse innerHTML. Supply the nodes the panel queries in its template.
@@ -227,10 +227,10 @@ describe("AI generation", () => {
 
     await controller.generate();
     panel.render(controller.state);
-    expect(status.textContent).toMatch(/context limit.*increase the context length.*settings.*before trying again/i);
-    expect(status.textContent).toContain("import a smaller threat model");
+    expect(status.textContent).toMatch(/fixed AI context limit of 8,192 tokens/i);
+    expect(status.textContent).toContain("Import a smaller threat model");
     expect(status.textContent).not.toContain("Ollama refused");
-    expect(footer.innerHTML).toContain('class="review-secondary" data-ai-action="generate">Retry After Adjusting Settings');
+    expect(footer.innerHTML).toContain('class="review-secondary" data-ai-action="generate">Retry Generation');
     expect(controller.state.draft).toBeUndefined();
 
     controller.dismiss();
@@ -249,7 +249,7 @@ describe("AI generation", () => {
     await openReady(controller);
     panel.render(controller.state);
     expect(status.textContent).toMatch(/context limit/);
-    expect(footer.innerHTML).toContain("Retry After Adjusting Settings");
+    expect(footer.innerHTML).toContain("Retry Generation");
     (panel.element as unknown as FakeElement).dispatch("click", target({ "data-ai-action": "generate" }));
     await flush();
     expect(transport.generate).toHaveBeenCalledTimes(2);
@@ -377,27 +377,68 @@ describe("proposal persistence", () => {
     expect(store.save).toHaveBeenCalledTimes(1);
   });
 
-  it("reloads the current version after conflict and preserves the original draft", async () => {
+  it.each(["v001", "v002"])("invalidates the conflicted draft after loading current revision %s", async (revision) => {
     const store = persistence();
     store.save.mockRejectedValue(new ProposalSaveError("conflict", ""));
-    const { controller, actions } = setup({ persistence: store });
+    const { controller, actions, transport } = setup({ persistence: store });
+    const other = { ...sourceTarget, projectId: "project:other" };
+    controller.restorePending(other, "other-operation");
     await openReady(controller);
     await controller.generate();
-    const draft = controller.state.draft;
     await controller.save();
-    actions.reloadCurrent.mockImplementationOnce(async () => {
-      controller.setTarget({ ...sourceTarget, revision: "v002" });
+    actions.reloadCurrent.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+      controller.setTarget({ ...sourceTarget, revision });
       return true;
     });
     await controller.reloadCurrent();
+    expect(controller.state.conflict).toBe(true);
+    await controller.reloadCurrent();
     expect(actions.reloadCurrent).toHaveBeenCalledWith(source);
-    expect(controller.state).toMatchObject({ open: false, target: { revision: "v002" } });
     expect(controller.state.draft).toBeUndefined();
-    controller.setTarget({ ...sourceTarget, blocked: "This is a historical version." });
-    controller.openPanel();
-    expect(controller.state).toMatchObject({ open: true, draft, conflict: true });
+    await openReady(controller);
+    await controller.generate();
+    expect(transport.generate).toHaveBeenLastCalledWith({ ...source, revision }, expect.any(AbortSignal));
+    expect(store.save).toHaveBeenCalledTimes(1);
+    controller.setTarget({ ...sourceTarget, blocked: "Historical version" });
+    if (revision !== source.revision) {
+      expect(controller.state.draft).toBeUndefined();
+      expect(controller.state.conflict).toBeUndefined();
+    }
+    controller.setTarget(other);
+    expect(controller.state.uncertain).toBe("other-operation");
+  });
+
+  it.each([
+    ["v001", "v002", "committed"], ["v001", "v0002", "unknown"],
+    ["v001", "v003", "unknown"], ["v998", "v999", "committed"],
+    ["v999", "v1000", "committed"], ["v999", "v01000", "unknown"],
+    ["v0001", "v002", "unknown"], ["v000", "v001", "unknown"], ["v001", null, "unknown"],
+  ])("requires the canonical successor of %s for a receipt naming %s", (revision, saved, outcome) => {
+    const parent = { ...source, revision };
+    const operationId = "00000000-0000-4000-8000-000000000001";
+    expect(parseProposalSaveOutcome({ status: "committed", confirmation: { source: parent, operationId, revision: saved } },
+      parent, operationId).status).toBe(outcome);
+  });
+
+  it("keeps a malformed commit receipt pending and resolves it by authentic lookup", async () => {
+    const store = { ...persistence(), finish: vi.fn().mockResolvedValue(undefined) };
+    store.save.mockImplementationOnce(async ({ operationId }) =>
+      ({ status: "committed", confirmation: { source, operationId, revision: "v0002" } }));
+    const { controller, actions } = setup({ persistence: store });
+    await openReady(controller);
+    await controller.generate();
+    await controller.save();
+    const operationId = store.save.mock.calls[0][0].operationId;
+    expect(controller.state.uncertain).toBe(operationId);
+    expect(actions.showSaved).not.toHaveBeenCalled();
+    expect(store.finish).not.toHaveBeenCalled();
     await controller.save();
     expect(store.save).toHaveBeenCalledTimes(1);
+    store.lookup.mockResolvedValueOnce({ status: "committed", confirmation: { source, operationId, revision: "v002" } });
+    await controller.checkSave();
+    expect(store.lookup).toHaveBeenCalledExactlyOnceWith(source, operationId, expect.any(AbortSignal));
+    expect(actions.showSaved).toHaveBeenCalledExactlyOnceWith(source, "v002", expect.any(Array));
+    expect(store.finish).toHaveBeenCalledExactlyOnceWith(source, operationId);
   });
 
   it("reconciles an uncertain save using the same operation ID and verifies the response identity", async () => {
@@ -550,6 +591,45 @@ describe("existing workspace and Review & Edit", () => {
     expect(workbench.element.querySelector(".review-body")?.innerHTML).toContain("attack-paths/v2");
     await expect(mock.persistence.save({ source, operationId: "another-save", modelText: mockDraft.model_text }, new AbortController().signal))
       .rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("loads fresh views after an explicit conflict reload of the same label", async () => {
+    const backend = new MockProjectBackend();
+    const { project, client, showModel } = projectHarness(backend);
+    await project.openProject();
+    const first = project.target()!;
+    const refresh = vi.spyOn(client, "refreshModel");
+    await project.viewVersion(first.version.id);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(await project.refreshVersions(true, true)).toBeDefined();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith({
+      model_id: first.projectId, revision: first.version.id, matrix: REVIEW_MATRIX,
+    }, expect.any(AbortSignal));
+    const refreshed = project.target()!;
+    for (const key of ["graph", "attackPaths", "risk", "reviewTargets", "reportInput"] as const) {
+      expect(refreshed.views[key]).not.toBe(first.views[key]);
+    }
+    expect(showModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts a superseded version list and applies only the newer result", async () => {
+    const backend = new MockProjectBackend();
+    const { project } = projectHarness(backend);
+    await project.openProject();
+    const prior = project.openProjectVersions!;
+    let release!: () => void;
+    const list = vi.spyOn(backend.workspace, "listVersions").mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return prior;
+    });
+    const obsolete = project.refreshVersions();
+    const signal = list.mock.calls[0][1]!;
+    backend.addVersionElsewhere(prior.project.id);
+    await project.refreshVersions(true);
+    expect(signal.aborted).toBe(true);
+    release();
+    expect(await obsolete).toBeUndefined();
+    expect(project.target()?.version.id).toBe("v002");
   });
 
   it("lets the proposal handoff activate review without scrolling to the form", async () => {

@@ -168,7 +168,7 @@ export class AiProposalPanel {
       : draft ? draft.paths.length
         ? state.persistenceAvailable ? button("save", mock ? "Save Mock Version" : "Save New Version", true)
           : html`<button type="button" class="primary-button" disabled>Save New Version</button>` : html``
-      : checked?.ready ? button("generate", contextFull ? "Retry After Adjusting Settings" : "Generate Proposals", !contextFull)
+      : checked?.ready ? button("generate", contextFull ? "Retry Generation" : "Generate Proposals", !contextFull)
       : state.generationAvailable && availability.status !== "checking" ? button("recheck", "Recheck Availability") : html``;
 
     const focusInPanel = this.element.contains(this.doc.activeElement);

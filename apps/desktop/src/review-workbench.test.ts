@@ -984,7 +984,7 @@ describe("first assessment for a threat without a route", () => {
     expect(h.workbench.unsavedCount).toBe(3);
   });
 
-  it("reconciles an absent creation receipt against the exact next revision and never submits it a second time", async () => {
+  it("keeps the creation outcome uncertain when the successor only matches ratings", async () => {
     const h = impactHarness(true);
     await openForReview(h);
     creationInput(h, "damage", "damage:d");
@@ -993,13 +993,24 @@ describe("first assessment for a threat without a route", () => {
     await h.workbench.save();
     expect(h.recovery().text).toContain("could not confirm");
     expect(h.workbench.unsavedCount).toBe(3);
+    h.backend.addVersionElsewhere(ID);
     h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
     await tick();
     await tick();
-    expect(h.status()).toContain("Version history contains your submitted changes");
-    expect(h.workbench.unsavedCount).toBe(0);
+    expect(h.recovery().text).toContain("could not confirm your assessment save from Version 2");
+    expect(h.workbench.unsavedCount).toBe(3);
+    expect(h.controller.target()?.version.id).toBe("v003");
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    await tick();
     expect(h.controller.target()?.version.id).toBe("v002");
+    expect(h.recovery().hidden).toBe(false);
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
     await h.workbench.save();
     expect(h.submitted).toHaveLength(1);
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    expect(h.workbench.unsavedCount).toBe(3);
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    expect(h.workbench.unsavedCount).toBe(0);
+    expect(h.recovery().hidden).toBe(true);
   });
 });

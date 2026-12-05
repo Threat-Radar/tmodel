@@ -73,7 +73,7 @@ export interface ProjectWorkspaceProvider {
   /** Opens a saved threat model file the user chooses, read-only; null when the user cancels. */
   openThreatModel(): Promise<ProjectVersions | null>;
   /** A model's versions, with description, date and risk summary. */
-  listVersions(modelId: string): Promise<ProjectVersions>;
+  listVersions(modelId: string, signal?: AbortSignal): Promise<ProjectVersions>;
 }
 
 export class ProjectWorkspaceError extends Error {
@@ -106,8 +106,8 @@ export class EngineProjectWorkspace implements ProjectWorkspaceProvider {
     return this.step({ kind: "open-file" });
   }
 
-  async listVersions(modelId: string): Promise<ProjectVersions> {
-    const [models, versions] = await Promise.all([this.client.listModels(), this.client.versions(modelId)]);
+  async listVersions(modelId: string, signal?: AbortSignal): Promise<ProjectVersions> {
+    const [models, versions] = await Promise.all([this.client.listModels(signal), this.client.versions(modelId, signal)]);
     const entry = models.find((model) => model.model_id === modelId);
     if (!entry) throw new ProjectWorkspaceError("not_found", "This model is not open in the engine.");
     return toProjectVersions(entry, versions);
@@ -150,22 +150,23 @@ export class WorkspaceClient {
     private readonly fetchImpl: typeof fetch = (input, init) => globalThis.fetch(input, init),
   ) {}
 
-  async listModels(): Promise<WorkspaceModel[]> {
-    return parseWorkspaceModels(await this.get("models", {}));
+  async listModels(signal?: AbortSignal): Promise<WorkspaceModel[]> {
+    return parseWorkspaceModels(await this.get("models", {}, signal));
   }
 
-  async versions(modelId: string): Promise<WorkspaceVersions> {
-    return parseWorkspaceVersions(await this.get("versions", { model_id: modelId }), modelId);
+  async versions(modelId: string, signal?: AbortSignal): Promise<WorkspaceVersions> {
+    return parseWorkspaceVersions(await this.get("versions", { model_id: modelId }, signal), modelId);
   }
 
-  private async get(path: "models" | "versions", query: Record<string, string>): Promise<unknown> {
+  private async get(path: "models" | "versions", query: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
     const session = this.session.current();
     if (!session) throw new ReviewApiError("permission_denied", "The host's session token is required.");
     if ("request" in session) {
       let answer;
       try {
-        answer = await session.request(path, query);
-      } catch {
+        answer = await session.request(path, query, signal);
+      } catch (error) {
+        if (isAbort(error)) throw error;
         throw new ReviewApiError("network_error", "Could not reach the local engine.");
       }
       if (answer.status < 200 || answer.status >= 300) throw reviewErrorFromResponse(answer.status, answer.body);
@@ -175,7 +176,7 @@ export class WorkspaceClient {
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
     let response: Response;
     try {
-      response = await this.fetchImpl(url, { headers: { Authorization: `Bearer ${session.token}` } });
+      response = await this.fetchImpl(url, { headers: { Authorization: `Bearer ${session.token}` }, signal });
     } catch (error) {
       if (isAbort(error)) throw error;
       throw new ReviewApiError("network_error", "Could not reach the local engine.");

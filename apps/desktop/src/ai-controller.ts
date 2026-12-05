@@ -242,7 +242,7 @@ export class AiProposalController {
             this.availability = { status: "idle" };
           }
           entry.message = entry.conflict
-            ? "A newer project version exists. Open the current version and generate a new draft."
+            ? "The project content changed. Refresh the current version and generate a new draft."
             : error.code === "regenerate" ? "The engine no longer recognizes this draft. Generate a fresh proposal."
             : error.message;
         } catch {
@@ -272,8 +272,11 @@ export class AiProposalController {
     this.working = "versions";
     this.render();
     try {
-      if (!await reload({ projectId: target.projectId, revision: target.revision })) {
+      const source = { projectId: target.projectId, revision: target.revision };
+      if (!await reload(source)) {
         entry.message = "The current version could not be loaded. Try refreshing project versions again.";
+      } else if (this.drafts.get(this.key(source)) === entry && !entry.uncertain && !entry.saved) {
+        this.drafts.delete(this.key(source));
       }
     } catch {
       entry.message = "The current version could not be loaded. Try refreshing project versions again.";

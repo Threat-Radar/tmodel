@@ -14,18 +14,30 @@ export async function withNativeConnection<T>(
     resource = undefined;
     if (opened) void opened.close().catch(() => {});
   };
+  const run = async () => {
+    const opened = new Resource(await open());
+    if (signal?.aborted) {
+      // Cancellation can win before the proof returns a resource ID.
+      void opened.close().catch(() => {});
+      signal.throwIfAborted();
+    }
+    resource = opened;
+    return send(opened.rid);
+  };
+  let onAbort: (() => void) | undefined;
+  const stopped = signal && new Promise<never>((_, reject) => {
+    onAbort = () => {
+      close();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
   try {
-    resource = new Resource(await open());
-    signal?.addEventListener("abort", close, { once: true });
-    signal?.throwIfAborted();
-    const answer = await send(resource.rid);
+    const answer = await (stopped ? Promise.race([run(), stopped]) : run());
     signal?.throwIfAborted();
     return answer;
-  } catch (error) {
-    signal?.throwIfAborted();
-    throw error;
   } finally {
-    signal?.removeEventListener("abort", close);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
     close();
   }
 }

@@ -4,7 +4,7 @@ id: DL-0084
 title: "AI proposal generation in the desktop project workspace"
 type: process
 status: draft
-version: "0.2.0"
+version: "0.2.1"
 date: "2026-11-28"
 updated: "2026-12-04"
 record: DL-0084
@@ -205,8 +205,10 @@ The authenticated proposal save and the human review save are separate operation
    Review & Edit exposes damage and stakeholder choices inside Scenario impact. A
    route-less threat uses explicit null selection. Creation and any explicitly entered
    allowed route ratings or reviews save atomically. The saved context resolves the
-   created score ID for later edits. Drafts retain their source revision, and ambiguous
-   combined saves compare all submitted changes against the immediate successor.
+   created score ID for later edits. Drafts retain their source revision. Recovery
+   from an ambiguous combined save requires a matching Review authored by the
+   current principal in the immediate successor, and a match for all changes
+   in a first-assessment save. Ratings alone cannot identify the writer.
 5. **Frontend composition and rehearsal** connect the native operations to the existing
    toolbar, save recovery and Review & Edit handoff. The recorded-response rehearsal
    exercises the real bundled engine, project persistence and human inputs while a
@@ -250,6 +252,30 @@ The production frontend parsers also passed the captured engine responses
 for Alpine generation, committed and non-committed lookups, first assessment
 and the subsequent human review. The intermittent Chrome popover-focus
 failure reproduced on unchanged main.
+
+## Final independent review follow-up
+
+Conflict recovery reloads all current project views even when a restored
+copy uses the same revision label. After that reload, the app drops only
+the conflicted draft and allows new generation. A save receipt must name
+the exact canonical successor. A malformed receipt leaves the original
+operation pending for lookup.
+
+When history cannot attribute a first-assessment save, the recovery panel
+opens the candidate successor for inspection and retains the draft. The
+user can explicitly discard the draft. Ratings and reviews in the saved
+version remain available for inspection. Workspace reads now use
+cancellable native sockets, and review save keeps its existing outcome
+handling. The development replay was regenerated against the merged
+engine contract. The shipped engine uses an 8,192-token context, so the
+UI asks the user to import a smaller model when input exceeds the limit.
+
+The rebuilt optimized bundle passed the installed-engine checks. With
+Ollama and Qwen already installed, a live smoke test through the bundled
+engine generated one proposal for the synthetic fixture, saved the exact
+draft as Version 2 and returned the same receipt on lookup. The app
+launch was also checked. The live generation smoke did not use the
+desktop picker workflow.
 
 ## Alternatives and limits
 

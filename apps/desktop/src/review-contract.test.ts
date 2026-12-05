@@ -223,6 +223,28 @@ describe("review contract (#289 examples)", () => {
 });
 
 describe("first-assessment draft recovery", () => {
+  it.each([false, true])("preserves another principal's matching score (with feasibility: %s)", (withFeasibility) => {
+    const request = firstScore.save.request as SaveRequest;
+    const before = parseReviewContext(firstScore.context_before.response, firstScore.context_before.request);
+    const reader = parseReviewContext(firstScore.context_after.response, firstScore.context_after.request);
+    const author = "party:other";
+    const after = { ...reader,
+      reviews: reader.reviews.map((review) => ({ ...review, reviewer: author })),
+      history: reader.history.map((entry) => ({ ...entry, review: { ...entry.review, reviewer: author } })),
+    };
+    const views = parseRevisionViews(firstScore.save.response, { model_id: request.model_id, notRevision: request.expected_revision });
+    const draft = new RouteDraft(request.threat_id, request.route_id, request.expected_revision);
+    editCreation(before, draft, "damage", request.create_risk_score!.damage_scenario_id, null);
+    editCreation(before, draft, "stakeholder", "null", null);
+    editCreation(before, draft, "initial-impact", "severe", "safety");
+    editCreation(before, draft, "initial-impact", "major", "privacy");
+    if (withFeasibility) setFeasibility(before, draft, "path:a", "medium");
+    const plan = planSave(before, draft, REVIEW_MATRIX);
+    expect(plan.problems).toEqual([]);
+    expect(confirmedSave(snapshot(draft, plan.request), plan.request, after.revision,
+      before.reviewer_id, after, views).empty).toBe(true);
+  });
+
   it("matches all combined changes in the immediate successor before clearing any first-assessment input", () => {
     const request = firstScore.save.request as SaveRequest;
     const before = parseReviewContext(firstScore.context_before.response, firstScore.context_before.request);

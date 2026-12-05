@@ -108,6 +108,7 @@ interface PendingSave {
   draft: RouteDraft;
   submitted: RouteDraft;
   status: "pending" | "checking" | "different";
+  unconfirmedRevision?: string;
   message: string;
 }
 
@@ -442,6 +443,10 @@ export class ReviewWorkbench {
     if (!target) return;
     const pending = this.pendingSaves.get(target.projectId);
     if (!pending || pending.status === "checking") return;
+    if (pending.unconfirmedRevision) {
+      await this.loadVersion(pending.unconfirmedRevision);
+      return;
+    }
     if (pending.status === "different" && target.editable) {
       this.pendingSaves.delete(target.projectId);
       const state = this.context;
@@ -507,6 +512,11 @@ export class ReviewWorkbench {
         }
         if (confirmedCount !== draftChangeCount(pending.submitted)) {
           pending.status = "different";
+          if (request.create_risk_score && successor) {
+            pending.unconfirmedRevision = successor.id;
+            pending.message = `The app could not confirm your assessment save from ${versionLabel(successor)}. Inspect that version. Your draft is kept until you discard it.`;
+            return;
+          }
           pending.message = confirmedCount > 0
             ? `Version history contains some submitted changes. The remaining edits could not be confirmed and are kept. ${versionLabel(latest)} is current. Check the remaining draft against the recorded values before deciding to save again.`
             : `The app could not match the attempted save to version history. ${versionLabel(latest)} is current. Your draft is kept. Check it against the recorded values before deciding to save again.`;
@@ -579,8 +589,8 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
   }
 
   private discard(): void {
-    const draft = this.currentDraft(false);
-    if (!draft || draft.empty || this.saving || this.pendingDraft(draft)) return;
+    const draft = this.discardDraft();
+    if (!draft || draft.empty || this.saving || this.discardBlocked(draft)) return;
     if (!this.confirmingDiscard) {
       this.confirmingDiscard = true;
       this.discardButton.textContent = "Confirm discard";
@@ -588,7 +598,10 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
       return;
     }
     const target = this.host.target();
-    if (target) this.drafts.get(target.projectId)?.delete(draftKey(draft.threatId, draft.routeId, draft.baseRevision));
+    if (target) {
+      if (this.pendingDraft(draft)) this.pendingSaves.delete(target.projectId);
+      this.drafts.get(target.projectId)?.delete(draftKey(draft.threatId, draft.routeId, draft.baseRevision));
+    }
     this.confirmingDiscard = false;
     this.problems = [];
     this.clearAlert();
@@ -852,7 +865,9 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
       return;
     }
     this.routeRow.hidden = reviewSelections(target).length === 0;
-    this.actions.hidden = !editable || this.routeRow.hidden;
+    const unconfirmed = this.unconfirmedDraft();
+    this.saveButton.hidden = !editable || this.routeRow.hidden;
+    this.actions.hidden = this.saveButton.hidden && !unconfirmed;
     this.renderRouteOptions(target);
     this.renderBody();
     this.renderChanges();
@@ -955,9 +970,12 @@ ${others > 0 ? html`<p class="review-help">${others} more unsaved ${others === 1
     this.saveButton.setAttribute("aria-disabled", String(!canSave));
     this.saveButton.textContent = this.saving ? "Saving…" : "Save New Version";
     this.saveButton.setAttribute("aria-busy", String(this.saving));
-    this.discardButton.hidden = !draft || draft.empty;
-    this.discardButton.disabled = this.saving || this.pendingDraft(draft);
-    if (!this.confirmingDiscard) this.discardButton.textContent = "Discard changes";
+    const discard = this.discardDraft();
+    this.discardButton.hidden = !discard || discard.empty;
+    this.discardButton.disabled = this.saving || this.discardBlocked(discard);
+    if (!this.confirmingDiscard) {
+      this.discardButton.textContent = this.unconfirmedDraft() ? "Discard unresolved assessment draft" : "Discard changes";
+    }
     this.routeSelect.disabled = this.saving || !target || target.loading || reviewSelections(target).length < 2;
   }
 
@@ -966,14 +984,30 @@ ${others > 0 ? html`<p class="review-help">${others} more unsaved ${others === 1
     return Boolean(target && draft && this.pendingSaves.get(target.projectId)?.draft === draft);
   }
 
+  private unconfirmedDraft(): RouteDraft | undefined {
+    const target = this.host.target();
+    const pending = target && this.pendingSaves.get(target.projectId);
+    return pending?.unconfirmedRevision ? pending.draft : undefined;
+  }
+
+  private discardDraft(): RouteDraft | undefined {
+    return this.unconfirmedDraft() ?? this.currentDraft(false);
+  }
+
+  private discardBlocked(draft: RouteDraft | undefined): boolean {
+    const target = this.host.target();
+    return Boolean(target && this.pendingDraft(draft) && !this.pendingSaves.get(target.projectId)?.unconfirmedRevision);
+  }
+
   private renderRecovery(): void {
     const target = this.host.target();
     const pending = target && this.pendingSaves.get(target.projectId);
     this.recovery.hidden = this.mode !== "review" || !pending;
     if (!pending) return;
     this.recoveryText.textContent = pending.status === "checking" ? "Checking version history for the attempted save…" : pending.message;
-    this.recoveryButton.textContent = pending.status === "different" && target.editable
-      ? "Review draft on current version" : "Reload version history";
+    this.recoveryButton.textContent = pending.unconfirmedRevision
+      ? `View ${revisionName(target.versions, pending.unconfirmedRevision)}`
+      : pending.status === "different" && target.editable ? "Review draft on current version" : "Reload version history";
     this.recoveryButton.setAttribute("aria-disabled", String(pending.status === "checking"));
   }
 

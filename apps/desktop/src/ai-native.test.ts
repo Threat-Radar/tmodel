@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiClient, GENERATION_TIMEOUT_MS } from "./ai-client";
 import { nativeAiAdapters, productionAiAdapters } from "./ai-native";
+import { nativeProjectRequest } from "./project-host";
 import { ProposalSaveError } from "./ai-persistence";
 import contract from "./fixtures/ai-proposals-contract.json";
 import projectContract from "../../../engine/examples/ai-proposals/project-contract.json";
@@ -200,5 +201,47 @@ describe("production AI IPC against the engine contract", () => {
     const { signal } = new AbortController();
     await expect(persistence.save(saveRequest, signal)).rejects.toMatchObject({ code: "conflict" });
     await expect(persistence.save(saveRequest, signal)).resolves.toBeUndefined();
+  });
+});
+
+describe("native project reads", () => {
+  it("rejects promptly before proof completes and closes the late resource unread", async () => {
+    const proof = deferred<number>();
+    invoke.mockReturnValueOnce(proof.promise);
+    const controller = new AbortController();
+    const read = nativeProjectRequest("versions", { model_id: source.projectId }, controller.signal);
+    const aborted = expect(read).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("open_project_read", { operation: "versions" }));
+    controller.abort();
+    await aborted;
+    proof.resolve(11);
+    await vi.waitFor(() => expect(close).toHaveBeenCalledExactlyOnceWith(11));
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels only the requested read and completes another read and the independent save", async () => {
+    const stalled = deferred<{ status: number; body: object }>();
+    const save = deferred<{ status: number; body: object }>();
+    const answer = { status: 200, body: {} };
+    invoke.mockImplementation((command: string, args: { operation?: string; connection?: number }) => {
+      if (command === "open_project_read") return Promise.resolve(args.operation === "context" ? 18 : 19);
+      if (command === "read_project") return args.connection === 18 ? stalled.promise : Promise.resolve(answer);
+      return save.promise;
+    });
+    const controller = new AbortController();
+    const read = nativeProjectRequest("context", {}, controller.signal);
+    const aborted = expect(read).rejects.toMatchObject({ name: "AbortError" });
+    const other = nativeProjectRequest("refresh", {});
+    const changes = nativeProjectRequest("changes", {});
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("read_project", { connection: 18, request: {} }));
+    controller.abort();
+    await aborted;
+    await expect(other).resolves.toEqual(answer);
+    expect(close.mock.calls.map(([id]) => id).sort()).toEqual([18, 19]);
+    expect(invoke).toHaveBeenCalledWith("save_project_changes", { request: {} });
+    stalled.resolve(answer);
+    save.resolve(answer);
+    await expect(changes).resolves.toEqual(answer);
+    expect(close).toHaveBeenCalledTimes(2);
   });
 });

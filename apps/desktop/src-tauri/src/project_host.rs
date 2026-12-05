@@ -198,6 +198,24 @@ fn verified_project_answer(
 ) -> Result<EngineAnswer, String> {
     let deadline = Instant::now() + Duration::from_secs(30);
     let connection = open_verified_connection(port, credentials, "Project", deadline)?;
+    send_project_answer(
+        &connection,
+        port,
+        credentials,
+        (method, route),
+        body,
+        deadline,
+    )
+}
+
+fn send_project_answer(
+    connection: &VerifiedEngineConnection,
+    port: u16,
+    credentials: &HostCredentials,
+    (method, route): (&str, &str),
+    body: &Value,
+    deadline: Instant,
+) -> Result<EngineAnswer, String> {
     let stream = connection.take()?;
     let payload = if method == "POST" {
         serde_json::to_vec(body).map_err(|_| "Invalid project request.")?
@@ -661,19 +679,111 @@ pub async fn upload_import(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ProjectOperation {
+pub enum ProjectReadOperation {
     Models,
     Versions,
     Context,
     Refresh,
-    Changes,
+}
+
+impl ProjectReadOperation {
+    fn route(&self, request: &Value) -> Result<(&'static str, String), String> {
+        Ok(match self {
+            Self::Models => ("GET", "/workspace/models".into()),
+            Self::Versions => {
+                let model = request
+                    .get("model_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| valid_model_id(id))
+                    .ok_or("Choose an opened model.")?;
+                ("GET", format!("/workspace/versions?model_id={model}"))
+            }
+            Self::Context => ("POST", "/reviews/context".into()),
+            Self::Refresh => ("POST", "/reviews/refresh".into()),
+        })
+    }
+}
+
+struct ProjectReadConnection {
+    socket: VerifiedEngineConnection,
+    credentials: HostCredentials,
+    operation: ProjectReadOperation,
+    deadline: Instant,
+}
+
+impl ProjectReadConnection {
+    fn read(&self, port: u16, request: &Value) -> Result<EngineAnswer, String> {
+        let (method, route) = self.operation.route(request)?;
+        send_project_answer(
+            &self.socket,
+            port,
+            &self.credentials,
+            (method, &route),
+            request,
+            self.deadline,
+        )
+    }
+}
+
+impl Resource for ProjectReadConnection {
+    fn close(self: Arc<Self>) {
+        self.socket.cancel();
+    }
 }
 
 #[tauri::command]
-pub async fn project_host_request(
+pub async fn open_project_read(
     window: WebviewWindow,
     app: AppHandle,
-    operation: ProjectOperation,
+    operation: ProjectReadOperation,
+) -> Result<ResourceId, String> {
+    trusted_window(&window)?;
+    if !app.state::<EngineState>().owned() {
+        return Err("This engine has no desktop project session.".into());
+    }
+    let credentials = app.state::<ProjectHostState>().credentials()?;
+    let connection = tauri::async_runtime::spawn_blocking(move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let socket = open_verified_connection(ENGINE_PORT, &credentials, "Project", deadline)?;
+        Ok::<_, String>(ProjectReadConnection {
+            socket,
+            credentials,
+            operation,
+            deadline,
+        })
+    })
+    .await
+    .map_err(|_| "The project connection did not open.".to_string())??;
+    if !app.state::<EngineState>().owned() {
+        return Err("This engine has no desktop project session.".into());
+    }
+    Ok(window.resources_table().add(connection))
+}
+
+#[tauri::command]
+pub async fn read_project(
+    window: WebviewWindow,
+    app: AppHandle,
+    connection: ResourceId,
+    request: Value,
+) -> Result<EngineAnswer, String> {
+    trusted_window(&window)?;
+    if !app.state::<EngineState>().owned() {
+        return Err("This engine has no desktop project session.".into());
+    }
+    let connection = window
+        .resources_table()
+        .get::<ProjectReadConnection>(connection)
+        .map_err(|_| "The project read connection is unavailable.")?;
+    tauri::async_runtime::spawn_blocking(move || connection.read(ENGINE_PORT, &request))
+        .await
+        .map_err(|_| "The project read did not finish.".to_string())?
+}
+
+#[tauri::command]
+pub async fn save_project_changes(
+    window: WebviewWindow,
+    app: AppHandle,
     request: Value,
 ) -> Result<EngineAnswer, String> {
     trusted_window(&window)?;
@@ -681,25 +791,17 @@ pub async fn project_host_request(
         return Err("This engine has no desktop project session.".into());
     }
     let credentials = app.state::<ProjectHostState>().credentials()?;
-    let (method, route) = match operation {
-        ProjectOperation::Models => ("GET", "/workspace/models".to_owned()),
-        ProjectOperation::Versions => {
-            let model = request
-                .get("model_id")
-                .and_then(Value::as_str)
-                .filter(|id| valid_model_id(id))
-                .ok_or("Choose an opened model.")?;
-            ("GET", format!("/workspace/versions?model_id={model}"))
-        }
-        ProjectOperation::Context => ("POST", "/reviews/context".to_owned()),
-        ProjectOperation::Refresh => ("POST", "/reviews/refresh".to_owned()),
-        ProjectOperation::Changes => ("POST", "/reviews/changes".to_owned()),
-    };
     tauri::async_runtime::spawn_blocking(move || {
-        verified_project_answer(ENGINE_PORT, &credentials, method, &route, &request)
+        verified_project_answer(
+            ENGINE_PORT,
+            &credentials,
+            "POST",
+            "/reviews/changes",
+            &request,
+        )
     })
     .await
-    .map_err(|_| "The project request did not finish.".to_string())?
+    .map_err(|_| "The project save did not finish.".to_string())?
 }
 
 #[derive(Deserialize)]
@@ -1269,6 +1371,54 @@ mod tests {
             "HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
+    }
+
+    #[test]
+    fn project_read_cancellation_closes_only_its_own_socket() {
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (received, waiting) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            let probe = read_test_request(&mut first);
+            first.write_all(proof_response(&probe).as_bytes()).unwrap();
+            assert!(read_test_request(&mut first).starts_with("GET /workspace/models "));
+            received.send(()).unwrap();
+
+            let (mut second, _) = listener.accept().unwrap();
+            let probe = read_test_request(&mut second);
+            second.write_all(proof_response(&probe).as_bytes()).unwrap();
+            assert_eq!(first.read(&mut [0]).unwrap(), 0);
+            let refresh = read_test_request(&mut second);
+            assert!(refresh.starts_with("POST /reviews/refresh "));
+            assert!(refresh.contains("Authorization: Bearer test-only-token\r\n"));
+            second
+                .write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+        });
+        let open = |operation| {
+            let credentials = test_credentials();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let socket = open_verified_connection(port, &credentials, "Project", deadline).unwrap();
+            Arc::new(ProjectReadConnection {
+                socket,
+                credentials,
+                operation,
+                deadline,
+            })
+        };
+        let first = open(ProjectReadOperation::Models);
+        let worker = Arc::clone(&first);
+        let stalled = std::thread::spawn(move || worker.read(port, &json!({})));
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        let second = open(ProjectReadOperation::Refresh);
+        Resource::close(first);
+        assert!(stalled.join().unwrap().is_err());
+        assert_eq!(second.read(port, &json!({})).unwrap().status, 200);
+        assert!(second.read(port, &json!({})).is_err());
+        server.join().unwrap();
     }
 
     #[test]

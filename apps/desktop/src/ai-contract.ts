@@ -200,7 +200,7 @@ export function readAiError(status: number, value: unknown): AiError {
   if (typeof message !== "string" || !Object.prototype.hasOwnProperty.call(errors[status], code)) return invalid();
   // Use app-authored errors so raw engine diagnostics cannot echo a model into UI alerts.
   const guidance = code === "generation_failed" && reason === "context_full"
-    ? "This project version exceeds the local AI model’s context limit. Increase the context length in your local model settings or import a smaller threat model before trying again."
+    ? "This project version exceeds the engine’s fixed AI context limit of 8,192 tokens. Import a smaller threat model before trying again."
     : message;
   return new AiError(code, guidance, error.setup === undefined ? [] : strings(error.setup), reason);
 }
