@@ -148,7 +148,8 @@ export class AiProposalPanel {
     }
     const body = html`
       ${mock ? html`<p class="ai-mock">Development mock · Sample inference and in-memory project versions</p>` : ""}
-      ${target.blocked ? html`<p class="review-notice">${target.blocked}</p>` : ""}
+      ${target.blocked ? html`<p class="review-notice">${target.blocked}</p>`
+        : draft && target.saveBlocked ? html`<p class="review-notice">${target.saveBlocked}</p>` : ""}
       ${draft ? renderAiPreview(draft)
         : recovering ? "" : !state.generationAvailable ? html`<p>${PRODUCTION_GENERATION}</p>`
         : checked?.ready && !contextFull ? html`<div class="ai-readiness">
@@ -166,7 +167,8 @@ export class AiProposalPanel {
       : state.conflict ? button("reload", "Refresh Project Versions")
       : target.blocked ? html``
       : draft ? draft.paths.length
-        ? state.persistenceAvailable ? button("save", mock ? "Save Mock Version" : "Save New Version", true)
+        ? state.persistenceAvailable && !target.saveBlocked
+          ? button("save", mock ? "Save Mock Version" : "Save New Version", true)
           : html`<button type="button" class="primary-button" disabled>Save New Version</button>` : html``
       : checked?.ready ? button("generate", contextFull ? "Retry Generation" : "Generate Proposals", !contextFull)
       : state.generationAvailable && availability.status !== "checking" ? button("recheck", "Recheck Availability") : html``;

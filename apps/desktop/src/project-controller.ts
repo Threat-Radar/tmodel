@@ -349,11 +349,12 @@ export class ProjectController implements ReviewWorkbenchHost {
       : target.loading ? "Wait for the selected version to load."
       : target.kind !== "project" || !target.versions.project.editable ? "Open an editable project to generate proposals."
       : !target.version.current ? "Switch to the current version to generate proposals."
-      : this.workbench?.isSaving ? "Wait for the review save to finish."
-      : this.workbench?.unsavedForProject(target.projectId) ? "Save or discard your review changes before generating proposals."
+      : undefined;
+    const saveBlocked = this.workbench?.isSaving ? "Wait for the review save to finish."
+      : this.workbench?.unsavedForProject(target.projectId) ? "Save or discard your review changes before saving proposals."
       : undefined;
     return { projectId: target.projectId, revision: target.version.id,
-      projectName: target.projectName, versionLabel: versionLabel(target.version), blocked };
+      projectName: target.projectName, versionLabel: versionLabel(target.version), blocked, saveBlocked };
   }
 
   async reopenPendingProposal(source: ProposalSource): Promise<boolean> {

@@ -10,6 +10,7 @@ export interface ProposalTarget extends ProposalSource {
   projectName: string;
   versionLabel: string;
   blocked?: string;
+  saveBlocked?: string;
 }
 
 interface DraftState {
@@ -97,14 +98,18 @@ export class AiProposalController {
 
   setTarget(target: ProposalTarget | undefined): void {
     if (!sameProposalSource(this.target, target)) {
-      if (this.working !== "refresh" || this.target?.projectId !== target?.projectId) {
+      const previous = this.target;
+      if (this.working === "generate" && previous && previous.projectId === target?.projectId) {
+        this.drafts.set(this.key(target), {
+          message: "The project version changed during generation. Generate proposals from the current version.",
+        });
+      }
+      if (this.working !== "refresh" || previous?.projectId !== target?.projectId) {
         this.requests.cancel();
         this.working = undefined;
       }
       this.open = false;
       this.availability = { status: "idle" };
-    } else if (target?.blocked && this.working === "generate") {
-      this.cancelGeneration();
     }
     this.target = target;
     this.render();
@@ -119,7 +124,6 @@ export class AiProposalController {
 
   dismiss(): void {
     if (this.isSaving || this.working === "versions") return;
-    this.cancelGeneration();
     if (this.availability.status === "checking") {
       this.requests.cancel();
       this.availability = { status: "idle" };
@@ -204,7 +208,7 @@ export class AiProposalController {
     const selected = this.currentSource;
     const persistence = this.persistence;
     if (!this.open || !entry || !target || !selected || !persistence || this.working || entry.saved
-      || (lookup ? !entry.uncertain : !entry.draft?.paths.length || !!(target.blocked || entry.uncertain || entry.conflict))) return;
+      || (lookup ? !entry.uncertain : !entry.draft?.paths.length || !!(target.blocked || target.saveBlocked || entry.uncertain || entry.conflict))) return;
 
     const source = { projectId: selected.projectId, revision: selected.revision };
     const operationId = entry.uncertain ?? crypto.randomUUID().toLowerCase();

@@ -268,6 +268,41 @@ describe("AI generation", () => {
     expect(controller.state.message).toBeUndefined();
   });
 
+  it("keeps generating while review edits block saving, including with the panel closed", async () => {
+    const saves = persistence();
+    const { controller, transport } = setup({ persistence: saves });
+    let deliver!: (answer: typeof success) => void;
+    vi.mocked(transport.generate).mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
+    await openReady(controller);
+    const generation = controller.generate();
+    const [, signal] = vi.mocked(transport.generate).mock.calls[0];
+    controller.setTarget({ ...sourceTarget, saveBlocked: "Save or discard your review changes before saving proposals." });
+    controller.dismiss();
+    expect(signal.aborted).toBe(false);
+    expect(controller.state.working).toBe("generate");
+    deliver(success);
+    await generation;
+    controller.openPanel();
+    expect(controller.state.draft?.paths).toHaveLength(2);
+    await controller.save();
+    expect(saves.save).not.toHaveBeenCalled();
+    controller.setTarget(sourceTarget);
+    await controller.save();
+    expect(saves.save).toHaveBeenCalledOnce();
+  });
+
+  it("labels revision invalidation without reporting that Stop was pressed", async () => {
+    const { controller, transport } = setup();
+    vi.mocked(transport.generate).mockImplementationOnce(() => new Promise(() => {}));
+    await openReady(controller);
+    const generation = controller.generate();
+    controller.setTarget({ ...sourceTarget, revision: "v002" });
+    await generation;
+    expect(controller.state.message).toContain("project version changed");
+    expect(controller.state.message).not.toContain("Stopped waiting");
+    expect(vi.mocked(transport.generate).mock.calls[0][1].aborted).toBe(true);
+  });
+
   it("times out, signals cancellation, and supports retry", async () => {
     const { controller, transport } = setup();
     await openReady(controller);
@@ -692,7 +727,8 @@ describe("existing workspace and Review & Edit", () => {
     project.showReview();
     await tick();
     workbench.handleInput(target({ "data-review-field": "rationale", "data-target": "assertion:path" }, { value: "Unsubmitted review" }));
-    expect(updates.mock.lastCall?.[0].blocked).toMatch(/review changes/);
+    expect(updates.mock.lastCall?.[0].saveBlocked).toMatch(/review changes/);
+    expect(updates.mock.lastCall?.[0].blocked).toBeUndefined();
     expect(workbench.unsavedForProject(first.projectId)).toBe(1);
     backend.addVersionElsewhere(first.projectId);
     await project.refreshVersions();
