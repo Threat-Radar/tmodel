@@ -377,7 +377,8 @@ export class ReviewWorkbench {
       views = await this.client.saveModelChanges(plan.request);
     } catch (error) {
       this.saving = false;
-      if (!(error instanceof ReviewApiError) || ["network", "malformed", "unexpected"].includes(error.kind)) {
+      if (!(error instanceof ReviewApiError) || (error.details.dispatched !== false
+        && ["network", "malformed", "unexpected"].includes(error.kind))) {
         this.pendingSaves.set(target.projectId, {
           request: plan.request, reviewerId: context.reviewer_id, draft, submitted, status: "pending",
           message: `The app could not confirm whether a new version was saved. ${message(error)} Your draft is kept. Reload version history to check before saving again.`,
@@ -573,6 +574,11 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
         this.blocked = `Saving is not available: ${error.message}`;
         this.showAlert(html`<p>${this.blocked} ${kept}</p>
 <button type="button" class="review-secondary" data-review-action="retry">Reload the review</button>`);
+        return;
+      case "network":
+      case "malformed":
+      case "unexpected":
+        this.showAlert(html`<p>The save could not be sent. ${error.message} ${kept}</p>`);
         return;
       case "save_failure":
         this.showAlert(html`<p>${error.message} Nothing was saved. ${kept} Try Save New Version again.</p>`);

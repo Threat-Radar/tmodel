@@ -12,7 +12,7 @@
 
 import { DEFAULT_ENGINE_URL } from "./engine";
 import type { HostProjectStep, ProjectHost, ProjectStart } from "./project-host";
-import { NO_HOST_REASON } from "./project-host";
+import { nativeProjectFailure, NO_HOST_REASON } from "./project-host";
 import type { ReviewSessionSource } from "./review-client";
 import { isAbort } from "./review-client";
 import { malformed, ReviewApiError, reviewErrorFromResponse } from "./review-contract";
@@ -168,7 +168,7 @@ export class WorkspaceClient {
         answer = await session.request(path, query, signal);
       } catch (error) {
         if (isAbort(error)) throw error;
-        throw new ReviewApiError("network_error", "Could not reach the local engine.");
+        throw nativeProjectFailure(error);
       }
       if (answer.status < 200 || answer.status >= 300) throw reviewErrorFromResponse(answer.status, answer.body);
       return answer.body;

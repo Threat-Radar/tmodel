@@ -201,12 +201,12 @@ pub async fn send_ai_operation(
             &socket,
             ENGINE_PORT,
             &connection.credentials.token,
-            method,
-            route,
+            (method, route),
             &payload,
             connection.deadline,
+            MAX_RESPONSE,
         )
-        .map_err(SendFailure::unknown)
+        .map_err(|error| SendFailure::unknown(error.message()))
     })
     .await
     .map_err(|_| SendFailure::unknown("The AI operation did not finish."))?
@@ -594,10 +594,10 @@ mod tests {
                 &socket,
                 port,
                 &credentials().token,
-                method,
-                route,
+                (method, route),
                 &payload,
                 deadline,
+                MAX_RESPONSE,
             )
             .unwrap();
             assert_eq!(answer.body["text"], exact);

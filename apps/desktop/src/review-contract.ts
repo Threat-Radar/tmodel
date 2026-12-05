@@ -231,6 +231,8 @@ const KINDS: Readonly<Record<string, ReviewFailureKind>> = {
   workspace_failure: "unavailable",
   internal_error: "unexpected",
   network_error: "network",
+  native_timeout: "network",
+  native_oversized: "malformed",
   malformed_response: "malformed",
 };
 
@@ -243,6 +245,7 @@ export class ReviewApiError extends Error {
     message: string,
     readonly details: {
       status?: number;
+      dispatched?: boolean;
       fields?: readonly ReviewFieldError[];
       currentRevision?: string;
     } = {},
