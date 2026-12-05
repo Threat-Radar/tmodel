@@ -3,10 +3,9 @@
 // an Origin header, so the webview can never call them: the host shows a native
 // picker, calls the route, and hands back only the model id the engine answered
 // with (engine/MODEL_WORKSPACE.md). The host also owns the session token the
-// /workspace/* and /reviews/* routes need, and keeps it in memory.
-//
-// The packaged Tauri host implements the picker and session commands. Scoped
-// workspace reads and review operations still use the webview session contract.
+// /workspace/* and /reviews/* routes need, and keeps it in native memory.
+
+import { withNativeConnection } from "./native-connection";
 
 /** One host step: a native picker, then #288's host-only route. */
 export type HostProjectStep =
@@ -28,8 +27,8 @@ export type ProjectStart =
   | { model_text: string; name: string };
 
 export interface ProjectHost {
-  /** The host's session token, or undefined when this host offers none. */
-  session(): string | undefined;
+  /** Whether the native host has verified the owned engine. */
+  session(): boolean;
   /** The model id the engine answered with, or null when the user cancelled the picker. */
   hostProjectStep(step: HostProjectStep): Promise<string | null>;
 }
@@ -37,7 +36,7 @@ export interface ProjectHost {
 export const NO_HOST_REASON = "Projects need the desktop app to choose folders and files, which this build cannot do yet.";
 
 export const NO_PROJECT_HOST: ProjectHost = {
-  session: () => undefined,
+  session: () => false,
   hostProjectStep: () => Promise.reject(new Error(NO_HOST_REASON)),
 };
 
@@ -52,15 +51,15 @@ export const HOST_STEP_COMMAND = "project_host_step";
 export async function connectProjectHost(): Promise<ProjectHost> {
   const { invoke, isTauri } = await import("@tauri-apps/api/core");
   if (!isTauri()) return NO_PROJECT_HOST;
-  let token: unknown;
+  let available: unknown;
   try {
-    token = await invoke(HOST_SESSION_COMMAND);
+    available = await invoke(HOST_SESSION_COMMAND);
   } catch {
     return NO_PROJECT_HOST;
   }
-  if (typeof token !== "string" || token.length < 32) return NO_PROJECT_HOST;
+  if (available !== true) return NO_PROJECT_HOST;
   return {
-    session: () => token as string,
+    session: () => true,
     hostProjectStep: async (step) => {
       const answer = await invoke(HOST_STEP_COMMAND, { step });
       if (answer === null) return null;
@@ -80,11 +79,28 @@ export class ProjectHostHolder implements ProjectHost {
     this.host = host;
   }
 
-  session(): string | undefined {
+  session(): boolean {
     return this.host.session();
   }
 
   hostProjectStep(step: HostProjectStep): Promise<string | null> {
     return this.host.hostProjectStep(step);
   }
+}
+
+export type ProjectOperation = "models" | "versions" | "context" | "refresh" | "changes";
+
+export async function nativeProjectRequest(
+  operation: ProjectOperation, request: object, signal?: AbortSignal,
+): Promise<{ status: number; body: unknown }> {
+  signal?.throwIfAborted();
+  const { invoke } = await import("@tauri-apps/api/core");
+  signal?.throwIfAborted();
+  type Answer = { status: number; body: unknown };
+  if (operation === "changes") return invoke<Answer>("save_project_changes", { request });
+  return withNativeConnection(
+    () => invoke<number>("open_project_read", { operation }),
+    (connection) => invoke<Answer>("read_project", { connection, request }),
+    signal,
+  );
 }

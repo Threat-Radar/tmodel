@@ -1,0 +1,2735 @@
+{
+ "views": {
+  "r1": {
+   "graph": {
+    "model_id": "local:one",
+    "revision": "r1",
+    "nodes": [
+     {
+      "id": "party:grype",
+      "domain_type": "Party",
+      "label": "Grype",
+      "properties": {
+       "party_kind": "software_agent"
+      }
+     },
+     {
+      "id": "product:example-image",
+      "domain_type": "Product",
+      "label": "example.org/team/service",
+      "properties": {
+       "description": "A synthetic container image for the AI proposals contract."
+      }
+     },
+     {
+      "id": "component:example-tls-library",
+      "domain_type": "Component",
+      "label": "example-tls 3.5.8",
+      "properties": {
+       "version": "3.5.8",
+       "component_kind": "library"
+      }
+     },
+     {
+      "id": "component:example-compression-library",
+      "domain_type": "Component",
+      "label": "example-zlib 1.3.2",
+      "properties": {
+       "version": "1.3.2",
+       "component_kind": "library"
+      }
+     },
+     {
+      "id": "weakness:cwe-770",
+      "domain_type": "Weakness",
+      "label": "CWE-770",
+      "properties": {
+       "catalog_ref": "CWE-770"
+      }
+     },
+     {
+      "id": "weakness:cwe-787",
+      "domain_type": "Weakness",
+      "label": "CWE-787",
+      "properties": {
+       "catalog_ref": "CWE-787"
+      }
+     },
+     {
+      "id": "vulnerability:cve-2099-0001",
+      "domain_type": "Vulnerability",
+      "label": "CVE-2099-0001",
+      "properties": {
+       "description": "A synthetic flaw that lets a client make the TLS library allocate without limit.",
+       "catalog_ref": "CVE-2099-0001"
+      }
+     },
+     {
+      "id": "vulnerability:cve-2099-0002",
+      "domain_type": "Vulnerability",
+      "label": "CVE-2099-0002",
+      "properties": {
+       "description": "A synthetic flaw that lets a crafted stream write past a buffer while it is inflated.",
+       "catalog_ref": "CVE-2099-0002"
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0001-in-tls",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0001-in-tls",
+      "properties": {
+       "predicate": "propagates_to",
+       "assertion_status": "proposed"
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0001-cwe-770",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0001-cwe-770",
+      "properties": {
+       "predicate": "instance_of",
+       "assertion_status": "proposed"
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0002-in-zlib",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0002-in-zlib",
+      "properties": {
+       "predicate": "propagates_to",
+       "assertion_status": "proposed"
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0002-cwe-787",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0002-cwe-787",
+      "properties": {
+       "predicate": "instance_of",
+       "assertion_status": "proposed"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "relationship:assertion:cve-2099-0001-in-tls|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0001-in-tls",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-in-tls|object|component:example-tls-library",
+      "source": "assertion:cve-2099-0001-in-tls",
+      "target": "component:example-tls-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-in-tls|subject|vulnerability:cve-2099-0001",
+      "source": "assertion:cve-2099-0001-in-tls",
+      "target": "vulnerability:cve-2099-0001",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-cwe-770|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0001-cwe-770",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-cwe-770|object|weakness:cwe-770",
+      "source": "assertion:cve-2099-0001-cwe-770",
+      "target": "weakness:cwe-770",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-cwe-770|subject|vulnerability:cve-2099-0001",
+      "source": "assertion:cve-2099-0001-cwe-770",
+      "target": "vulnerability:cve-2099-0001",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-in-zlib|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0002-in-zlib",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-in-zlib|object|component:example-compression-library",
+      "source": "assertion:cve-2099-0002-in-zlib",
+      "target": "component:example-compression-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-in-zlib|subject|vulnerability:cve-2099-0002",
+      "source": "assertion:cve-2099-0002-in-zlib",
+      "target": "vulnerability:cve-2099-0002",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-cwe-787|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0002-cwe-787",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-cwe-787|object|weakness:cwe-787",
+      "source": "assertion:cve-2099-0002-cwe-787",
+      "target": "weakness:cwe-787",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-cwe-787|subject|vulnerability:cve-2099-0002",
+      "source": "assertion:cve-2099-0002-cwe-787",
+      "target": "vulnerability:cve-2099-0002",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0001|propagates_to|component:example-tls-library",
+      "source": "vulnerability:cve-2099-0001",
+      "target": "component:example-tls-library",
+      "relationship_type": "propagates_to",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0001-in-tls",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0001-in-tls"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0001|instance_of|weakness:cwe-770",
+      "source": "vulnerability:cve-2099-0001",
+      "target": "weakness:cwe-770",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0001-cwe-770",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0001-cwe-770"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0002|propagates_to|component:example-compression-library",
+      "source": "vulnerability:cve-2099-0002",
+      "target": "component:example-compression-library",
+      "relationship_type": "propagates_to",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0002-in-zlib",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0002-in-zlib"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0002|instance_of|weakness:cwe-787",
+      "source": "vulnerability:cve-2099-0002",
+      "target": "weakness:cwe-787",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0002-cwe-787",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0002-cwe-787"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     }
+    ],
+    "file": "local:one"
+   },
+   "attack_paths": {
+    "model_id": "local:one",
+    "revision": "r1",
+    "responses": []
+   },
+   "risk": {
+    "model_id": "local:one",
+    "revision": "r1",
+    "matrix": "annex-h-table-h8",
+    "count": 0,
+    "assessments": []
+   },
+   "review_targets": {
+    "model_id": "local:one",
+    "revision": "r1",
+    "routes": [],
+    "threats": []
+   },
+   "model": {
+    "id": "local:one",
+    "file": "local:one",
+    "title": "example.org/team/service",
+    "description": "A synthetic container image for the AI proposals contract.",
+    "kind": "local",
+    "kind_label": "Editable local model",
+    "counts": {
+     "assets": 0,
+     "components": 2,
+     "damage_scenarios": 0,
+     "threats": 0,
+     "attack_paths": 0,
+     "mitigations": 0,
+     "risk_scores": 0,
+     "requirements": 0
+    },
+    "reviewed_threats": 0
+   }
+  },
+  "r2": {
+   "graph": {
+    "model_id": "local:one",
+    "revision": "r2",
+    "nodes": [
+     {
+      "id": "party:grype",
+      "domain_type": "Party",
+      "label": "Grype",
+      "properties": {
+       "party_kind": "software_agent"
+      }
+     },
+     {
+      "id": "party:ai-qwen3-5-9b",
+      "domain_type": "Party",
+      "label": "qwen3.5:9b (local LLM through Ollama)",
+      "properties": {
+       "description": "Software agent whose attack paths are proposals until a person reviews them (#302).",
+       "party_kind": "software_agent"
+      }
+     },
+     {
+      "id": "product:example-image",
+      "domain_type": "Product",
+      "label": "example.org/team/service",
+      "properties": {
+       "description": "A synthetic container image for the AI proposals contract."
+      }
+     },
+     {
+      "id": "component:example-tls-library",
+      "domain_type": "Component",
+      "label": "example-tls 3.5.8",
+      "properties": {
+       "version": "3.5.8",
+       "component_kind": "library"
+      }
+     },
+     {
+      "id": "component:example-compression-library",
+      "domain_type": "Component",
+      "label": "example-zlib 1.3.2",
+      "properties": {
+       "version": "1.3.2",
+       "component_kind": "library"
+      }
+     },
+     {
+      "id": "weakness:cwe-770",
+      "domain_type": "Weakness",
+      "label": "CWE-770",
+      "properties": {
+       "catalog_ref": "CWE-770"
+      }
+     },
+     {
+      "id": "weakness:cwe-787",
+      "domain_type": "Weakness",
+      "label": "CWE-787",
+      "properties": {
+       "catalog_ref": "CWE-787"
+      }
+     },
+     {
+      "id": "vulnerability:cve-2099-0001",
+      "domain_type": "Vulnerability",
+      "label": "CVE-2099-0001",
+      "properties": {
+       "description": "A synthetic flaw that lets a client make the TLS library allocate without limit.",
+       "catalog_ref": "CVE-2099-0001"
+      }
+     },
+     {
+      "id": "vulnerability:cve-2099-0002",
+      "domain_type": "Vulnerability",
+      "label": "CVE-2099-0002",
+      "properties": {
+       "description": "A synthetic flaw that lets a crafted stream write past a buffer while it is inflated.",
+       "catalog_ref": "CVE-2099-0002"
+      }
+     },
+     {
+      "id": "attack-pattern:capec-125",
+      "domain_type": "AttackPattern",
+      "label": "Flooding",
+      "properties": {
+       "catalog_ref": "CAPEC-125"
+      }
+     },
+     {
+      "id": "attack-pattern:capec-130",
+      "domain_type": "AttackPattern",
+      "label": "Excessive Allocation",
+      "properties": {
+       "catalog_ref": "CAPEC-130"
+      }
+     },
+     {
+      "id": "attack-pattern:capec-100",
+      "domain_type": "AttackPattern",
+      "label": "Overflow Buffers",
+      "properties": {
+       "catalog_ref": "CAPEC-100"
+      }
+     },
+     {
+      "id": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "domain_type": "ThreatInstance",
+      "label": "Denial of service through the TLS library",
+      "properties": {
+       "description": "AI-proposed threat (qwen3.5:9b), not reviewed.",
+       "source_method": "ai:qwen3.5:9b (proposal, unreviewed)"
+      }
+     },
+     {
+      "id": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "domain_type": "ThreatInstance",
+      "label": "Code execution through the compression library",
+      "properties": {
+       "description": "AI-proposed threat (qwen3.5:9b), not reviewed.",
+       "source_method": "ai:qwen3.5:9b (proposal, unreviewed)"
+      }
+     },
+     {
+      "id": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "domain_type": "AttackStep",
+      "label": "Open many connections at once",
+      "properties": {}
+     },
+     {
+      "id": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "domain_type": "AttackStep",
+      "label": "Make each connection allocate without limit",
+      "properties": {}
+     },
+     {
+      "id": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "domain_type": "AttackStep",
+      "label": "Send a crafted compressed stream",
+      "properties": {}
+     },
+     {
+      "id": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "domain_type": "AttackStep",
+      "label": "Write past the buffer to take control",
+      "properties": {}
+     },
+     {
+      "id": "attack-path:ai-exhaust-the-tls-library-s-memory",
+      "domain_type": "AttackPath",
+      "label": "Exhaust the TLS library's memory",
+      "properties": {
+       "description": "AI-proposed path (qwen3.5:9b); its realizing edge is a proposed Assertion, not reviewed."
+      }
+     },
+     {
+      "id": "attack-path:ai-overflow-the-decompressor-to-run-code",
+      "domain_type": "AttackPath",
+      "label": "Overflow the decompressor to run code",
+      "properties": {
+       "description": "AI-proposed path (qwen3.5:9b); its realizing edge is a proposed Assertion, not reviewed."
+      }
+     },
+     {
+      "id": "damage-scenario:ai-exhaust-the-tls-library-s-memory",
+      "domain_type": "DamageScenario",
+      "label": "The service stops answering its clients",
+      "properties": {
+       "description": "AI-proposed damage (qwen3.5:9b), not reviewed."
+      }
+     },
+     {
+      "id": "damage-scenario:ai-overflow-the-decompressor-to-run-code",
+      "domain_type": "DamageScenario",
+      "label": "An attacker runs code inside the container",
+      "properties": {
+       "description": "AI-proposed damage (qwen3.5:9b), not reviewed."
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0001-in-tls",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0001-in-tls",
+      "properties": {
+       "predicate": "propagates_to",
+       "assertion_status": "proposed"
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0001-cwe-770",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0001-cwe-770",
+      "properties": {
+       "predicate": "instance_of",
+       "assertion_status": "proposed"
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0002-in-zlib",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0002-in-zlib",
+      "properties": {
+       "predicate": "propagates_to",
+       "assertion_status": "proposed"
+      }
+     },
+     {
+      "id": "assertion:cve-2099-0002-cwe-787",
+      "domain_type": "Assertion",
+      "label": "assertion:cve-2099-0002-cwe-787",
+      "properties": {
+       "predicate": "instance_of",
+       "assertion_status": "proposed"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploits",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploits",
+      "properties": {
+       "predicate": "exploits",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-targets",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-1-targets",
+      "properties": {
+       "predicate": "targets_element",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-pattern",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-1-pattern",
+      "properties": {
+       "predicate": "instance_of",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by",
+      "properties": {
+       "predicate": "exploited_by",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploits",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploits",
+      "properties": {
+       "predicate": "exploits",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-targets",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-2-targets",
+      "properties": {
+       "predicate": "targets_element",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-pattern",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-2-pattern",
+      "properties": {
+       "predicate": "instance_of",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by",
+      "properties": {
+       "predicate": "exploited_by",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+      "properties": {
+       "predicate": "realizes_threat",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+      "properties": {
+       "predicate": "exploits_weakness",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploits",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploits",
+      "properties": {
+       "predicate": "exploits",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-targets",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-1-targets",
+      "properties": {
+       "predicate": "targets_element",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-pattern",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-1-pattern",
+      "properties": {
+       "predicate": "instance_of",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by",
+      "properties": {
+       "predicate": "exploited_by",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-2-exploits",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-2-exploits",
+      "properties": {
+       "predicate": "exploits",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-2-targets",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-2-targets",
+      "properties": {
+       "predicate": "targets_element",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-2-pattern",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-2-pattern",
+      "properties": {
+       "predicate": "instance_of",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+      "properties": {
+       "predicate": "realizes_threat",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     },
+     {
+      "id": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+      "domain_type": "Assertion",
+      "label": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+      "properties": {
+       "predicate": "exploits_weakness",
+       "confidence": "low",
+       "assertion_status": "proposed",
+       "asserted_at": "2026-11-28T09:00:00Z",
+       "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "relationship:threat-instance:ai-exhaust-the-tls-library-s-memory|realizes_damage|damage-scenario:ai-exhaust-the-tls-library-s-memory",
+      "source": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "target": "damage-scenario:ai-exhaust-the-tls-library-s-memory",
+      "relationship_type": "realizes_damage",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:threat-instance:ai-overflow-the-decompressor-to-run-code|realizes_damage|damage-scenario:ai-overflow-the-decompressor-to-run-code",
+      "source": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "target": "damage-scenario:ai-overflow-the-decompressor-to-run-code",
+      "relationship_type": "realizes_damage",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:attack-step:ai-exhaust-the-tls-library-s-memory-1|precedes|attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "source": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "relationship_type": "precedes",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:attack-step:ai-overflow-the-decompressor-to-run-code-1|precedes|attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "source": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "relationship_type": "precedes",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:attack-path:ai-exhaust-the-tls-library-s-memory|realizes_threat|threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "source": "attack-path:ai-exhaust-the-tls-library-s-memory",
+      "target": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "relationship_type": "realizes_threat",
+      "authored": true,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-realizes"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-path:ai-exhaust-the-tls-library-s-memory|steps|attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "source": "attack-path:ai-exhaust-the-tls-library-s-memory",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "relationship_type": "steps",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:attack-path:ai-exhaust-the-tls-library-s-memory|steps|attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "source": "attack-path:ai-exhaust-the-tls-library-s-memory",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "relationship_type": "steps",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:attack-path:ai-overflow-the-decompressor-to-run-code|realizes_threat|threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "source": "attack-path:ai-overflow-the-decompressor-to-run-code",
+      "target": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "relationship_type": "realizes_threat",
+      "authored": true,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-realizes"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-path:ai-overflow-the-decompressor-to-run-code|steps|attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "source": "attack-path:ai-overflow-the-decompressor-to-run-code",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "relationship_type": "steps",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:attack-path:ai-overflow-the-decompressor-to-run-code|steps|attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "source": "attack-path:ai-overflow-the-decompressor-to-run-code",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "relationship_type": "steps",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-in-tls|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0001-in-tls",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-in-tls|object|component:example-tls-library",
+      "source": "assertion:cve-2099-0001-in-tls",
+      "target": "component:example-tls-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-in-tls|subject|vulnerability:cve-2099-0001",
+      "source": "assertion:cve-2099-0001-in-tls",
+      "target": "vulnerability:cve-2099-0001",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-cwe-770|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0001-cwe-770",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-cwe-770|object|weakness:cwe-770",
+      "source": "assertion:cve-2099-0001-cwe-770",
+      "target": "weakness:cwe-770",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0001-cwe-770|subject|vulnerability:cve-2099-0001",
+      "source": "assertion:cve-2099-0001-cwe-770",
+      "target": "vulnerability:cve-2099-0001",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-in-zlib|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0002-in-zlib",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-in-zlib|object|component:example-compression-library",
+      "source": "assertion:cve-2099-0002-in-zlib",
+      "target": "component:example-compression-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-in-zlib|subject|vulnerability:cve-2099-0002",
+      "source": "assertion:cve-2099-0002-in-zlib",
+      "target": "vulnerability:cve-2099-0002",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-cwe-787|asserted_by|party:grype",
+      "source": "assertion:cve-2099-0002-cwe-787",
+      "target": "party:grype",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-cwe-787|object|weakness:cwe-787",
+      "source": "assertion:cve-2099-0002-cwe-787",
+      "target": "weakness:cwe-787",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:cve-2099-0002-cwe-787|subject|vulnerability:cve-2099-0002",
+      "source": "assertion:cve-2099-0002-cwe-787",
+      "target": "vulnerability:cve-2099-0002",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-exploits|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploits",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-exploits|object|weakness:cwe-770",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploits",
+      "target": "weakness:cwe-770",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-exploits|subject|attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploits",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-targets|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-targets",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-targets|object|component:example-tls-library",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-targets",
+      "target": "component:example-tls-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-targets|subject|attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-targets",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-pattern|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-pattern",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-pattern|object|attack-pattern:capec-125",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-pattern",
+      "target": "attack-pattern:capec-125",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-pattern|subject|attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-pattern",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by|object|attack-pattern:capec-125",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by",
+      "target": "attack-pattern:capec-125",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by|subject|weakness:cwe-770",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by",
+      "target": "weakness:cwe-770",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-exploits|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploits",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-exploits|object|weakness:cwe-770",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploits",
+      "target": "weakness:cwe-770",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-exploits|subject|attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploits",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-targets|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-targets",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-targets|object|component:example-tls-library",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-targets",
+      "target": "component:example-tls-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-targets|subject|attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-targets",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-pattern|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-pattern",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-pattern|object|attack-pattern:capec-130",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-pattern",
+      "target": "attack-pattern:capec-130",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-pattern|subject|attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-pattern",
+      "target": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by|object|attack-pattern:capec-130",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by",
+      "target": "attack-pattern:capec-130",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by|subject|weakness:cwe-770",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by",
+      "target": "weakness:cwe-770",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-realizes|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-realizes|object|threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+      "target": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-realizes|subject|attack-path:ai-exhaust-the-tls-library-s-memory",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+      "target": "attack-path:ai-exhaust-the-tls-library-s-memory",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770|object|weakness:cwe-770",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+      "target": "weakness:cwe-770",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770|subject|threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "source": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+      "target": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-exploits|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploits",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-exploits|object|weakness:cwe-787",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploits",
+      "target": "weakness:cwe-787",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-exploits|subject|attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploits",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-targets|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-targets",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-targets|object|component:example-compression-library",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-targets",
+      "target": "component:example-compression-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-targets|subject|attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-targets",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-pattern|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-pattern",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-pattern|object|attack-pattern:capec-100",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-pattern",
+      "target": "attack-pattern:capec-100",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-pattern|subject|attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-pattern",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by|object|attack-pattern:capec-100",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by",
+      "target": "attack-pattern:capec-100",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by|subject|weakness:cwe-787",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by",
+      "target": "weakness:cwe-787",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-exploits|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-exploits",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-exploits|object|weakness:cwe-787",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-exploits",
+      "target": "weakness:cwe-787",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-exploits|subject|attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-exploits",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-targets|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-targets",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-targets|object|component:example-compression-library",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-targets",
+      "target": "component:example-compression-library",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-targets|subject|attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-targets",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-pattern|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-pattern",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-pattern|object|attack-pattern:capec-100",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-pattern",
+      "target": "attack-pattern:capec-100",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-2-pattern|subject|attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-2-pattern",
+      "target": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-realizes|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-realizes|object|threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+      "target": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-realizes|subject|attack-path:ai-overflow-the-decompressor-to-run-code",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+      "target": "attack-path:ai-overflow-the-decompressor-to-run-code",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787|asserted_by|party:ai-qwen3-5-9b",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+      "target": "party:ai-qwen3-5-9b",
+      "relationship_type": "asserted_by",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787|object|weakness:cwe-787",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+      "target": "weakness:cwe-787",
+      "relationship_type": "object",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787|subject|threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "source": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+      "target": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "relationship_type": "subject",
+      "authored": true,
+      "assertions": [],
+      "properties": {}
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0001|propagates_to|component:example-tls-library",
+      "source": "vulnerability:cve-2099-0001",
+      "target": "component:example-tls-library",
+      "relationship_type": "propagates_to",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0001-in-tls",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0001-in-tls"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0001|instance_of|weakness:cwe-770",
+      "source": "vulnerability:cve-2099-0001",
+      "target": "weakness:cwe-770",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0001-cwe-770",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0001-cwe-770"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0002|propagates_to|component:example-compression-library",
+      "source": "vulnerability:cve-2099-0002",
+      "target": "component:example-compression-library",
+      "relationship_type": "propagates_to",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0002-in-zlib",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0002-in-zlib"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:vulnerability:cve-2099-0002|instance_of|weakness:cwe-787",
+      "source": "vulnerability:cve-2099-0002",
+      "target": "weakness:cwe-787",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:cve-2099-0002-cwe-787",
+        "assertion_status": "proposed",
+        "confidence": null,
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:cve-2099-0002-cwe-787"
+       ],
+       "assertion_status": "proposed",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-exhaust-the-tls-library-s-memory-1|exploits|weakness:cwe-770",
+      "source": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "target": "weakness:cwe-770",
+      "relationship_type": "exploits",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploits",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-1-exploits"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-exhaust-the-tls-library-s-memory-1|targets_element|component:example-tls-library",
+      "source": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "target": "component:example-tls-library",
+      "relationship_type": "targets_element",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-targets",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-1-targets"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-exhaust-the-tls-library-s-memory-1|instance_of|attack-pattern:capec-125",
+      "source": "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "target": "attack-pattern:capec-125",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-pattern",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-1-pattern"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:weakness:cwe-770|exploited_by|attack-pattern:capec-125",
+      "source": "weakness:cwe-770",
+      "target": "attack-pattern:capec-125",
+      "relationship_type": "exploited_by",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-1-exploited-by"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-exhaust-the-tls-library-s-memory-2|exploits|weakness:cwe-770",
+      "source": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "target": "weakness:cwe-770",
+      "relationship_type": "exploits",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploits",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-2-exploits"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-exhaust-the-tls-library-s-memory-2|targets_element|component:example-tls-library",
+      "source": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "target": "component:example-tls-library",
+      "relationship_type": "targets_element",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-targets",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-2-targets"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-exhaust-the-tls-library-s-memory-2|instance_of|attack-pattern:capec-130",
+      "source": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+      "target": "attack-pattern:capec-130",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-pattern",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-2-pattern"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:weakness:cwe-770|exploited_by|attack-pattern:capec-130",
+      "source": "weakness:cwe-770",
+      "target": "attack-pattern:capec-130",
+      "relationship_type": "exploited_by",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-2-exploited-by"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:threat-instance:ai-exhaust-the-tls-library-s-memory|exploits_weakness|weakness:cwe-770",
+      "source": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "target": "weakness:cwe-770",
+      "relationship_type": "exploits_weakness",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-overflow-the-decompressor-to-run-code-1|exploits|weakness:cwe-787",
+      "source": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "target": "weakness:cwe-787",
+      "relationship_type": "exploits",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploits",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-1-exploits"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-overflow-the-decompressor-to-run-code-1|targets_element|component:example-compression-library",
+      "source": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "target": "component:example-compression-library",
+      "relationship_type": "targets_element",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-targets",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-1-targets"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-overflow-the-decompressor-to-run-code-1|instance_of|attack-pattern:capec-100",
+      "source": "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "target": "attack-pattern:capec-100",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-pattern",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-1-pattern"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:weakness:cwe-787|exploited_by|attack-pattern:capec-100",
+      "source": "weakness:cwe-787",
+      "target": "attack-pattern:capec-100",
+      "relationship_type": "exploited_by",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-1-exploited-by"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-overflow-the-decompressor-to-run-code-2|exploits|weakness:cwe-787",
+      "source": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "target": "weakness:cwe-787",
+      "relationship_type": "exploits",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-2-exploits",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-2-exploits"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-overflow-the-decompressor-to-run-code-2|targets_element|component:example-compression-library",
+      "source": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "target": "component:example-compression-library",
+      "relationship_type": "targets_element",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-2-targets",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-2-targets"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:attack-step:ai-overflow-the-decompressor-to-run-code-2|instance_of|attack-pattern:capec-100",
+      "source": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+      "target": "attack-pattern:capec-100",
+      "relationship_type": "instance_of",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-2-pattern",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-2-pattern"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     },
+     {
+      "id": "relationship:threat-instance:ai-overflow-the-decompressor-to-run-code|exploits_weakness|weakness:cwe-787",
+      "source": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "target": "weakness:cwe-787",
+      "relationship_type": "exploits_weakness",
+      "authored": false,
+      "assertions": [
+       {
+        "id": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+        "assertion_status": "proposed",
+        "confidence": "low",
+        "description": null,
+        "evidence": [],
+        "reviews": [],
+        "human_reviewed": false,
+        "effective_status": "proposed"
+       }
+      ],
+      "properties": {
+       "assertion_ids": [
+        "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787"
+       ],
+       "assertion_status": "proposed",
+       "confidence": "low",
+       "human_reviewed": false,
+       "effective_assertion_status": "proposed",
+       "effective_review_status": null
+      }
+     }
+    ],
+    "file": "local:one"
+   },
+   "attack_paths": {
+    "model_id": "local:one",
+    "revision": "r2",
+    "responses": [
+     {
+      "file": "local:one",
+      "goal": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "paths": [
+       {
+        "steps": [
+         "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+         "attack-step:ai-exhaust-the-tls-library-s-memory-2"
+        ],
+        "goal_step": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+        "authored_path": "attack-path:ai-exhaust-the-tls-library-s-memory",
+        "step_phases": {},
+        "review": {
+         "reviewed": false,
+         "assertion_status": "proposed",
+         "review_status": null
+        }
+       }
+      ]
+     },
+     {
+      "file": "local:one",
+      "goal": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "paths": [
+       {
+        "steps": [
+         "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+         "attack-step:ai-overflow-the-decompressor-to-run-code-2"
+        ],
+        "goal_step": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+        "authored_path": "attack-path:ai-overflow-the-decompressor-to-run-code",
+        "step_phases": {},
+        "review": {
+         "reviewed": false,
+         "assertion_status": "proposed",
+         "review_status": null
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "risk": {
+    "model_id": "local:one",
+    "revision": "r2",
+    "matrix": "annex-h-table-h8",
+    "count": 2,
+    "assessments": [
+     {
+      "id": null,
+      "threat": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "damage_scenario": null,
+      "threat_damage_scenario": "damage-scenario:ai-exhaust-the-tls-library-s-memory",
+      "threat_damage_scenarios": [
+       "damage-scenario:ai-exhaust-the-tls-library-s-memory"
+      ],
+      "path_reviewed": false,
+      "for_stakeholder": null,
+      "feasibility": null,
+      "impact": {
+       "safety": null,
+       "financial": null,
+       "operational": null,
+       "privacy": null
+      },
+      "mitigation_status": null,
+      "derived_risk": {
+       "safety": null,
+       "financial": null,
+       "operational": null,
+       "privacy": null
+      },
+      "recorded": {
+       "feasibility": null,
+       "risk": null
+      },
+      "paths": [
+       {
+        "id": "attack-path:ai-exhaust-the-tls-library-s-memory",
+        "feasibility": null,
+        "rating_source": "AttackPath.attack_feasibility",
+        "used_for_ratings": true,
+        "route_ids": [
+         "route:cc17e46a85a1d3d1e991fa960c6db6f939a21cb4bbb9aa476957064478cadae9"
+        ],
+        "alternatives": [
+         [
+          "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+          "attack-step:ai-exhaust-the-tls-library-s-memory-2"
+         ]
+        ],
+        "derived_risk": {
+         "safety": null,
+         "financial": null,
+         "operational": null,
+         "privacy": null
+        },
+        "review_records": {
+         "assertions": [
+          {
+           "id": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+           "assertion_status": "proposed",
+           "asserted_by": "party:ai-qwen3-5-9b",
+           "asserted_at": "2026-11-28T09:00:00Z"
+          }
+         ],
+         "reviews": []
+        },
+        "problems": [
+         "feasibility_missing"
+        ]
+       }
+      ],
+      "routes": [
+       {
+        "id": "route:cc17e46a85a1d3d1e991fa960c6db6f939a21cb4bbb9aa476957064478cadae9",
+        "steps": [
+         "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+         "attack-step:ai-exhaust-the-tls-library-s-memory-2"
+        ],
+        "goal_step": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+        "authored_path": "attack-path:ai-exhaust-the-tls-library-s-memory",
+        "rating_paths": [
+         "attack-path:ai-exhaust-the-tls-library-s-memory"
+        ],
+        "feasibility": null,
+        "problems": [
+         "feasibility_missing"
+        ],
+        "derived_risk": {
+         "safety": null,
+         "financial": null,
+         "operational": null,
+         "privacy": null
+        }
+       }
+      ],
+      "complete": false,
+      "problems": [
+       "damage_scenario_missing",
+       "impact_missing:safety",
+       "impact_missing:financial",
+       "impact_missing:operational",
+       "impact_missing:privacy",
+       "mitigation_status_missing",
+       "route:cc17e46a85a1d3d1e991fa960c6db6f939a21cb4bbb9aa476957064478cadae9:feasibility_missing",
+       "attack-path:ai-exhaust-the-tls-library-s-memory:feasibility_missing"
+      ]
+     },
+     {
+      "id": null,
+      "threat": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "damage_scenario": null,
+      "threat_damage_scenario": "damage-scenario:ai-overflow-the-decompressor-to-run-code",
+      "threat_damage_scenarios": [
+       "damage-scenario:ai-overflow-the-decompressor-to-run-code"
+      ],
+      "path_reviewed": false,
+      "for_stakeholder": null,
+      "feasibility": null,
+      "impact": {
+       "safety": null,
+       "financial": null,
+       "operational": null,
+       "privacy": null
+      },
+      "mitigation_status": null,
+      "derived_risk": {
+       "safety": null,
+       "financial": null,
+       "operational": null,
+       "privacy": null
+      },
+      "recorded": {
+       "feasibility": null,
+       "risk": null
+      },
+      "paths": [
+       {
+        "id": "attack-path:ai-overflow-the-decompressor-to-run-code",
+        "feasibility": null,
+        "rating_source": "AttackPath.attack_feasibility",
+        "used_for_ratings": true,
+        "route_ids": [
+         "route:2a202a8c2b10c5e7e2c9fcb5a611921607a788015971046325bcf037ff88c4a8"
+        ],
+        "alternatives": [
+         [
+          "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+          "attack-step:ai-overflow-the-decompressor-to-run-code-2"
+         ]
+        ],
+        "derived_risk": {
+         "safety": null,
+         "financial": null,
+         "operational": null,
+         "privacy": null
+        },
+        "review_records": {
+         "assertions": [
+          {
+           "id": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+           "assertion_status": "proposed",
+           "asserted_by": "party:ai-qwen3-5-9b",
+           "asserted_at": "2026-11-28T09:00:00Z"
+          }
+         ],
+         "reviews": []
+        },
+        "problems": [
+         "feasibility_missing"
+        ]
+       }
+      ],
+      "routes": [
+       {
+        "id": "route:2a202a8c2b10c5e7e2c9fcb5a611921607a788015971046325bcf037ff88c4a8",
+        "steps": [
+         "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+         "attack-step:ai-overflow-the-decompressor-to-run-code-2"
+        ],
+        "goal_step": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+        "authored_path": "attack-path:ai-overflow-the-decompressor-to-run-code",
+        "rating_paths": [
+         "attack-path:ai-overflow-the-decompressor-to-run-code"
+        ],
+        "feasibility": null,
+        "problems": [
+         "feasibility_missing"
+        ],
+        "derived_risk": {
+         "safety": null,
+         "financial": null,
+         "operational": null,
+         "privacy": null
+        }
+       }
+      ],
+      "complete": false,
+      "problems": [
+       "damage_scenario_missing",
+       "impact_missing:safety",
+       "impact_missing:financial",
+       "impact_missing:operational",
+       "impact_missing:privacy",
+       "mitigation_status_missing",
+       "route:2a202a8c2b10c5e7e2c9fcb5a611921607a788015971046325bcf037ff88c4a8:feasibility_missing",
+       "attack-path:ai-overflow-the-decompressor-to-run-code:feasibility_missing"
+      ]
+     }
+    ]
+   },
+   "review_targets": {
+    "model_id": "local:one",
+    "revision": "r2",
+    "routes": [
+     {
+      "threat_id": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "route": {
+       "id": "route:cc17e46a85a1d3d1e991fa960c6db6f939a21cb4bbb9aa476957064478cadae9",
+       "steps": [
+        "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+        "attack-step:ai-exhaust-the-tls-library-s-memory-2"
+       ],
+       "goal_step": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+       "authored_path": "attack-path:ai-exhaust-the-tls-library-s-memory",
+       "rating_paths": [
+        "attack-path:ai-exhaust-the-tls-library-s-memory"
+       ],
+       "feasibility": null,
+       "problems": [
+        "feasibility_missing"
+       ]
+      },
+      "effective": true,
+      "assertion_ids": [
+       "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+       "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770"
+      ]
+     },
+     {
+      "threat_id": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "route": {
+       "id": "route:2a202a8c2b10c5e7e2c9fcb5a611921607a788015971046325bcf037ff88c4a8",
+       "steps": [
+        "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+        "attack-step:ai-overflow-the-decompressor-to-run-code-2"
+       ],
+       "goal_step": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+       "authored_path": "attack-path:ai-overflow-the-decompressor-to-run-code",
+       "rating_paths": [
+        "attack-path:ai-overflow-the-decompressor-to-run-code"
+       ],
+       "feasibility": null,
+       "problems": [
+        "feasibility_missing"
+       ]
+      },
+      "effective": true,
+      "assertion_ids": [
+       "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+       "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787"
+      ]
+     }
+    ],
+    "threats": [
+     {
+      "threat_id": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+      "route_id": null
+     },
+     {
+      "threat_id": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+      "route_id": null
+     }
+    ]
+   },
+   "model": {
+    "id": "local:one",
+    "file": "local:one",
+    "title": "example.org/team/service",
+    "description": "A synthetic container image for the AI proposals contract.",
+    "kind": "local",
+    "kind_label": "Editable local model",
+    "counts": {
+     "assets": 0,
+     "components": 2,
+     "damage_scenarios": 2,
+     "threats": 2,
+     "attack_paths": 2,
+     "mitigations": 0,
+     "risk_scores": 0,
+     "requirements": 0
+    },
+    "reviewed_threats": 0
+   }
+  }
+ },
+ "contexts": [
+  {
+   "model_id": "local:one",
+   "revision": "r2",
+   "reviewer_id": "party:reviewer",
+   "route": {
+    "id": "route:cc17e46a85a1d3d1e991fa960c6db6f939a21cb4bbb9aa476957064478cadae9",
+    "steps": [
+     "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+     "attack-step:ai-exhaust-the-tls-library-s-memory-2"
+    ],
+    "goal_step": "attack-step:ai-exhaust-the-tls-library-s-memory-2",
+    "authored_path": "attack-path:ai-exhaust-the-tls-library-s-memory",
+    "rating_paths": [
+     "attack-path:ai-exhaust-the-tls-library-s-memory"
+    ],
+    "feasibility": null,
+    "problems": [
+     "feasibility_missing"
+    ]
+   },
+   "threat": {
+    "id": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+    "name": "Denial of service through the TLS library",
+    "description": "AI-proposed threat (qwen3.5:9b), not reviewed.",
+    "realizes_damage": "damage-scenario:ai-exhaust-the-tls-library-s-memory",
+    "source_method": "ai:qwen3.5:9b (proposal, unreviewed)"
+   },
+   "attack_paths": [
+    {
+     "id": "attack-path:ai-exhaust-the-tls-library-s-memory",
+     "name": "Exhaust the TLS library's memory",
+     "description": "AI-proposed path (qwen3.5:9b); its realizing edge is a proposed Assertion, not reviewed.",
+     "steps": [
+      "attack-step:ai-exhaust-the-tls-library-s-memory-1",
+      "attack-step:ai-exhaust-the-tls-library-s-memory-2"
+     ],
+     "realizes_threat": "threat-instance:ai-exhaust-the-tls-library-s-memory"
+    }
+   ],
+   "assertions": [
+    {
+     "id": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+     "subject": "attack-path:ai-exhaust-the-tls-library-s-memory",
+     "predicate": "realizes_threat",
+     "object": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+     "confidence": "low",
+     "assertion_status": "proposed",
+     "asserted_by": "party:ai-qwen3-5-9b",
+     "asserted_at": "2026-11-28T09:00:00Z",
+     "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+    },
+    {
+     "id": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+     "subject": "threat-instance:ai-exhaust-the-tls-library-s-memory",
+     "predicate": "exploits_weakness",
+     "object": "weakness:cwe-770",
+     "confidence": "low",
+     "assertion_status": "proposed",
+     "asserted_by": "party:ai-qwen3-5-9b",
+     "asserted_at": "2026-11-28T09:00:00Z",
+     "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+    }
+   ],
+   "reviews": [],
+   "history": [],
+   "review_states": [
+    {
+     "id": "assertion:ai-exhaust-the-tls-library-s-memory-realizes",
+     "assertion_status": "proposed",
+     "status": "proposed",
+     "reviewed": false,
+     "review_ids": [],
+     "human_review_ids": []
+    },
+    {
+     "id": "assertion:ai-exhaust-the-tls-library-s-memory-exploits-cwe-770",
+     "assertion_status": "proposed",
+     "status": "proposed",
+     "reviewed": false,
+     "review_ids": [],
+     "human_review_ids": []
+    }
+   ],
+   "risk_scores": [],
+   "risk_score_creation": {
+    "damage_scenarios": [
+     {
+      "id": "damage-scenario:ai-exhaust-the-tls-library-s-memory",
+      "name": "The service stops answering its clients",
+      "description": "AI-proposed damage (qwen3.5:9b), not reviewed."
+     }
+    ],
+    "stakeholders": [],
+    "stakeholder_optional": true,
+    "problems": []
+   },
+   "permitted_actions": {
+    "create_risk_score": true,
+    "submit_review": true,
+    "save_feasibility": true,
+    "save_impacts": false,
+    "correct_own_review": false,
+    "accept_proposal": false
+   },
+   "problems": []
+  },
+  {
+   "model_id": "local:one",
+   "revision": "r2",
+   "reviewer_id": "party:reviewer",
+   "route": {
+    "id": "route:2a202a8c2b10c5e7e2c9fcb5a611921607a788015971046325bcf037ff88c4a8",
+    "steps": [
+     "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+     "attack-step:ai-overflow-the-decompressor-to-run-code-2"
+    ],
+    "goal_step": "attack-step:ai-overflow-the-decompressor-to-run-code-2",
+    "authored_path": "attack-path:ai-overflow-the-decompressor-to-run-code",
+    "rating_paths": [
+     "attack-path:ai-overflow-the-decompressor-to-run-code"
+    ],
+    "feasibility": null,
+    "problems": [
+     "feasibility_missing"
+    ]
+   },
+   "threat": {
+    "id": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+    "name": "Code execution through the compression library",
+    "description": "AI-proposed threat (qwen3.5:9b), not reviewed.",
+    "realizes_damage": "damage-scenario:ai-overflow-the-decompressor-to-run-code",
+    "source_method": "ai:qwen3.5:9b (proposal, unreviewed)"
+   },
+   "attack_paths": [
+    {
+     "id": "attack-path:ai-overflow-the-decompressor-to-run-code",
+     "name": "Overflow the decompressor to run code",
+     "description": "AI-proposed path (qwen3.5:9b); its realizing edge is a proposed Assertion, not reviewed.",
+     "steps": [
+      "attack-step:ai-overflow-the-decompressor-to-run-code-1",
+      "attack-step:ai-overflow-the-decompressor-to-run-code-2"
+     ],
+     "realizes_threat": "threat-instance:ai-overflow-the-decompressor-to-run-code"
+    }
+   ],
+   "assertions": [
+    {
+     "id": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+     "subject": "attack-path:ai-overflow-the-decompressor-to-run-code",
+     "predicate": "realizes_threat",
+     "object": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+     "confidence": "low",
+     "assertion_status": "proposed",
+     "asserted_by": "party:ai-qwen3-5-9b",
+     "asserted_at": "2026-11-28T09:00:00Z",
+     "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+    },
+    {
+     "id": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+     "subject": "threat-instance:ai-overflow-the-decompressor-to-run-code",
+     "predicate": "exploits_weakness",
+     "object": "weakness:cwe-787",
+     "confidence": "low",
+     "assertion_status": "proposed",
+     "asserted_by": "party:ai-qwen3-5-9b",
+     "asserted_at": "2026-11-28T09:00:00Z",
+     "generated_by": "tmodel ai-paths (qwen3.5:9b, digest 56671c2ab938, prompt attack-paths/v2)"
+    }
+   ],
+   "reviews": [],
+   "history": [],
+   "review_states": [
+    {
+     "id": "assertion:ai-overflow-the-decompressor-to-run-code-realizes",
+     "assertion_status": "proposed",
+     "status": "proposed",
+     "reviewed": false,
+     "review_ids": [],
+     "human_review_ids": []
+    },
+    {
+     "id": "assertion:ai-overflow-the-decompressor-to-run-code-exploits-cwe-787",
+     "assertion_status": "proposed",
+     "status": "proposed",
+     "reviewed": false,
+     "review_ids": [],
+     "human_review_ids": []
+    }
+   ],
+   "risk_scores": [],
+   "risk_score_creation": {
+    "damage_scenarios": [
+     {
+      "id": "damage-scenario:ai-overflow-the-decompressor-to-run-code",
+      "name": "An attacker runs code inside the container",
+      "description": "AI-proposed damage (qwen3.5:9b), not reviewed."
+     }
+    ],
+    "stakeholders": [],
+    "stakeholder_optional": true,
+    "problems": []
+   },
+   "permitted_actions": {
+    "create_risk_score": true,
+    "submit_review": true,
+    "save_feasibility": true,
+    "save_impacts": false,
+    "correct_own_review": false,
+    "accept_proposal": false
+   },
+   "problems": []
+  }
+ ]
+}

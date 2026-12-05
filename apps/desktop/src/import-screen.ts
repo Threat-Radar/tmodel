@@ -21,6 +21,7 @@ import {
   type ImportResult,
 } from "./import-client";
 import importStyles from "./import-screen.css?inline";
+import { aiMockRequested, mockProposalImport } from "./ai-mock";
 import { mockImport } from "./import-mock";
 import type { ProjectSource } from "./project-workspace";
 import { html, type SafeHtml } from "./safe-html";
@@ -32,6 +33,7 @@ export interface ImportScreenOptions {
   createProject(name: string, modelText: string): Promise<boolean>;
   projects(): { available: boolean; reason: string };
   mock?: boolean;
+  aiMock?: boolean;
 }
 
 type FileKind = "sbom" | "scan";
@@ -92,7 +94,9 @@ export class ImportScreen {
     const intro = make("p", "import-intro", "Create a threat model from an SBOM and a vulnerability scan. The app reads the files in this window and sends their bytes to tmodel's local engine, which runs the same import as tmodel import-sbom. No folder path is sent or shown.");
     card.append(eyebrow, this.title, intro);
     // A development server's mock only: builds leave the notice out with the mock.
-    if (import.meta.env.DEV && options.mock) card.append(make("p", "import-mock", "Development mock: the import answers with the importer's recorded results for its alpine test files, whatever files you choose."));
+    if (import.meta.env.DEV && options.mock) card.append(make("p", "import-mock", options.aiMock
+      ? "Development mock: import uses the synthetic AI proposal example. Selected files stay in this window."
+      : "Development mock: the import answers with the importer's recorded results for its alpine test files, whatever files you choose."));
 
     const form = make("form", "import-form");
     form.noValidate = true;
@@ -514,11 +518,13 @@ export function createImportScreen(
   },
 ): ImportScreen {
   const mock = import.meta.env.DEV && parameters.get("projectSource") === "mock";
+  const aiMock = mock && aiMockRequested(parameters);
   return new ImportScreen({
     documentRoot,
-    client: new SbomImportClient(mock ? mockImport : undefined),
+    client: new SbomImportClient(aiMock ? mockProposalImport : mock ? mockImport : undefined),
     createProject: (name, text) => projects.createProject({ kind: "model-text", name, text }),
     projects: () => ({ available: projects.projectsAvailable(), reason: projects.unavailableReason() }),
     mock,
+    aiMock,
   });
 }

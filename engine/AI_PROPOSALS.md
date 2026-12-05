@@ -9,10 +9,11 @@ in [DL-0082](../design-log/0082-ai-attack-paths/README.md).
 ## Setup
 
 1. Install Ollama from https://ollama.com/download and open it.
-2. In Terminal: `ollama pull qwen3.5:9b` (6.55 GB; for a Mac with 16 GB or more).
-3. Start the engine with `tmodel serve --enable-ai`. The app's launcher does not pass
-   this switch yet (DL-0078's one switch). With `--projects` as well, the desktop host's
-   operations on a project's version are on too (below).
+2. Run `ollama pull qwen3.5:9b` in Terminal. Allow about 8 GB of disk space for
+   the model download. A Mac with 16 GB or more of memory is recommended.
+3. Open the packaged desktop app and use **Suggest Attack Paths** from a current
+   project version. The owned sidecar starts with `--projects --enable-import --enable-ai`.
+   To use the standalone engine instead, start it with `tmodel serve --enable-ai`.
 
 Only a model on this Mac is used. Ollama can also run "cloud" models on ollama.com
 through the same local server, so the engine refuses a model whose name has a `cloud`

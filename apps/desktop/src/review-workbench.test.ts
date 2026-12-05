@@ -4,6 +4,7 @@
 // version, and each failure keep the unsaved input.
 import { describe, expect, it, vi } from "vitest";
 import contract from "../../../engine/examples/human-review/contract.json";
+import impactOnly from "../../../engine/examples/human-review/first-risk-score-impact-only-contract.json";
 import revisions from "./fixtures/human-review-revisions.json";
 import sharedPath from "./fixtures/shared-attack-path.json";
 import type { AppView } from "./app-navigation";
@@ -867,5 +868,149 @@ describe("review controls stay out of read-only views", () => {
     expect(h.workbench.unsavedCount).toBe(1);
     h.workbench.handleClick(discard);
     expect(h.workbench.unsavedCount).toBe(0);
+  });
+});
+
+describe("first assessment for a threat without a route", () => {
+  function impactHarness(
+    loseReceipt = false,
+    refusal?: { status: number; response: object; advance?: boolean },
+  ) {
+    const backend = new MockProjectBackend();
+    const submitted: Record<string, unknown>[] = [];
+    const contexts: Record<string, unknown>[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (!path.startsWith("/reviews/")) return backend.fetch(input, init);
+      const payload = JSON.parse(String(init?.body));
+      const prior = payload.revision === "v001";
+      if (path === "/reviews/context") {
+        contexts.push(payload);
+        return Response.json(retag(prior ? impactOnly.context_before.response : impactOnly.context_after.response, ID, payload.revision));
+      }
+      if (path === "/reviews/refresh") {
+        return Response.json(retag(prior ? impactOnly.refresh_before.response : impactOnly.create.response, ID, payload.revision));
+      }
+      submitted.push(payload);
+      if (refusal) {
+        if (refusal.advance) backend.addVersionElsewhere(ID);
+        return Response.json(refusal.response, { status: refusal.status });
+      }
+      const revision = backend.addVersionElsewhere(ID);
+      if (loseReceipt && revision === "v002") throw new TypeError("Connection closed after commit");
+      const answer = revision === "v002" ? impactOnly.create.response : impactOnly.exact_id_update.response;
+      return Response.json(retag(answer, ID, revision));
+    };
+    return { ...harness({ backend, fetchImpl }), submitted, contexts };
+  }
+
+  function creationInput(h: Harness, field: string, value: string, category?: string) {
+    h.workbench.handleChange(target({ "data-review-field": field, "data-target": "threat:t",
+      ...(category ? { "data-category": category } : {}) }, { value }));
+  }
+
+  it("uses an explicit null route and stakeholder, saves partial impact and then updates the returned score ID", async () => {
+    const h = impactHarness();
+    await openForReview(h);
+    expect(h.route().innerHTML).toContain("Scenario impact only");
+    expect(h.contexts).toEqual([expect.objectContaining({ revision: "v001", threat_id: "threat:t", route_id: null })]);
+    expect(h.body()).toContain("Choose damage scenario");
+    expect(h.body()).toContain("No stakeholder");
+    expect(h.body()).not.toContain("Route feasibility");
+    expect(h.body()).not.toContain("Proposals and reviews");
+    expect(h.body()).not.toContain("party:agent");
+    creationInput(h, "damage", "damage:d");
+    creationInput(h, "stakeholder", "null");
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
+    await h.workbench.save();
+    expect(h.submitted).toHaveLength(0);
+    expect(h.alert().innerHTML).toContain("Rate at least one impact category.");
+    creationInput(h, "initial-impact", "severe", "safety");
+    expect(h.save().getAttribute("aria-disabled")).toBe("false");
+    await h.workbench.save();
+    await tick();
+    expect(h.submitted).toEqual([expect.objectContaining({ route_id: null, expected_revision: "v001",
+      create_risk_score: { damage_scenario_id: "damage:d", stakeholder_id: null, values: { safety: "severe" } } })]);
+    expect(h.submitted[0]).not.toHaveProperty("impacts");
+    expect(h.submitted[0]).not.toHaveProperty("feasibility");
+    expect(h.workbench.unsavedCount).toBe(0);
+    expect(h.body()).toContain("Not rated");
+    expect(h.status()).toContain("not calculated");
+    expect(h.body()).not.toContain("First impact assessment");
+    const scoreId = impactOnly.create.response.created_risk_score_id;
+    h.workbench.handleChange(target({ "data-review-field": "impact", "data-target": scoreId,
+      "data-category": "privacy" }, { value: "major" }));
+    await h.workbench.save();
+    await tick();
+    expect(h.submitted[1]).toMatchObject({ expected_revision: "v002", route_id: null,
+      impacts: [{ risk_score_id: scoreId, damage_scenario_id: "damage:d", stakeholder_id: null, values: { privacy: "major" } }] });
+    expect(h.submitted[1]).not.toHaveProperty("create_risk_score");
+    expect(h.controller.target()?.views.revision).toBe("v003");
+  });
+
+  it("keeps the exact failed creation inputs after the engine refuses final damage scope", async () => {
+    const h = impactHarness(false, impactOnly.blocked.final_candidate_scope);
+    await openForReview(h);
+    creationInput(h, "damage", "damage:d");
+    creationInput(h, "stakeholder", "null");
+    creationInput(h, "initial-impact", "severe", "safety");
+    await h.workbench.save();
+    expect(h.alert().innerHTML).toContain("The damage scenario must remain linked");
+    expect(h.workbench.unsavedCount).toBe(3);
+    expect(h.controller.target()?.version.id).toBe("v001");
+  });
+
+  it("keeps a stale first-assessment draft without converting it into an update", async () => {
+    const h = impactHarness(false, { status: 409, advance: true, response: {
+      error: { code: "revision_conflict", message: "A newer version exists.", current_revision: "v002" },
+    } });
+    await openForReview(h);
+    creationInput(h, "damage", "damage:d");
+    creationInput(h, "stakeholder", "null");
+    creationInput(h, "initial-impact", "severe", "safety");
+    await h.workbench.save();
+    expect(h.alert().innerHTML).toContain("no version was overwritten");
+    h.workbench.handleClick(target({ "data-review-action": "load-version", "data-version": "v002" }));
+    await tick();
+    expect(h.workbench.unsavedCount).toBe(3);
+    expect(h.body()).not.toContain("Use draft on this version");
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
+    await h.workbench.save();
+    expect(h.submitted).toHaveLength(1);
+    expect(h.submitted[0]).not.toHaveProperty("impacts");
+    await h.controller.viewVersion("v001");
+    await tick();
+    expect(h.body()).not.toContain('data-review-field="initial-impact"');
+    expect(h.workbench.unsavedCount).toBe(3);
+  });
+
+  it("keeps the creation outcome uncertain when the successor only matches ratings", async () => {
+    const h = impactHarness(true);
+    await openForReview(h);
+    creationInput(h, "damage", "damage:d");
+    creationInput(h, "stakeholder", "null");
+    creationInput(h, "initial-impact", "severe", "safety");
+    await h.workbench.save();
+    expect(h.recovery().text).toContain("could not confirm");
+    expect(h.workbench.unsavedCount).toBe(3);
+    h.backend.addVersionElsewhere(ID);
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    await tick();
+    await tick();
+    expect(h.recovery().text).toContain("could not confirm your assessment save from Version 2");
+    expect(h.workbench.unsavedCount).toBe(3);
+    expect(h.controller.target()?.version.id).toBe("v003");
+    h.workbench.handleClick(target({ "data-review-action": "reconcile-save" }));
+    await tick();
+    expect(h.controller.target()?.version.id).toBe("v002");
+    expect(h.recovery().hidden).toBe(false);
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
+    await h.workbench.save();
+    expect(h.submitted).toHaveLength(1);
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    expect(h.workbench.unsavedCount).toBe(3);
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    expect(h.workbench.unsavedCount).toBe(0);
+    expect(h.recovery().hidden).toBe(true);
   });
 });
