@@ -108,9 +108,12 @@ export class AiProposalController {
     if (!sameProposalSource(this.target, target)) {
       const previous = this.target;
       if (this.working === "generate" && previous && previous.projectId === target?.projectId) {
-        this.drafts.set(this.key(target), {
-          message: "The project version changed during generation. Generate proposals from the current version.",
-        });
+        const key = this.key(target);
+        if (!this.drafts.has(key)) {
+          this.drafts.set(key, {
+            message: "The project version changed during generation. Generate proposals from the current version.",
+          });
+        }
       }
       if ((this.working !== "refresh" && this.working !== "forget") || previous?.projectId !== target?.projectId) {
         this.requests.cancel();

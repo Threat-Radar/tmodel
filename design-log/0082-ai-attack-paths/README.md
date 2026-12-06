@@ -128,10 +128,12 @@ needs the team.
   models on ollama.com through the same local server (its documentation names them with a
   `:cloud` tag and marks a remote model with `remote_model` and `remote_host` in
   `/api/tags`; both fields are in the installed Ollama 0.33.2). The engine now refuses a
-  model whose name has a `cloud` tag (at start, so `serve --enable-ai` fails fast), whose
-  entry names a remote host or model, or which is under 1 MiB (a local entry with no
-  weights; this also catches a cloud model copied under a local name). `status()` answers
-  `model_not_local`, with setup steps for a local model, and `chat_json` checks again just
+  model whose name has a `cloud` tag, whose entry names a remote host or model, or
+  whose entry is under 1 MiB (a local entry with no weights). With an invalid AI
+  configuration such as a cloud model name, `serve --enable-ai` starts the core
+  engine with AI disabled and `/ai/status` explains what to correct (DL-0088).
+  An Ollama entry that fails the locality check gets `model_not_local` with setup
+  steps for a local model. `chat_json` checks again just
   before it sends a prompt. A test swaps the model for a cloud one between the status and
   the chat, and no prompt reaches the stand-in.
 - **Provenance.** Reproduced: a person with the id `party:ai-qwen3-5-9b` was credited with

@@ -308,6 +308,25 @@ describe("AI generation", () => {
     expect(vi.mocked(transport.generate).mock.calls[0][1].aborted).toBe(true);
   });
 
+  it("preserves the destination draft when switching versions during generation", async () => {
+    const { controller, transport } = setup();
+    await openReady(controller);
+    await controller.generate();
+    const destinationDraft = controller.state.draft;
+    expect(destinationDraft?.paths).toHaveLength(2);
+
+    controller.setTarget({ ...sourceTarget, revision: "v002", versionLabel: "Version 2" });
+    await openReady(controller);
+    vi.mocked(transport.generate).mockImplementationOnce(() => new Promise(() => {}));
+    const generation = controller.generate();
+
+    controller.setTarget(sourceTarget);
+    await generation;
+    expect(vi.mocked(transport.generate).mock.calls[1][1].aborted).toBe(true);
+    controller.openPanel();
+    expect(controller.state.draft).toBe(destinationDraft);
+  });
+
   it("times out, signals cancellation, and supports retry", async () => {
     const { controller, transport } = setup();
     await openReady(controller);
