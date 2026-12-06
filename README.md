@@ -2,9 +2,11 @@
 
 tmodel is a desktop app for **threat modeling**: working out how an attacker
 could harm a product, how bad that would be, and what stops it. Give it a
-product's software bill of materials (SBOM), and it builds a starter threat
-model with attack paths you can follow, review and score. Everything runs on
-your own computer.
+product's software bill of materials (SBOM) and a vulnerability scan, and it
+builds a starter threat model of the product's parts and their known
+vulnerabilities. A local AI model can then draft attack paths from those
+vulnerabilities for you to follow, review and score. Everything runs on your
+own computer.
 
 **Download:** [tmodel for macOS (Apple Silicon)](https://github.com/Threat-Radar/tmodel/releases/download/latest-main/tmodel_macos_aarch64.dmg) ·
 [latest test build](https://github.com/Threat-Radar/tmodel/releases/tag/latest-main) ·
@@ -46,19 +48,36 @@ the words tmodel uses and fixes for common problems.
    product's SBOM: [Syft](https://github.com/anchore/syft)'s CycloneDX JSON, the
    list of software parts in a container image. If you have one, add a
    [Grype](https://github.com/anchore/grype) vulnerability scan of the same image.
+   The AI in step 4 drafts attack paths from the vulnerabilities the scan finds,
+   so it needs one.
 2. **Create the project.** Check the import report, name the project, choose
-   **Create project** and pick a folder for it. It opens at Version 1.
-3. **Read the report.** **Model Report** sums up the product, its threats and
-   their risk.
-4. **Follow the attack paths.** **Attack Paths** draws each way in, step by step:
-   from the attacker's first move to the damage, with the mitigations that stop it.
-5. **Ask the AI for more (optional).** Choose **Suggest Attack Paths**, then
-   **Generate Proposals**. Preview the drafts and choose **Save New Version** to
-   keep them. See [AI suggestions](#ai-suggestions) for the one-time setup.
-6. **Review and decide.** In **Review & Edit**, accept or reject each path and
-   rate its impact and feasibility. **Save New Version** keeps your decisions.
-7. **Check the risk.** **Risk Score** shows the risk calculated from those
-   ratings, using the ISO/SAE 21434 method.
+   **Create project** and pick an empty folder for it. A folder that already
+   has files in it is refused. The project opens at Version 1.
+3. **Read the report.** **Model Report** shows what the import found: the
+   product, its software parts and, if you added a scan, their known
+   vulnerabilities. An imported model has no threats or attack paths yet, so
+   **Attack Paths** and **Risk Score** start out empty.
+4. **Draft attack paths with AI.** Choose **Suggest Attack Paths**, then
+   **Generate Proposals**. The AI drafts from the scan's vulnerabilities, so an
+   import without a scan gives it nothing to draft from. Preview the drafts and
+   choose **Save New Version** to keep them. They count only after a person
+   accepts them in **Review & Edit**. See [AI suggestions](#ai-suggestions) for
+   the one-time setup.
+5. **Follow the attack paths.** **Attack Paths** draws each one step by step,
+   from the attacker's first move to the damage.
+6. **Review and rate.** In **Review & Edit**, accept or reject each path, giving
+   a rationale, and rate how feasible each route is. Then rate the impact: choose
+   a damage scenario and a stakeholder (or **No stakeholder**) and rate how bad
+   the damage would be for safety, financial, operational and privacy.
+   **Save New Version** keeps your decisions.
+7. **Check the risk.** **Risk Score** gives a risk from 1 (lowest) to 5
+   (highest) for each of those four kinds of damage. It looks up the feasibility
+   and impact ratings in the example risk table of ISO/SAE 21434 (Annex H); the
+   standard offers that table as an example and doesn't require it. When a threat
+   has more than one route, the most feasible one counts. Vulnerability scores
+   (CVSS) and mitigation status don't change the number, and anything left
+   unrated stays unresolved: tmodel never fills in a rating for you. The details
+   are in [`engine/RISK.md`](engine/RISK.md).
 
 Just looking around? Choose **Get started** on the home screen to open the
 built-in example models, or try them in the
@@ -74,7 +93,7 @@ folder.
 | **Attack paths** | One drawing per attack, from the first step to the damage, with its mitigations |
 | **Explore graph** | Every object and link in the model, mostly for people who build models |
 | **Library** | Reference catalogs: CWE weaknesses, CAPEC attack patterns, security requirements and SDL practices |
-| **Risk Score** | In a project: the calculated risk of the version on screen |
+| **Risk Score** | In a project: the risk of the version on screen, from 1 to 5 for each kind of damage |
 | **Review & Edit** | In a project: your decisions and ratings, saved as a new version |
 | **Version history** | In a project: every saved version, with its description, risk summary and date |
 | **Help** | How-tos, a glossary, troubleshooting and the tour |
@@ -91,6 +110,8 @@ A few things that are good to know:
 ### AI suggestions
 
 The macOS app can ask a local AI model to draft attack paths for a project.
+It's how an imported product gets its first ones, drafted from the
+vulnerabilities its scan found.
 
 1. Install and open [Ollama for macOS](https://ollama.com/download). Ollama
    needs [macOS 14 or newer](https://docs.ollama.com/macos).

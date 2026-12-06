@@ -19,13 +19,13 @@ README still described the views as read-only and gave a broken first-launch ste
 
 | file | what it does |
 |---|---|
-| `apps/desktop/src/guided-tour.ts` | The tour itself: one bubble at a time, with an arrow pointing at its element, Back, Next (Done on the last step) and an end button. The rest of the window is dimmed, clicks outside the bubble do nothing, focus stays in the bubble and Escape ends the tour. `placeBubble` picks the side; `TourOffer` is the first-run card that asks whether the user wants the tour and remembers the answer (local storage key `tmodel.tour.offer`). |
-| `apps/desktop/src/help.ts` | The steps. They fit where the tour starts: on the home screen (the three ways in, then **Get started**, which opens the examples and carries on there), in the example workspace (model picker, engine status, open buttons, each tab) or in an open project (project name, versions, each page and **Suggest Attack Paths**). Every route ends on Help. `installHelp` wires the Help page's button and shows the offer once. |
+| `apps/desktop/src/guided-tour.ts` | The tour itself: one bubble at a time, with an arrow pointing at its element, Back, Next (Done on the last step) and an end button. The rest of the window is dimmed, clicks outside the bubble do nothing, focus stays in the bubble, and Escape or the browser's Back or Forward ends the tour. A tour can come in parts on different screens, each with its own count and Back. When it ends, focus goes back to the control that started it, else to the first fallback that takes it, never to the page itself. `placeBubble` picks the side; `TourOffer` is the first-run card that asks whether the user wants the tour, remembers the answer (local storage key `tmodel.tour.offer`) and steps aside while a screen the tour doesn't cover shows. |
+| `apps/desktop/src/help.ts` | The steps. They fit where the tour starts: on the home screen (the three ways in, then **Get started**, which opens the examples; the tour carries on there as a second part), in the example workspace (model picker, engine status, open buttons, each tab) or in an open project (project name, versions, each page and **Suggest Attack Paths**). Every route ends on Help. The tour opens pages without adding history entries, and doesn't start while another screen, such as Import New Product, is on view. `installHelp` wires the Help page's button and shows the offer once. |
 | `apps/desktop/src/help.css` | The Help page, the bubbles, the arrow, the dimmed spotlight and the offer card, all from `theme.css` tokens, so light and dark mode both work. Motion only when the system allows it. |
 | `apps/desktop/index.html` | A **Help** tab in the main menu and its page: what tmodel does, a seven-step walkthrough from import to risk score, what each page shows, AI setup, a glossary and troubleshooting. The page names the browser preview's limits when it runs there. |
-| `apps/desktop/src/main.ts`, `app-navigation.ts` | `help` as an app view, so `#help` links work, and the tour and offer installed at start-up. |
+| `apps/desktop/src/main.ts`, `app-navigation.ts` | `help` as an app view, so `#help` links work, and the tour and offer installed at start-up, told which screen is the import's. `AppNavigation.withoutHistory` lets the tour change pages without adding history entries. |
 | `apps/desktop/src/project-view.ts`, `project-controller.ts` | **Help** in a project's side menu, and the project menu following the app to Help (so the Risk Score panel hides). Each project menu button carries `data-project-page`, which the tour uses to find it. |
-| `apps/desktop/src/help.test.ts` and updated tests | 17 new tests (placement, the tour's steps, skipping, focus, Escape, the offer, the steps for each place) plus checks for the new tab, the project menu and the Help page's markup. |
+| `apps/desktop/src/help.test.ts` and updated tests | 25 new tests (placement, the tour's parts and steps, skipping, focus, Escape, Back and Forward, the offer, the steps for each place, the Help page's wiring beside an import screen) plus checks for the new tab, the project menu, the Help page's markup and page changes without history. |
 | `docs/app/` | The browser preview rebuilt with `render_app.py`; only the app bundle changed. |
 | `README.md` | Reorganized for two readers: **Use the app** (the tour, the seven steps, the pages, AI setup) first, then **Try it in five minutes**, then **Take over the project** (how the pieces fit, where things live, setup, checks, how the team works, known limits, open work), with the model reference after. Stale lines fixed: the views are no longer read-only, the packaged app bundles the library, and the first-launch steps are complete. |
 
@@ -65,16 +65,100 @@ Limits:
   label changes, they need the same change.
 - Checked in Chrome only (headless, through the development server with the mock
   project backend, and through the rebuilt browser preview). Not yet checked in the
-  packaged app's WebKit view.
+  packaged app's WebKit view. The WebKit focus fix below is covered by tests that
+  copy WebKit's behavior (a click leaves focus on a container around the button,
+  or on the page), not by a run in the packaged app.
+- Two small things outside @kriishnaa-18's five findings are left as they are,
+  since she asked to keep the second round to them: answering the first-run offer
+  with **No thanks** can leave keyboard focus on the page, and starting the tour
+  from Help doesn't count as answering the offer, so the offer can still ask
+  afterwards.
+
+## Second round: @kriishnaa-18's review
+
+@kriishnaa-18 reviewed 58e2233 and requested changes, with five findings, and asked
+that the fixes stay scoped to them. Each finding, its cause and what changed:
+
+1. **The first-run offer sat on top of Import New Product (P2).** The offer card
+   stayed up when the import screen opened, and **Take the tour** from there
+   started the example workspace's tour although the workspace was hidden: a step
+   opened a tab through the address bar, the home screen took the new address as a
+   link and opened the workspace behind the import. Now the tour starts only while
+   the home screen or the workspace is the screen on view, the offer steps aside
+   while another screen (the import) shows and comes back when the user returns,
+   and each part of the tour checks that its screen is on view before any step
+   opens a page.
+2. **The browser's Back changed the page under the tour (P2).** Each step that
+   opened a tab added a history entry, so Back went to the previous tab while the
+   bubble stayed put. Now the tour's page changes replace the current history entry
+   instead of adding one (`AppNavigation.withoutHistory` uses
+   `history.replaceState`, which fires no `hashchange`), and Back or Forward during
+   the tour ends it. It ends on `hashchange`, the event the app itself changes pages
+   on, so by then the page the user went to is on screen and takes the focus;
+   `popstate` comes before the app has switched. Ending was chosen over keeping the
+   tour in step with the page: not every page Back can reach has a step (the
+   Library's catalogs share one), and the user can take the tour again from Help.
+3. **Back stopped working after the home screen opened the examples (P3).**
+   **Get started** removes the home screen for good, so there was nothing to go
+   back to. Of the two remedies offered, the tour now comes in two parts: the home
+   screen (four steps), then the examples (eight steps), each with its own count
+   ("Home screen · 1 of 4", then "Examples · 1 of 8") and with Back inside the
+   part. Making the move reversible would mean bringing back a screen the app
+   removes for good. The last home-screen step now says that the home screen closes
+   and the tour carries on with the examples.
+4. **Escape didn't give focus back in WebKit (P3).** WebKit, which the packaged app
+   uses, doesn't focus a button when it is clicked, so the tour remembered whatever
+   held focus instead (the workspace around the button, or the page itself) and
+   gave focus back to that. Now the Help page's button passes itself as
+   the place focus returns to, the page itself never counts, and when that place is
+   gone or hidden the tour tries the selected tab, the project page, the home screen
+   and the workspace in turn, checking that focus really moved.
+5. **Help and the README were wrong or silent on three points (P3).** Both now say
+   that a new project needs an empty folder (a folder with files is refused, and an
+   existing project is opened with **Open Existing Project** on the home screen or
+   **Open Project** in the workspace); that an imported model lists the product's
+   parts and known vulnerabilities but has no threats or attack paths yet, so
+   **Attack Paths** and **Risk Score** start empty until **Suggest Attack Paths**
+   drafts some, which it does from the vulnerabilities the import's scan found
+   (without a scan there is nothing to draft from); and that risk is a number from 1
+   to 5 for each of safety, financial, operational and privacy, looked up from the
+   recorded feasibility and impact ratings in the example table of ISO/SAE 21434
+   Annex H, which the standard offers as an example and doesn't require. The most
+   feasible route counts, vulnerability scores (CVSS) and mitigation status don't
+   change the number, and a missing rating stays unresolved. The walkthrough now
+   drafts paths with AI before following and reviewing them, since an imported model
+   has none until then, and the tour's step text says the same. Sources:
+   `engine/RISK.md`, `engine/engine/model_workspace.py` (the folder rule),
+   `engine/engine/import_sbom.py` (what an import produces) and
+   `engine/engine/ai_paths.py` (what the AI drafts from).
+
+Nothing outside these five findings changed. Each fix has a test that fails when
+that fix alone is undone; this was checked by undoing the twelve pieces one at a
+time in a scratch copy.
+
+A second agent then checked this round, given the code but not these
+conclusions. That is an AI check, not a human review. It confirmed the five
+fixes in the app's real code paths and found three gaps inside them, fixed
+before this round went up: the new text promised AI drafts for any imported
+model, but drafting needs the vulnerabilities a scan brings (`ai_paths.py`
+refuses with `nothing_to_draft` otherwise); one new sentence said drafts stop
+being proposals once a person accepts them, while the app keeps a proposal
+proposed until the sponsor accepts it, so the page's existing wording ("They
+count only after a person accepts them in Review & Edit") is used instead; and
+after Back, focus went to the page being left, because the tour ended on
+`popstate`.
 
 ## Human review status
 
-@Clovier asked for this work. Nothing in it has been accepted yet: the help text,
-the tour's steps and the README restructure are proposals for review in the pull
-request. No `DEC-*` is touched. The Help page and the README keep the project's
-rule that AI drafts are proposals until a person accepts them.
+@Clovier asked for this work. @kriishnaa-18 reviewed the first round and requested
+changes; the second round above answers them. Nothing in it has been accepted yet:
+the help text, the tour's steps and the README restructure are proposals for review
+in the pull request. No `DEC-*` is touched. The Help page and the README keep the
+project's rule that AI drafts are proposals until a person accepts them.
 
 ## Validation
+
+First round:
 
 - `npm run typecheck`: no errors. `npm run build`: passes.
 - `npm test`: 1,027 tests. In the last full run 1,026 passed. The one failure is
@@ -89,3 +173,31 @@ rule that AI drafts are proposals until a person accepts them.
   Help; Escape and the end button end it; Done gives focus back; Back is off where
   there is nothing to go back to; Risk Score then Help hides the risk panel. At
   720 by 560 every bubble stays inside the window.
+
+Second round, after @kriishnaa-18's review:
+
+- `npm run typecheck`: no errors. `npm run build`: passes. `npm test`: 1,036
+  tests, 1,034 passed. The two failures are the ones above: the contrast test
+  (the machine's appearance is still dark) and the popover focus test, which
+  passed in three runs on its own.
+- A trial merge with current `main` (7a6d05d) is clean. On it: no type errors,
+  the build passes, and `npm test` gives 1,046 tests, 1,045 passed, the one
+  failure being the contrast test. Its browser preview bundle is byte for byte
+  the one in `docs/app/`, since `main`'s new code is desktop-only.
+- Each fix's test fails when that fix alone is undone: twelve pieces, one at a
+  time, in a scratch copy.
+- `render_app.py --check`, `check_links.py`, `check_identities.py`,
+  `bin/validate-archdoc` and the publishing tests (40): pass.
+- In headless Chrome at 1280 by 800, through the development server with the
+  mock project backend: the offer hides when Import New Product opens and comes
+  back on its Back. From the home screen the tour runs "Home screen · 1 of 4" to
+  "4 of 4", then "Examples · 1 of 8" to "8 of 8", with Back off at the start of
+  each part and working inside it. The tour adds no history entries, and Back
+  during the tour ends it with focus on the tab of the page Back reached, at the
+  first step too. After a click from a script, which like a click in WebKit
+  doesn't focus the button, Escape gives focus back to the Help page's button,
+  or to the selected tab once the tour has moved on. The 9-step project tour
+  still ends on Help. In the rebuilt browser preview the tour runs its 6 steps,
+  and Back during it ends it the same way.
+- Not checked: the packaged app's WebKit view, and the engine's tests, since no
+  engine file changed.

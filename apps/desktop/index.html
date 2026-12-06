@@ -514,13 +514,13 @@
               <h3 id="help-steps-heading">Model your own product, step by step</h3>
               <p class="help-card-intro">Just looking around? Choose <b>Get started</b> on the home screen to open the built-in example models, pick one from <b>Model</b> at the top and try each tab. Coming back to your work? Choose <b>Open Existing Project</b> and pick the project's folder.</p>
               <ol class="help-steps">
-                <li><strong>Import it.</strong> On the home screen, choose <b>Import New Product</b>. Pick your product's SBOM (Syft's CycloneDX JSON, the list of software parts in a container image). Add a Grype vulnerability scan of the same image if you have one.</li>
-                <li><strong>Create the project.</strong> Check the import report, name the project, choose <b>Create project</b> and pick a folder for it. It opens at Version 1.</li>
-                <li><strong>Read the report.</strong> <b>Model Report</b> sums up the product, its threats and their risk.</li>
-                <li><strong>Follow the attack paths.</strong> <b>Attack Paths</b> draws each way in, step by step.</li>
-                <li><strong>Ask the AI for more (optional).</strong> Choose <b>Suggest Attack Paths</b>, then <b>Generate Proposals</b>. Preview the drafts and choose <b>Save New Version</b> to keep them.</li>
-                <li><strong>Review and decide.</strong> In <b>Review &amp; Edit</b>, accept or reject each path and rate its impact and feasibility. <b>Save New Version</b> keeps your decisions.</li>
-                <li><strong>Check the risk.</strong> <b>Risk Score</b> shows the risk calculated from those ratings.</li>
+                <li><strong>Import it.</strong> On the home screen, choose <b>Import New Product</b>. Pick your product's SBOM (Syft's CycloneDX JSON, the list of software parts in a container image). Add a Grype vulnerability scan of the same image if you have one. The AI in step 4 drafts attack paths from the vulnerabilities the scan finds, so it needs one.</li>
+                <li><strong>Create the project.</strong> Check the import report, name the project, choose <b>Create project</b> and pick an empty folder for it. A folder that already has files in it is refused. The project opens at Version 1.</li>
+                <li><strong>Read the report.</strong> <b>Model Report</b> shows what the import found: the product, its software parts and, if you added a scan, their known vulnerabilities. An imported model has no threats or attack paths yet, so <b>Attack Paths</b> and <b>Risk Score</b> start out empty.</li>
+                <li><strong>Draft attack paths with AI.</strong> Choose <b>Suggest Attack Paths</b>, then <b>Generate Proposals</b>. The AI drafts from the scan's vulnerabilities, so an import without a scan gives it nothing to draft from. Preview the drafts and choose <b>Save New Version</b> to keep them. They count only after a person accepts them in <b>Review &amp; Edit</b>.</li>
+                <li><strong>Follow the attack paths.</strong> <b>Attack Paths</b> draws each one step by step, from the attacker's first move to the damage.</li>
+                <li><strong>Review and rate.</strong> In <b>Review &amp; Edit</b>, accept or reject each path, giving a rationale, and rate how feasible each route is. Then rate the impact: choose a damage scenario and a stakeholder (or <b>No stakeholder</b>) and rate how bad the damage would be for safety, financial, operational and privacy. <b>Save New Version</b> keeps your decisions.</li>
+                <li><strong>Check the risk.</strong> <b>Risk Score</b> gives a risk from 1 (lowest) to 5 (highest) for each of those four kinds of damage. It looks up the feasibility and impact ratings in the example risk table of ISO/SAE 21434 (Annex H). When a threat has more than one route, the most feasible one counts. Anything left unrated stays unresolved: tmodel never fills in a rating for you.</li>
               </ol>
             </section>
 
@@ -531,7 +531,7 @@
                 <dt>Attack paths</dt><dd>One drawing per attack, from the first step to the damage, with its mitigations.</dd>
                 <dt>Explore graph</dt><dd>Every object and link in the model, mostly for people who build models.</dd>
                 <dt>Library</dt><dd>Reference catalogs: CWE weaknesses, CAPEC attack patterns, security requirements and SDL practices.</dd>
-                <dt>Risk Score</dt><dd>In a project: the calculated risk of the version on screen.</dd>
+                <dt>Risk Score</dt><dd>In a project: the risk of the version on screen, from 1 to 5 for each kind of damage.</dd>
                 <dt>Review &amp; Edit</dt><dd>In a project: your decisions and ratings, saved as a new version.</dd>
                 <dt>Version history</dt><dd>In a project: every saved version, with its description, risk summary and date.</dd>
               </dl>
@@ -539,7 +539,7 @@
 
             <section class="help-card" aria-labelledby="help-ai-heading">
               <h3 id="help-ai-heading">AI suggestions</h3>
-              <p>The macOS app can ask an AI model on your own Mac to draft attack paths. Nothing is sent to the internet.</p>
+              <p>The macOS app can ask an AI model on your own Mac to draft attack paths. It's how an imported product gets its first ones, drafted from the vulnerabilities its scan found. Nothing is sent to the internet.</p>
               <ol class="help-steps help-steps-compact">
                 <li>Install Ollama for macOS (it needs macOS 14 or newer).</li>
                 <li>In Terminal, run <code>ollama pull qwen3.5:9b</code> (a download of about 8 GB).</li>
@@ -558,9 +558,9 @@
                 <dt>Threat</dt><dd>Something bad that could happen to what you protect.</dd>
                 <dt>Attack path</dt><dd>The steps an attacker takes to make a threat happen.</dd>
                 <dt>Damage scenario</dt><dd>What the harm would look like: to safety, money, operations or privacy.</dd>
-                <dt>Feasibility</dt><dd>How hard the attack is to pull off.</dd>
-                <dt>Impact</dt><dd>How bad the damage would be.</dd>
-                <dt>Risk</dt><dd>Feasibility and impact together, worked out with the ISO/SAE 21434 method.</dd>
+                <dt>Feasibility</dt><dd>How easy the attack is to carry out: high, medium, low or very low. People rate it for each route.</dd>
+                <dt>Impact</dt><dd>How bad the damage would be: severe, major, moderate or negligible, rated separately for safety, financial, operational and privacy.</dd>
+                <dt>Risk</dt><dd>A number from 1 to 5 for each of those four kinds of damage, looked up from feasibility and impact in the example risk table of ISO/SAE 21434 (Annex H). The standard offers that table as an example; it doesn't require it. Vulnerability scores (CVSS) and mitigation status don't change the number.</dd>
                 <dt>Proposal</dt><dd>A suggested change, such as an AI draft, that waits for a person's decision.</dd>
               </dl>
             </details>
@@ -573,6 +573,8 @@
                 <dt>A save's outcome is unknown</dt><dd>Choose <b>Check Save Outcome</b>. tmodel also checks again the next time it opens that project.</dd>
                 <dt>You can't edit a version</dt><dd>Older versions are read-only. Switch to the current version to make changes.</dd>
                 <dt>An import is refused</dt><dd>Use Syft's CycloneDX JSON for the SBOM and Grype's JSON for the scan. If tmodel asks for a platform, enter one such as linux/arm64/v8.</dd>
+                <dt>Create project refuses the folder</dt><dd>A new project needs an empty folder. If the folder already holds a project, open it instead: choose <b>Open Existing Project</b> on the home screen, or <b>Open Project</b> in the workspace.</dd>
+                <dt>Attack Paths is empty after an import</dt><dd>That's expected. An imported model lists the product's parts and the vulnerabilities its scan found, but no threats or attack paths yet. Choose <b>Suggest Attack Paths</b> to draft some. It drafts from those vulnerabilities, so an import without a scan gives it nothing to draft from.</dd>
               </dl>
             </details>
           </div>

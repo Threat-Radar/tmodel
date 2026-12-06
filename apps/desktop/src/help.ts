@@ -2,42 +2,60 @@
 //
 // The tour fits where the user is when it starts:
 // - on the home screen, it shows the three ways in, then opens the example
-//   workspace through Get started and carries on there;
+//   workspace through Get started and carries on there, as a second part;
 // - in the example workspace, it shows the header and each tab;
 // - in an open project, it shows the project bar and the project's pages.
-// It ends on the Help page, which can start it again.
+// It ends on the Help page, which can start it again. On another screen, such
+// as Import New Product, it does not start and the offer hides.
 
 import type { AppNavigation, AppView } from "./app-navigation";
-import { GuidedTour, isShown, TourOffer, type TourStep } from "./guided-tour";
+import { GuidedTour, TourOffer, type TourPart, type TourStep } from "./guided-tour";
 
 export type TourPlace = "home" | "workspace" | "project";
 
 type Lookup = Pick<Document, "getElementById" | "querySelector">;
+type TourNavigation = Pick<AppNavigation, "activate" | "withoutHistory">;
 
-/** Where the tour would start: the home screen, the example workspace or an open project. */
-export function tourPlace(documentRoot: Pick<Document, "getElementById">, workspace: HTMLElement): TourPlace {
+/**
+ * Where the tour would start: the home screen, the example workspace or an
+ * open project. Nowhere while another screen is on view, such as Import New
+ * Product, or while neither the home screen nor the workspace shows.
+ */
+export function tourPlace(
+  documentRoot: Pick<Document, "getElementById">,
+  workspace: HTMLElement,
+  otherScreens: readonly HTMLElement[] = [],
+): TourPlace | undefined {
+  if (otherScreens.some((screen) => screen.isConnected && !screen.hidden)) return undefined;
   const welcome = documentRoot.getElementById("welcome");
   if (welcome?.isConnected && !welcome.hidden) return "home";
+  if (workspace.hidden) return undefined;
   return workspace.classList.contains("is-project") ? "project" : "workspace";
 }
 
-/** The tour's steps for one place, in order. */
-export function tourSteps(place: TourPlace, documentRoot: Lookup, navigation: Pick<AppNavigation, "activate">): TourStep[] {
+/**
+ * The tour for one place, in parts. From the home screen it has two: the home
+ * screen, then the examples that Get started opens, because the home screen
+ * closes for good once they open.
+ */
+export function tourParts(place: TourPlace, documentRoot: Lookup, navigation: TourNavigation, workspaceScreen: HTMLElement): TourPart[] {
   const byId = (id: string) => () => documentRoot.getElementById(id);
   const find = (selector: string) => () => documentRoot.querySelector<HTMLElement>(selector);
+  // The tour opens pages without adding history entries, so the browser's Back still leaves for where the user was.
+  const quietly = (change: () => void) => navigation.withoutHistory(change);
   const tab = (view: AppView, id: string, title: string, body: string): TourStep => ({
-    target: byId(id), title, body, prepare: () => navigation.activate(view),
+    target: byId(id), title, body, prepare: () => quietly(() => navigation.activate(view)),
   });
   const page = (name: string) => find(`.project-navigation [data-project-page="${name}"]`);
   const projectPage = (name: string, title: string, body: string): TourStep => ({
-    target: page(name), title, body, prepare: (button) => button.click(),
+    target: page(name), title, body, prepare: (button) => quietly(() => button.click()),
   });
 
   const home: TourStep[] = [
     {
       target: find('[data-home-action="import"]'),
       title: "Import your product",
-      body: "Start here with your own product. Choose its SBOM (the list of software parts inside it) and, if you have one, a vulnerability scan. tmodel builds a threat model from them and saves it as a project.",
+      body: "Start here with your own product. Choose its SBOM (the list of software parts inside it) and, if you have one, a vulnerability scan. tmodel turns them into a starter model, with no attack paths yet, and saves it as a project in a new or empty folder.",
     },
     {
       target: find('[data-home-action="threat-model"]'),
@@ -52,9 +70,9 @@ export function tourSteps(place: TourPlace, documentRoot: Lookup, navigation: Pi
     {
       target: byId("get-started"),
       title: "Look around first",
-      body: "Get started opens the built-in example models, so you can explore without your own product. Choose Next to go there now.",
+      body: "Get started opens the built-in example models, so you can explore without your own product. Choose Open the examples to go there now. The home screen closes, and the tour carries on with the examples.",
       nextLabel: "Open the examples",
-      leave: (button) => button.click(),
+      leave: (button) => quietly(() => button.click()),
     },
   ];
 
@@ -104,26 +122,32 @@ export function tourSteps(place: TourPlace, documentRoot: Lookup, navigation: Pi
     {
       target: find(".ai-entry"),
       title: "Suggest Attack Paths",
-      body: "A local AI model can draft more attack paths for this version. Its drafts are only proposals: nothing counts as reviewed until a person accepts it in Review & Edit.",
-      prepare: () => page("paths")()?.click(),
+      body: "A local AI model can draft attack paths for this version from the vulnerabilities it records. That's how an imported model, which has none at first, gets its first ones, as long as the import included a scan. Its drafts are only proposals: nothing counts as reviewed until a person accepts it in Review & Edit.",
+      prepare: () => quietly(() => page("paths")()?.click()),
     },
     projectPage("graph", "Graph",
       "The whole model as a web of linked objects. Select one to see its details."),
     projectPage("risk", "Risk Score",
-      "The risk tmodel calculates for the version on screen, from the impact and feasibility ratings people entered."),
+      "The risk of the version on screen: 1 to 5 for each kind of damage, looked up from the feasibility and impact ratings people entered."),
     projectPage("review", "Review & Edit",
-      "Accept or reject each attack path and rate its impact and feasibility. Save New Version keeps your decisions as a new version."),
+      "Accept or reject each attack path, rate how feasible each route is and rate how bad the damage would be. Save New Version keeps your decisions as a new version."),
     projectPage("help", "Help",
       "How-tos, the words tmodel uses and fixes for common problems. You can take this tour again from here."),
   ];
 
-  if (place === "home") return [...home, ...workspace];
-  return place === "project" ? project : workspace;
+  const screen = () => workspaceScreen;
+  if (place === "home") {
+    return [
+      { label: "Home screen", screen: byId("welcome"), steps: home },
+      { label: "Examples", screen, steps: workspace },
+    ];
+  }
+  return [{ screen, steps: place === "project" ? project : workspace }];
 }
 
 export interface HelpOptions {
   documentRoot: Document;
-  navigation: Pick<AppNavigation, "activate">;
+  navigation: TourNavigation;
   workspace: HTMLElement;
   /** The Help page's "Take the tour" button. */
   startButton: HTMLButtonElement;
@@ -131,17 +155,30 @@ export interface HelpOptions {
   previewNote: HTMLElement;
   preview: boolean;
   storage?: Pick<Storage, "getItem" | "setItem">;
+  /**
+   * Screens the tour does not cover, such as Import New Product. While one is
+   * on view, the tour does not start and the offer hides.
+   */
+  otherScreens?: readonly HTMLElement[];
+  /** Calls `changed` after `element` is shown or hidden; a MutationObserver watches unless a test passes its own. */
+  watchHidden?(element: HTMLElement, changed: () => void): void;
 }
 
 export interface InstalledHelp {
   tour: GuidedTour;
   offer: TourOffer;
-  /** Starts the tour where the user is; false when nothing it covers is on screen. */
-  startTour(): boolean;
+  /**
+   * Starts the tour where the user is, with focus going back to `returnFocus`
+   * when it ends; false, with nothing opened, when no screen it covers is on view.
+   */
+  startTour(returnFocus?: HTMLElement): boolean;
 }
 
 /** Wires the Help page, the tour and the first-run offer, and shows the offer to a new user. */
-export function installHelp({ documentRoot, navigation, workspace, startButton, previewNote, preview, storage }: HelpOptions): InstalledHelp {
+export function installHelp({
+  documentRoot, navigation, workspace, startButton, previewNote, preview, storage, otherScreens = [],
+  watchHidden = watchHiddenAttribute,
+}: HelpOptions): InstalledHelp {
   const view = documentRoot.defaultView ?? window;
   // When the tour ends and the control that started it is gone (such as the
   // offer card) or hidden (such as the Help page's button after the tour
@@ -152,17 +189,34 @@ export function installHelp({ documentRoot, navigation, workspace, startButton, 
       documentRoot.querySelector<HTMLElement>('.project-navigation [aria-current="page"]'),
       documentRoot.getElementById("welcome"),
       workspace,
-    ].find((element) => isShown(element)),
+    ],
   });
-  const startTour = () => tour.start(tourSteps(tourPlace(documentRoot, workspace), documentRoot, navigation));
-  const offer = new TourOffer(documentRoot, storage, startTour);
+  const place = () => tourPlace(documentRoot, workspace, otherScreens);
+  const startTour = (returnFocus?: HTMLElement) => {
+    const where = place();
+    return where !== undefined && tour.start(tourParts(where, documentRoot, navigation, workspace), { returnFocus });
+  };
+  const offer = new TourOffer(documentRoot, storage, () => startTour());
   documentRoot.body.append(offer.element, tour.element);
+  // WebKit does not focus a button the user clicks, so the tour is told where focus goes back to.
   startButton.addEventListener("click", () => {
-    startTour();
+    startTour(startButton);
   });
   previewNote.hidden = !preview;
+  const screensChanged = () => offer.setAvailable(place() !== undefined);
+  for (const screen of [...otherScreens, workspace, documentRoot.getElementById("welcome")]) {
+    if (screen) watchHidden(screen, screensChanged);
+  }
+  screensChanged();
   offer.showIfNew();
   return { tour, offer, startTour };
+}
+
+/** Calls `changed` after the element's `hidden` attribute changes, where the browser can watch it. */
+function watchHiddenAttribute(element: HTMLElement, changed: () => void): void {
+  const Observer = element.ownerDocument?.defaultView?.MutationObserver;
+  if (!Observer) return;
+  new Observer(() => changed()).observe(element, { attributes: true, attributeFilter: ["hidden"] });
 }
 
 /** Local storage, or nothing when the browser refuses it. */

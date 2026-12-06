@@ -453,6 +453,8 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!preview) projects?.viewShown(view);
   }
 
+  // Screens the guided tour does not cover: while one shows, the tour does not start.
+  const otherScreens: HTMLElement[] = [];
   if (!preview) {
     // #290: projects, Review & Edit and the home entry points of the team's design.
     const header = required("workspace").querySelector<HTMLElement>(":scope > .app-header");
@@ -478,6 +480,7 @@ window.addEventListener("DOMContentLoaded", () => {
     // Import New Product: its own screen, opened from the home page.
     const importScreen = createImportScreen(document, parameters, projects);
     document.body.append(importScreen.element);
+    otherScreens.push(importScreen.element);
     projects.onEnterWorkspace(() => importScreen.hide());
     const welcome = required("welcome");
     projects.installHome(welcome, required<HTMLButtonElement>("get-started"), {
@@ -506,6 +509,7 @@ window.addEventListener("DOMContentLoaded", () => {
     previewNote: required("help-preview-note"),
     preview,
     storage: helpStorage(),
+    otherScreens,
   });
   const refreshCanvasThemes = () => {
     pathView.refreshTheme();

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDocument, FakeElement } from "./fake-dom.test-support";
-import { GuidedTour, placeBubble, TOUR_OFFER_KEY, TourOffer, type TourStep } from "./guided-tour";
-import { installHelp, tourPlace, tourSteps } from "./help";
+import { GuidedTour, placeBubble, TOUR_OFFER_KEY, TourOffer, type TourPart, type TourStep } from "./guided-tour";
+import { installHelp, tourParts, tourPlace } from "./help";
 import type { AppView } from "./app-navigation";
 
 // The shared fakes stay as they are; the tour also needs sizes, styles and
@@ -44,6 +44,15 @@ type KeyListener = (event: { key: string; shiftKey: boolean; preventDefault(): v
 class TourDocument extends FakeDocument {
   private readonly listeners = new Map<string, Set<KeyListener>>();
 
+  constructor() {
+    super();
+    // Like a real page, the body is on screen: only the tour's own rules keep focus off it.
+    Object.assign(this.body, {
+      getBoundingClientRect: () => ({ top: 0, left: 0, width: 1280, height: 800, right: 1280, bottom: 800 }),
+      getClientRects: () => [{}],
+    });
+  }
+
   override createElement(tagName: string): TourElement {
     return new TourElement(tagName, this);
   }
@@ -80,21 +89,38 @@ class TourDocument extends FakeDocument {
   }
 }
 
-const view = () => ({
-  innerWidth: 1280,
-  innerHeight: 800,
-  addEventListener: vi.fn(),
-  removeEventListener: vi.fn(),
-  requestAnimationFrame: vi.fn(() => 1),
-  cancelAnimationFrame: vi.fn(),
-});
+/** The window: its size, frames, and its events, such as the browser's Back (popstate). */
+const view = () => {
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener: vi.fn((type: string, listener: () => void) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)!.add(listener);
+    }),
+    removeEventListener: vi.fn((type: string, listener: () => void) => {
+      listeners.get(type)?.delete(listener);
+    }),
+    requestAnimationFrame: vi.fn(() => 1),
+    cancelAnimationFrame: vi.fn(),
+    fire(type: string) {
+      for (const listener of [...(listeners.get(type) ?? [])]) listener();
+    },
+    listening(type: string) {
+      return listeners.get(type)?.size ?? 0;
+    },
+  };
+};
 
 function tour(doc: TourDocument, options = {}) {
-  const guided = new GuidedTour(doc.as<Document>(), view() as unknown as Window, options);
+  const win = view();
+  const guided = new GuidedTour(doc.as<Document>(), win as unknown as Window, options);
   const layer = guided.element as unknown as TourElement;
   const find = (className: string) => layer.all().find((element) => element.classList.contains(className)) as TourElement;
   return {
     guided,
+    win,
     layer,
     count: () => find("tour-count").textContent,
     title: () => find("tour-title").textContent,
@@ -109,6 +135,32 @@ function tour(doc: TourDocument, options = {}) {
 const step = (target: () => FakeElement | null | undefined, title: string, extra: Partial<TourStep> = {}): TourStep => ({
   target: target as unknown as TourStep["target"], title, body: `${title} explained.`, ...extra,
 });
+
+/** A tour with one part. */
+const one = (...steps: TourStep[]): TourPart[] => [{ steps }];
+
+/** Navigation that notes whether each page opened without adding a history entry. */
+function recordingNavigation() {
+  let quiet = 0;
+  const opened: string[] = [];
+  return {
+    opened,
+    get quiet() {
+      return quiet > 0;
+    },
+    activate: (view: AppView) => {
+      opened.push(quiet > 0 ? `${view}, quietly` : view);
+    },
+    withoutHistory: (change: () => void) => {
+      quiet += 1;
+      try {
+        change();
+      } finally {
+        quiet -= 1;
+      }
+    },
+  };
+}
 
 describe("bubble placement", () => {
   const viewport = { width: 1280, height: 800 };
@@ -161,12 +213,12 @@ describe("guided tour", () => {
     const ended = vi.fn();
     const t = tour(doc, { ended });
 
-    expect(t.guided.start([
+    expect(t.guided.start(one(
       step(() => first, "First"),
       step(() => null, "Missing"),
       step(() => hidden, "Hidden option"),
       step(() => last, "Last"),
-    ])).toBe(true);
+    ))).toBe(true);
     expect(t.layer.hidden).toBe(false);
     expect(t.count()).toBe("1 of 2");
     expect(t.title()).toBe("First");
@@ -197,38 +249,98 @@ describe("guided tour", () => {
     expect(doc.listening("keydown")).toBe(0);
   });
 
-  it("prepares each step, runs a step's own Next action and skips a target that stays hidden", () => {
+  it("carries on in the next part once a step leaves its screen, with its own count and Back", () => {
     const doc = new TourDocument();
-    const home = doc.target("home");
-    // Like the workspace while the home screen shows: in the page, inside a hidden parent.
+    const homeScreen = doc.target("home-screen");
+    const importAction = doc.target("import-action");
+    const start = doc.target("start");
+    homeScreen.append(importAction, start);
+    // Like the workspace while the home screen shows: in the page, but hidden.
     const workspace = doc.target("workspace");
     workspace.hidden = true;
     const panel = doc.target("panel");
-    workspace.append(panel);
     const closedParent = doc.target("closed-parent");
     closedParent.hidden = true;
     const closed = doc.target("closed");
     closedParent.append(closed);
     const tab = doc.target("tab");
+    workspace.append(panel, closedParent, tab);
     const opened: string[] = [];
     const t = tour(doc);
     t.guided.start([
-      step(() => home, "Home", { nextLabel: "Open the examples", leave: () => { opened.push("left home"); workspace.hidden = false; } }),
-      step(() => panel, "Panel"),
-      step(() => closed, "Never opens", { prepare: () => opened.push("tried") }),
-      step(() => tab, "Tab", { prepare: () => opened.push("tab") }),
+      {
+        label: "Home screen",
+        screen: () => homeScreen as unknown as HTMLElement,
+        steps: [
+          step(() => importAction, "Import"),
+          step(() => start, "Home", {
+            nextLabel: "Open the examples",
+            leave: () => {
+              opened.push("left home");
+              homeScreen.remove();
+              workspace.hidden = false;
+            },
+          }),
+        ],
+      },
+      {
+        label: "Examples",
+        screen: () => workspace as unknown as HTMLElement,
+        steps: [
+          step(() => panel, "Panel"),
+          step(() => closed, "Never opens", { prepare: () => opened.push("tried") }),
+          step(() => tab, "Tab", { prepare: () => opened.push("tab") }),
+        ],
+      },
     ]);
-    expect(t.count()).toBe("1 of 4");
+    expect(t.count()).toBe("Home screen · 1 of 2");
+    expect(t.back().disabled).toBe(true);
+    t.next().click();
+    expect(t.count()).toBe("Home screen · 2 of 2");
     expect(t.next().textContent).toBe("Open the examples");
+    expect(t.bubble().text).toContain("Step 2 of 2, Home screen: Home. Home explained.");
+
     t.next().click();
     expect(opened).toEqual(["left home"]);
     expect(t.title()).toBe("Panel");
-    expect(t.count()).toBe("2 of 4");
+    // A new part: its count starts again, and Back stays within it, since the home screen has closed.
+    expect(t.count()).toBe("Examples · 1 of 3");
+    expect(t.back().disabled).toBe(true);
     t.next().click();
     expect(opened).toEqual(["left home", "tried", "tab"]);
     expect(t.title()).toBe("Tab");
-    expect(t.count()).toBe("4 of 4");
+    expect(t.count()).toBe("Examples · 3 of 3");
     expect(t.next().textContent).toBe("Done");
+    t.back().click();
+    expect(t.title()).toBe("Panel");
+  });
+
+  it("starts no part whose screen is not on view, so no step opens a page behind another screen", () => {
+    const doc = new TourDocument();
+    const homeScreen = doc.target("home-screen");
+    const start = doc.target("start");
+    homeScreen.append(start);
+    const workspace = doc.target("workspace");
+    workspace.hidden = true;
+    const tab = doc.target("tab");
+    workspace.append(tab);
+    const opened: string[] = [];
+    const parts = (): TourPart[] => [
+      { label: "Home screen", screen: () => homeScreen as unknown as HTMLElement, steps: [step(() => start, "Home", { leave: () => opened.push("left") })] },
+      { label: "Examples", screen: () => workspace as unknown as HTMLElement, steps: [step(() => tab, "Tab", { prepare: () => opened.push("opened a tab") })] },
+    ];
+    const t = tour(doc);
+    // Another screen, such as an import, covers both: nothing starts and nothing opens.
+    homeScreen.hidden = true;
+    expect(t.guided.start(parts())).toBe(false);
+    expect(opened).toEqual([]);
+    expect(t.layer.hidden).toBe(true);
+    // A Next that does not leave the home screen ends the tour without opening the examples' pages.
+    homeScreen.hidden = false;
+    expect(t.guided.start(parts())).toBe(true);
+    t.next().click();
+    expect(opened).toEqual(["left"]);
+    expect(t.guided.isOpen).toBe(false);
   });
 
   it("ends on Escape or the close button, keeps Tab inside the bubble and restores focus to a fallback", () => {
@@ -238,8 +350,8 @@ describe("guided tour", () => {
     const fallback = doc.target("fallback");
     const a = doc.target("a");
     const b = doc.target("b");
-    const t = tour(doc, { fallbackFocus: () => fallback });
-    t.guided.start([step(() => a, "A"), step(() => b, "B")]);
+    const t = tour(doc, { fallbackFocus: () => [fallback] });
+    t.guided.start(one(step(() => a, "A"), step(() => b, "B")));
     expect(doc.activeElement).toBe(t.next());
     expect(doc.key("Tab")).toBe(true);
     expect(doc.activeElement).toBe(t.close());
@@ -252,11 +364,64 @@ describe("guided tour", () => {
 
     starter.hidden = false;
     starter.focus();
-    t.guided.start([step(() => a, "A")]);
+    t.guided.start(one(step(() => a, "A")));
     t.close().click();
     expect(t.guided.isOpen).toBe(false);
     expect(doc.activeElement).toBe(starter);
     expect(doc.key("Escape")).toBe(false);
+  });
+
+  it("gives focus back to the control that started it, even when clicking it gave it no focus, as in WebKit", () => {
+    const doc = new TourDocument();
+    const starter = doc.target("starter");
+    const a = doc.target("a");
+    // WebKit leaves focus on the page when the user clicks a button.
+    doc.body.focus();
+    const t = tour(doc);
+    t.guided.start(one(step(() => a, "A")), { returnFocus: starter.as() });
+    expect(doc.key("Escape")).toBe(true);
+    expect(doc.activeElement).toBe(starter);
+  });
+
+  it("never leaves focus on the page: it tries each fallback until one takes focus", () => {
+    const doc = new TourDocument();
+    const a = doc.target("a");
+    const gone = doc.target("gone");
+    gone.remove();
+    // On screen, but focusing it does nothing, like an element that cannot take focus.
+    const refuses = doc.target("refuses");
+    refuses.focus = () => {};
+    const takes = doc.target("takes");
+    doc.body.focus();
+    const t = tour(doc, { fallbackFocus: () => [gone, null, refuses, takes] });
+    t.guided.start(one(step(() => a, "A")));
+    t.close().click();
+    expect(doc.activeElement).toBe(takes);
+  });
+
+  it("ends when Back or Forward changes the page, after the app has switched, and gives focus to the new page", () => {
+    const doc = new TourDocument();
+    const left = doc.target("paths-tab");
+    const reached = doc.target("report-tab");
+    let selected = left;
+    const a = doc.target("a");
+    const ended = vi.fn();
+    const t = tour(doc, { ended, fallbackFocus: () => [selected] });
+    // Like the app: it changes pages on hashchange, with a listener added at start-up, before the tour's.
+    t.win.addEventListener("hashchange", () => {
+      selected = reached;
+    });
+    t.guided.start(one(step(() => a, "A")));
+    // popstate comes first, before the app has changed anything, so it is not the tour's cue.
+    t.win.fire("popstate");
+    expect(t.guided.isOpen).toBe(true);
+    t.win.fire("hashchange");
+    expect(t.guided.isOpen).toBe(false);
+    expect(t.layer.hidden).toBe(true);
+    expect(doc.activeElement).toBe(reached);
+    expect(ended).toHaveBeenCalledTimes(1);
+    // Only the app's own listener is left.
+    expect(t.win.listening("hashchange")).toBe(1);
   });
 
   it("shows nothing when no step can show", () => {
@@ -264,16 +429,17 @@ describe("guided tour", () => {
     const gone = doc.target("gone");
     gone.remove();
     const t = tour(doc);
-    expect(t.guided.start([step(() => gone, "Gone"), step(() => null, "Missing")])).toBe(false);
+    expect(t.guided.start(one(step(() => gone, "Gone"), step(() => null, "Missing")))).toBe(false);
     expect(t.layer.hidden).toBe(true);
     expect(doc.listening("keydown")).toBe(0);
+    expect(t.win.listening("hashchange")).toBe(0);
   });
 
   it("ignores clicks outside the bubble without moving focus", () => {
     const doc = new TourDocument();
     const a = doc.target("a");
     const t = tour(doc);
-    t.guided.start([step(() => a, "A")]);
+    t.guided.start(one(step(() => a, "A")));
     const outside = { preventDefault: vi.fn() };
     const inside = { preventDefault: vi.fn() };
     for (const listener of (t.layer as unknown as { listeners: Map<string, ((event: unknown) => void)[]> }).listeners.get("mousedown") ?? []) {
@@ -324,6 +490,26 @@ describe("tour offer", () => {
     expect(store.values.get(TOUR_OFFER_KEY)).toBe("taken");
   });
 
+  it("steps aside while a screen the tour does not cover is on view, and comes back until answered", () => {
+    const store = storage();
+    const offer = new TourOffer(new FakeDocument().as(), store, () => false);
+    offer.showIfNew();
+    buttons(offer)[1].click();
+    expect((offer.element as unknown as FakeElement).text).toContain("The tour starts from the home screen");
+    offer.setAvailable(false);
+    expect(offer.element.hidden).toBe(true);
+    expect((offer.element as unknown as FakeElement).text).not.toContain("The tour starts from the home screen");
+    offer.setAvailable(true);
+    expect(offer.element.hidden).toBe(false);
+    buttons(offer)[0].click();
+    offer.setAvailable(false);
+    offer.setAvailable(true);
+    expect(offer.element.hidden).toBe(true);
+    const later = new TourOffer(new FakeDocument().as(), store, () => true);
+    later.setAvailable(true);
+    expect(later.showIfNew()).toBe(false);
+  });
+
   it("asks again next time when storage is unavailable", () => {
     const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } };
     const offer = new TourOffer(new FakeDocument().as(), broken, () => true);
@@ -347,49 +533,67 @@ describe("tour steps", () => {
       getElementById: (id: string) => elements.get(`#${id}`) ?? null,
       querySelector: (selector: string) => elements.get(selector) ?? null,
     } as unknown as Pick<Document, "getElementById" | "querySelector">;
-    const activated: AppView[] = [];
-    return { doc, elements, add, lookup, activated, navigation: { activate: (view: AppView) => { activated.push(view); } } };
+    return { doc, elements, add, lookup, navigation: recordingNavigation() };
   }
 
-  it("knows whether it starts on the home screen, in the examples or in a project", () => {
-    const { add, lookup } = page();
-    const workspace = new TourDocument().createElement("main");
+  it("knows whether it starts on the home screen, in the examples or in a project, and when it cannot start", () => {
+    const { doc, add, lookup } = page();
+    const workspace = doc.target("workspace");
     expect(tourPlace(lookup, workspace.as())).toBe("workspace");
     const welcome = add("#welcome");
     expect(tourPlace(lookup, workspace.as())).toBe("home");
+    // Import New Product hides the home screen and shows its own.
+    const importScreen = doc.target("import-screen");
     welcome.hidden = true;
+    expect(tourPlace(lookup, workspace.as(), [importScreen.as()])).toBeUndefined();
+    importScreen.hidden = true;
+    workspace.hidden = true;
+    expect(tourPlace(lookup, workspace.as(), [importScreen.as()])).toBeUndefined();
+    workspace.hidden = false;
     workspace.classList.add("is-project");
-    expect(tourPlace(lookup, workspace.as())).toBe("project");
+    expect(tourPlace(lookup, workspace.as(), [importScreen.as()])).toBe("project");
   });
 
-  it("walks from the home screen into the examples and opens each tab it describes", () => {
-    const { add, lookup, navigation, activated } = page();
+  it("tours the home screen, then the examples as a second part, opening pages without adding history", () => {
+    const { doc, add, lookup, navigation } = page();
+    const welcome = add("#welcome");
     const getStarted = add("#get-started");
+    const workspace = doc.target("workspace");
     const clicks: string[] = [];
-    getStarted.addEventListener("click", () => clicks.push("get started"));
-    const steps = tourSteps("home", lookup, navigation);
-    expect(steps.map((candidate) => candidate.title)).toEqual([
-      "Import your product", "Open a threat model file", "Open a project", "Look around first",
-      "Choose a model", "Engine status", "Open your own work",
-      "Model report", "Attack paths", "Explore graph", "Library", "Help",
+    getStarted.addEventListener("click", () => clicks.push(navigation.quiet ? "get started, quietly" : "get started"));
+    const parts = tourParts("home", lookup, navigation, workspace.as());
+    expect(parts.map((part) => part.label)).toEqual(["Home screen", "Examples"]);
+    expect(parts[0].screen?.()).toBe(welcome);
+    expect(parts[1].screen?.()).toBe(workspace);
+    expect(parts.map((part) => part.steps.map((candidate) => candidate.title))).toEqual([
+      ["Import your product", "Open a threat model file", "Open a project", "Look around first"],
+      ["Choose a model", "Engine status", "Open your own work", "Model report", "Attack paths", "Explore graph", "Library", "Help"],
     ]);
-    const leaving = steps[3];
+    const leaving = parts[0].steps[3];
     expect(leaving.target()).toBe(getStarted);
     expect(leaving.nextLabel).toBe("Open the examples");
+    expect(leaving.body).toContain("Choose Open the examples to go there now. The home screen closes, and the tour carries on with the examples.");
     leaving.leave?.(getStarted.as());
-    expect(clicks).toEqual(["get started"]);
-    for (const candidate of steps.slice(7)) candidate.prepare?.(add("#x").as());
-    expect(activated).toEqual(["report", "paths", "graph", "library", "help"]);
-    expect(tourSteps("workspace", lookup, navigation).map((candidate) => candidate.title)[0]).toBe("Choose a model");
+    expect(clicks).toEqual(["get started, quietly"]);
+    for (const candidate of parts[1].steps.slice(3)) candidate.prepare?.(add("#x").as());
+    expect(navigation.opened).toEqual(["report", "paths", "graph", "library", "help"].map((view) => `${view}, quietly`));
+    expect(parts[0].steps[0].body).toContain("a starter model, with no attack paths yet, and saves it as a project in a new or empty folder");
+    const examples = tourParts("workspace", lookup, navigation, workspace.as());
+    expect(examples.map((part) => [part.label, part.steps[0].title])).toEqual([[undefined, "Choose a model"]]);
+    expect(examples[0].screen?.()).toBe(workspace);
   });
 
-  it("shows a project's bar and pages, opening Attack Paths before the AI button", () => {
-    const { add, lookup, navigation } = page();
+  it("shows a project's bar and pages, opening Attack Paths before the AI button, without adding history", () => {
+    const { doc, add, lookup, navigation } = page();
     const clicks: string[] = [];
     for (const name of ["report", "paths", "graph", "risk", "review", "help"]) {
-      add(`.project-navigation [data-project-page="${name}"]`).addEventListener("click", () => clicks.push(name));
+      add(`.project-navigation [data-project-page="${name}"]`)
+        .addEventListener("click", () => clicks.push(navigation.quiet ? name : `${name} (adds history)`));
     }
-    const steps = tourSteps("project", lookup, navigation);
+    const parts = tourParts("project", lookup, navigation, doc.target("workspace").as());
+    expect(parts).toHaveLength(1);
+    expect(parts[0].label).toBeUndefined();
+    const steps = parts[0].steps;
     expect(steps.map((candidate) => candidate.title)).toEqual([
       "Your project", "Versions", "Model Report", "Attack Paths", "Suggest Attack Paths",
       "Graph", "Risk Score", "Review & Edit", "Help",
@@ -400,18 +604,28 @@ describe("tour steps", () => {
       else candidate.prepare?.(add(".ai-entry").as());
     }
     expect(clicks).toEqual(["report", "paths", "paths", "graph", "risk", "review", "help"]);
-    expect(steps.find((candidate) => candidate.title === "Suggest Attack Paths")?.body)
-      .toContain("nothing counts as reviewed until a person accepts it in Review & Edit");
+    const body = (title: string) => steps.find((candidate) => candidate.title === title)?.body;
+    expect(body("Suggest Attack Paths")).toContain("nothing counts as reviewed until a person accepts it in Review & Edit");
+    expect(body("Suggest Attack Paths")).toContain("from the vulnerabilities it records");
+    expect(body("Suggest Attack Paths")).toContain("an imported model, which has none at first, gets its first ones, as long as the import included a scan");
+    expect(body("Risk Score")).toContain("1 to 5 for each kind of damage, looked up from the feasibility and impact ratings people entered");
+    expect(body("Review & Edit")).toContain("rate how feasible each route is and rate how bad the damage would be");
   });
+});
 
-  it("wires the Help page's button, the preview note and the first-run offer", () => {
+describe("help page wiring", () => {
+  /** The Help page's parts and an import screen, with Help installed; watchers stand in for the browser's. */
+  function helpPage(preview = false) {
     const doc = new TourDocument();
     const elements = new Map<string, TourElement>();
-    const workspace = doc.createElement("main");
-    doc.body.append(workspace);
-    const startButton = doc.createElement("button");
+    const workspace = doc.target("workspace");
+    const startButton = doc.target("help-start-tour");
     const previewNote = doc.createElement("p");
+    const importScreen = doc.target("import-screen");
+    importScreen.hidden = true;
     const store = new Map<string, string>();
+    const watchers = new Map<unknown, () => void>();
+    const navigation = recordingNavigation();
     const root = Object.assign(doc, {
       defaultView: view(),
       getElementById: (id: string) => elements.get(`#${id}`) ?? null,
@@ -419,23 +633,103 @@ describe("tour steps", () => {
     });
     const help = installHelp({
       documentRoot: root.as<Document>(),
-      navigation: { activate: vi.fn() },
+      navigation,
       workspace: workspace.as(),
       startButton: startButton.as(),
       previewNote: previewNote.as(),
-      preview: true,
+      preview,
       storage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value); } },
+      otherScreens: [importScreen.as()],
+      watchHidden: (element, changed) => { watchers.set(element, changed); },
     });
+    /** Shows or hides a screen as the app does, and lets the page's watcher know. */
+    const setHidden = (element: TourElement, hidden: boolean) => {
+      element.hidden = hidden;
+      watchers.get(element)?.();
+    };
+    const layer = help.tour.element as unknown as TourElement;
+    const part = (className: string) => layer.all().find((element) => element.classList.contains(className)) as TourElement;
+    return { doc, elements, workspace, startButton, previewNote, importScreen, navigation, help, watchers, setHidden, part };
+  }
+
+  it("wires the Help page's button, the preview note and the first-run offer", () => {
+    const { doc, elements, startButton, previewNote, navigation, help } = helpPage(true);
     expect(previewNote.hidden).toBe(false);
     expect(help.offer.element.hidden).toBe(false);
     expect(doc.body.children).toContain(help.offer.element as unknown as FakeElement);
     expect(doc.body.children).toContain(help.tour.element as unknown as FakeElement);
     startButton.click();
     expect(help.tour.isOpen).toBe(false);
-    const tab = doc.target("help-tab");
-    elements.set("#help-tab", tab);
+    elements.set("#help-tab", doc.target("help-tab"));
     startButton.click();
     expect(help.tour.isOpen).toBe(true);
     expect(help.tour.currentTitle).toBe("Help");
+    expect(navigation.opened).toEqual(["help, quietly"]);
+  });
+
+  it("does not start, or open any page, while Import New Product shows, and hides the offer until the user is back", () => {
+    const { doc, elements, workspace, startButton, importScreen, navigation, help, watchers, setHidden } = helpPage();
+    elements.set("#help-tab", doc.target("help-tab"));
+    expect([...watchers.keys()]).toEqual([importScreen, workspace]);
+    expect(help.offer.element.hidden).toBe(false);
+    setHidden(importScreen, false);
+    expect(help.offer.element.hidden).toBe(true);
+    expect(help.startTour()).toBe(false);
+    startButton.click();
+    expect(help.tour.isOpen).toBe(false);
+    expect(navigation.opened).toEqual([]);
+    // Back from the import: the offer shows again, and the tour can start.
+    setHidden(importScreen, true);
+    expect(help.offer.element.hidden).toBe(false);
+    expect(help.startTour()).toBe(true);
+    expect(navigation.opened).toEqual(["help, quietly"]);
+  });
+
+  it("tours the home screen, then carries on in the examples as a second part with its own count", () => {
+    const { doc, elements, workspace, help, part } = helpPage();
+    const welcome = doc.target("welcome", { top: 0, left: 0, width: 1280, height: 800 });
+    elements.set("#welcome", welcome);
+    for (const action of ["import", "threat-model", "project"]) {
+      const button = doc.target(`home-${action}`);
+      welcome.append(button);
+      elements.set(`[data-home-action="${action}"]`, button);
+    }
+    const getStarted = doc.target("get-started");
+    welcome.append(getStarted);
+    elements.set("#get-started", getStarted);
+    workspace.hidden = true;
+    for (const id of ["model-select", "help-tab"]) {
+      const target = doc.target(id);
+      workspace.append(target);
+      elements.set(`#${id}`, target);
+    }
+    getStarted.addEventListener("click", () => {
+      welcome.remove();
+      workspace.hidden = false;
+    });
+    expect(help.startTour()).toBe(true);
+    expect(part("tour-count").textContent).toBe("Home screen · 1 of 4");
+    for (let step = 0; step < 3; step += 1) part("tour-next").click();
+    expect(help.tour.currentTitle).toBe("Look around first");
+    part("tour-next").click();
+    expect(help.tour.currentTitle).toBe("Choose a model");
+    expect(part("tour-count").textContent).toBe("Examples · 1 of 2");
+    expect(part("tour-back").disabled).toBe(true);
+    part("tour-next").click();
+    expect(part("tour-count").textContent).toBe("Examples · 2 of 2");
+    expect(part("tour-back").disabled).toBe(false);
+  });
+
+  it("gives focus back to the Help page's button after the tour, though clicking it gave it no focus, as in WebKit", () => {
+    const { doc, elements, workspace, startButton, help } = helpPage();
+    elements.set("#help-tab", doc.target("help-tab"));
+    // WebKit leaves focus on the nearest container that can take it, such as the workspace, or on the page.
+    for (const holder of [workspace, doc.body]) {
+      holder.focus();
+      startButton.click();
+      expect(help.tour.isOpen).toBe(true);
+      expect(doc.key("Escape")).toBe(true);
+      expect(doc.activeElement).toBe(startButton);
+    }
   });
 });

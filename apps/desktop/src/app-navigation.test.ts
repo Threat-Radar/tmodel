@@ -29,6 +29,29 @@ describe("application navigation", () => {
     expect(harness.activated("library")).toHaveBeenCalledTimes(1);
   });
 
+  it("replaces the history entry instead of adding one while the guided tour opens tabs", () => {
+    const history = { state: { model: "mvp-01" }, replaceState: vi.fn() };
+    const harness = navigationHarness("", {}, history);
+    harness.navigation.start();
+    harness.navigation.withoutHistory(() => harness.navigation.activate("graph"));
+    expect(harness.panel("graph").hidden).toBe(false);
+    expect(harness.activated("graph")).toHaveBeenCalledTimes(1);
+    // The entry is replaced, keeping its state; a hash assignment would add one.
+    expect(history.replaceState).toHaveBeenCalledWith({ model: "mvp-01" }, "", "#graph");
+    expect(harness.location.hash).toBe("");
+
+    harness.navigation.activate("paths");
+    expect(harness.location.hash).toBe("#paths");
+    expect(history.replaceState).toHaveBeenCalledTimes(1);
+
+    expect(() => harness.navigation.withoutHistory(() => {
+      throw new Error("a step failed");
+    })).toThrow("a step failed");
+    harness.navigation.activate("library");
+    expect(harness.location.hash).toBe("#library");
+    expect(history.replaceState).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["#library", "records"],
     ["#weaknesses", "weaknesses"],
@@ -182,6 +205,7 @@ describe("application navigation", () => {
 function navigationHarness(
   initialHash: string,
   overrides: Partial<Record<AppView, () => void>> = {},
+  history?: Pick<History, "replaceState" | "state">,
 ) {
   const buttons: FakeButton[] = [];
   const entries = VIEWS.map((view, index) => {
@@ -204,7 +228,7 @@ function navigationHarness(
       entry.spy(libraryView);
       overrides[entry.view]?.();
     },
-  })), location as Location, hashEvents);
+  })), location as Location, hashEvents, history);
   const find = (view: AppView) => entries.find((entry) => entry.view === view) as (typeof entries)[number];
   return {
     navigation,

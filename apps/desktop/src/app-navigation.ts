@@ -23,11 +23,14 @@ export interface NavigationView {
 export class AppNavigation {
   private current?: AppView;
   private libraryView: LibraryView = "records";
+  /** Above zero while `withoutHistory` runs. */
+  private replacing = 0;
 
   constructor(
     private readonly views: readonly NavigationView[],
     private readonly location: Pick<Location, "hash"> = window.location,
     hashEvents: Pick<EventTarget, "addEventListener"> = window,
+    private readonly history: Pick<History, "replaceState" | "state"> | undefined = globalThis.history,
   ) {
     if (views.length === 0) throw new Error("AppNavigation needs at least one view");
     for (const [index, { view, button }] of views.entries()) {
@@ -61,6 +64,20 @@ export class AppNavigation {
     this.apply("library", view, true);
   }
 
+  /**
+   * Runs `change` with tab changes that replace the current history entry
+   * instead of adding one, so the browser's Back button still leaves for
+   * where the user was before. The guided tour opens its pages this way.
+   */
+  withoutHistory(change: () => void): void {
+    this.replacing += 1;
+    try {
+      change();
+    } finally {
+      this.replacing -= 1;
+    }
+  }
+
   private apply(view: AppView, libraryView: LibraryView, updateHash: boolean): void {
     const target = this.views.find((candidate) => candidate.view === view) ?? this.views[0];
     const changed = this.current !== target.view
@@ -73,8 +90,14 @@ export class AppNavigation {
       setTabState(candidate.button, active);
     }
     const hash = target.view === "library" ? LIBRARY_HASHES[libraryView] : target.view;
-    if (updateHash) this.location.hash = `#${hash}`;
+    if (updateHash) this.setHash(`#${hash}`);
     if (changed) target.activated(libraryView);
+  }
+
+  private setHash(hash: string): void {
+    // Replacing the entry fires no hashchange, so nothing reacts as if the user had navigated.
+    if (this.replacing > 0 && this.history) this.history.replaceState(this.history.state, "", hash);
+    else this.location.hash = hash;
   }
 
   private syncFromHash(): void {

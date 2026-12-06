@@ -3,9 +3,11 @@
 // Each tour step is a small bubble whose arrow points at one part of the
 // screen, with Back, Next and a button that ends the tour. While the tour
 // runs, the rest of the window is dimmed, clicks outside the bubble do
-// nothing and keyboard focus stays in the bubble; Escape ends it. A step whose
-// element is missing or hidden is skipped, so one list of steps can cover the
-// home screen, the example workspace and an open project.
+// nothing and keyboard focus stays in the bubble; Escape ends it, and so does
+// the browser's Back or Forward. A step whose element is missing or hidden is
+// skipped, so one list of steps can cover the example workspace and an open
+// project. A tour can have parts on different screens, such as the home
+// screen and then the examples, each with its own count.
 //
 // The offer is a small card in the corner that asks once whether the user
 // wants the tour, and remembers the answer. The Help page can start the tour
@@ -102,14 +104,49 @@ export interface TourStep {
   nextLabel?: string;
 }
 
+/**
+ * The steps on one screen. When the Next of a part's last step takes the app
+ * to another screen for good (the home screen closes once the examples open),
+ * the next part starts there: its count starts again and Back stays within it.
+ */
+export interface TourPart {
+  /** Names the part in the step count, such as "Home screen", when the tour has more than one part. */
+  label?: string;
+  /**
+   * The screen the part's steps are on. The part starts only while it is on
+   * view, so no step opens a page behind another screen, such as an import.
+   */
+  screen?(): HTMLElement | null | undefined;
+  steps: readonly TourStep[];
+}
+
+export interface TourStartOptions {
+  /**
+   * Takes focus back when the tour ends, such as the button that started it.
+   * WebKit does not focus a button the user clicks, so the focus the tour
+   * finds when it starts may be a container around the button, or the page.
+   */
+  returnFocus?: HTMLElement | null;
+}
+
 type TourWindow = Pick<Window, "innerWidth" | "innerHeight" | "addEventListener" | "removeEventListener"
   | "requestAnimationFrame" | "cancelAnimationFrame">;
 
 export interface GuidedTourOptions {
-  /** Takes focus when the tour ends and the element that had it before is gone or hidden. */
-  fallbackFocus?(): HTMLElement | null | undefined;
+  /**
+   * Where focus goes when the tour ends and the element it would go back to is
+   * gone or hidden: the first of these that is on screen and takes focus.
+   */
+  fallbackFocus?(): readonly (HTMLElement | null | undefined)[];
   /** Called once each time the tour ends, however it ends. */
   ended?(): void;
+}
+
+/** The element itself, unless it is the page (body or root), which gives no useful focus. */
+function focusTarget(element: Element | null | undefined): HTMLElement | undefined {
+  if (!element) return undefined;
+  const page = element.ownerDocument;
+  return element === page?.body || element === page?.documentElement ? undefined : element as HTMLElement;
 }
 
 let tourIds = 0;
@@ -126,14 +163,22 @@ export class GuidedTour {
   private readonly backButton: HTMLButtonElement;
   private readonly nextButton: HTMLButtonElement;
   private readonly closeButton: HTMLButtonElement;
+  private parts: readonly TourPart[] = [];
+  private part = -1;
+  /** The steps of the part on screen that can show. */
   private steps: readonly TourStep[] = [];
   private index = -1;
   private target?: HTMLElement;
-  private returnFocus?: Element | null;
+  private returnFocus?: HTMLElement;
   private frame = 0;
   private followUntil = 0;
   private readonly reposition = () => this.follow(0);
   private readonly keydown = (event: KeyboardEvent) => this.handleKey(event);
+  // The tour opens its pages without adding history entries, so Back or
+  // Forward means the user is leaving: the page changes under the bubble. The
+  // app changes pages on hashchange, with a listener added at start-up, so by
+  // the time the tour's runs the new page is on screen and takes the focus.
+  private readonly historyChanged = () => this.end();
 
   constructor(
     private readonly documentRoot: Document,
@@ -201,26 +246,23 @@ export class GuidedTour {
   }
 
   /**
-   * Starts the tour at the first step that can show. A step whose element is
-   * not in the page, or is itself marked hidden (an option this build or
-   * screen does not offer), is left out, so the count stays right. Returns
-   * false, and shows nothing, when no step can show.
+   * Starts the tour at the first step that can show, in the first part whose
+   * screen is on view. Returns false, and shows nothing, when no step can show.
    */
-  start(steps: readonly TourStep[]): boolean {
+  start(parts: readonly TourPart[], options: TourStartOptions = {}): boolean {
     if (this.isOpen) this.close(false);
-    this.steps = steps.filter((step) => {
-      const target = step.target();
-      return !!target?.isConnected && !target.hidden;
-    });
-    this.returnFocus = this.documentRoot.activeElement;
+    this.parts = parts;
+    const focused = focusTarget(this.documentRoot.activeElement);
+    this.returnFocus = options.returnFocus ?? (focused && !this.element.contains(focused) ? focused : undefined);
     if (!this.element.isConnected) this.documentRoot.body.append(this.element);
     // The first placement jumps straight to the target; later steps glide.
     this.element.classList.add("tour-fresh");
     this.element.hidden = false;
     this.documentRoot.addEventListener("keydown", this.keydown, true);
     this.view.addEventListener("resize", this.reposition);
+    this.view.addEventListener("hashchange", this.historyChanged);
     this.documentRoot.addEventListener("scroll", this.reposition, true);
-    if (this.show(0, 1)) {
+    if (this.startPart(0)) {
       this.view.requestAnimationFrame(() => this.element.classList.remove("tour-fresh"));
       return true;
     }
@@ -232,7 +274,7 @@ export class GuidedTour {
     if (!this.isOpen) return;
     const step = this.steps[this.index];
     if (step.leave && this.target) step.leave(this.target);
-    if (!this.show(this.index + 1, 1)) this.end();
+    if (!this.show(this.index + 1, 1) && !this.startPart(this.part + 1)) this.end();
   }
 
   back(): void {
@@ -244,7 +286,28 @@ export class GuidedTour {
     if (this.isOpen) this.close(true);
   }
 
-  /** Shows the first step from `from` in `direction` that can show; false if none can. */
+  /**
+   * Starts the first part from `from` whose screen is on view and has a step
+   * that can show; false if none has. A step whose element is not in the page,
+   * or is itself marked hidden (an option this build or screen does not
+   * offer), is left out, so the count stays right.
+   */
+  private startPart(from: number): boolean {
+    for (let part = from; part < this.parts.length; part += 1) {
+      const { screen, steps } = this.parts[part];
+      // A part whose screen is not on view runs no step, so nothing opens a page behind another screen.
+      if (screen && !isShown(screen())) continue;
+      this.part = part;
+      this.steps = steps.filter((step) => {
+        const target = step.target();
+        return !!target?.isConnected && !target.hidden;
+      });
+      if (this.show(0, 1)) return true;
+    }
+    return false;
+  }
+
+  /** Shows the first step of the part on screen from `from` in `direction` that can show; false if none can. */
   private show(from: number, direction: 1 | -1): boolean {
     for (let index = from; index >= 0 && index < this.steps.length; index += direction) {
       const step = this.steps[index];
@@ -262,13 +325,17 @@ export class GuidedTour {
 
   private render(step: TourStep): void {
     const position = `${this.index + 1} of ${this.steps.length}`;
-    const last = !this.steps.slice(this.index + 1).some((later) => later.target()?.isConnected);
-    this.count.textContent = position;
+    const label = this.parts.length > 1 ? this.parts[this.part]?.label : undefined;
+    const connected = (later: TourStep) => !!later.target()?.isConnected;
+    const last = !this.steps.slice(this.index + 1).some(connected)
+      && !this.parts.slice(this.part + 1).some((later) => later.steps.some(connected));
+    this.count.textContent = label ? `${label} · ${position}` : position;
     this.heading.textContent = step.title;
     this.text.textContent = step.body;
-    this.backButton.disabled = !this.steps.slice(0, this.index).some((earlier) => earlier.target()?.isConnected);
+    // Back stays within the part: the screen of an earlier part has closed.
+    this.backButton.disabled = !this.steps.slice(0, this.index).some(connected);
     this.nextButton.textContent = step.nextLabel ?? (last ? "Done" : "Next");
-    this.announcer.textContent = `Step ${position}: ${step.title}. ${step.body}`;
+    this.announcer.textContent = `Step ${position}${label ? `, ${label}` : ""}: ${step.title}. ${step.body}`;
     this.target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     this.follow(SETTLE_MS);
     // Keep focus where the user is working: on Back if they pressed Back and can go further.
@@ -327,6 +394,7 @@ export class GuidedTour {
 
   private close(restoreFocus: boolean): void {
     this.index = -1;
+    this.part = -1;
     this.target = undefined;
     this.followUntil = 0;
     if (this.frame) this.view.cancelAnimationFrame(this.frame);
@@ -334,14 +402,27 @@ export class GuidedTour {
     this.element.hidden = true;
     this.documentRoot.removeEventListener("keydown", this.keydown, true);
     this.view.removeEventListener("resize", this.reposition);
+    this.view.removeEventListener("hashchange", this.historyChanged);
     this.documentRoot.removeEventListener("scroll", this.reposition, true);
     if (restoreFocus) {
-      const previous = this.returnFocus as HTMLElement | null | undefined;
-      const focus = isShown(previous) ? previous : this.options.fallbackFocus?.();
-      focus?.focus({ preventScroll: true });
+      this.giveFocusBack();
       this.options.ended?.();
     }
     this.returnFocus = undefined;
+  }
+
+  /**
+   * Gives focus back where it came from, else to the first fallback that is on
+   * screen and takes it. It checks that focus moved, because focusing an
+   * element that cannot take focus does nothing; it never settles on the page.
+   */
+  private giveFocusBack(): void {
+    for (const candidate of [this.returnFocus, ...(this.options.fallbackFocus?.() ?? [])]) {
+      const element = focusTarget(candidate);
+      if (!element || !isShown(element)) continue;
+      element.focus({ preventScroll: true });
+      if (this.documentRoot.activeElement === element) return;
+    }
   }
 }
 
@@ -353,11 +434,15 @@ type OfferStorage = Pick<Storage, "getItem" | "setItem">;
  * The first-run card that asks whether the user wants the tour. It shows
  * until the user answers, and once answered it does not come back: the
  * answer is kept in local storage. When storage is unavailable, the card
- * shows on each launch instead.
+ * shows on each launch instead. It steps aside while a screen the tour does
+ * not cover is on view, such as an import, and comes back after.
  */
 export class TourOffer {
   readonly element: HTMLElement;
   private readonly status: HTMLElement;
+  /** From showIfNew until the user answers. */
+  private asking = false;
+  private available = true;
 
   constructor(
     documentRoot: Pick<Document, "createElement">,
@@ -400,10 +485,22 @@ export class TourOffer {
     }
   }
 
-  /** Shows the card unless the user has answered it before. */
+  /** Shows the card unless the user has answered it before; true when it shows. */
   showIfNew(): boolean {
-    this.element.hidden = this.answered;
+    this.asking = !this.answered;
+    this.update();
     return !this.element.hidden;
+  }
+
+  /**
+   * False while the screen on view is not one the tour covers, such as Import
+   * New Product: the card hides, so it cannot be used to start the tour there,
+   * and it shows again once the user is back, until they answer it.
+   */
+  setAvailable(available: boolean): void {
+    this.available = available;
+    if (!available) this.status.textContent = "";
+    this.update();
   }
 
   answer(takeTour: boolean): void {
@@ -417,6 +514,11 @@ export class TourOffer {
       // Without storage the card simply asks again next time.
     }
     this.status.textContent = "";
-    this.element.hidden = true;
+    this.asking = false;
+    this.update();
+  }
+
+  private update(): void {
+    this.element.hidden = !(this.asking && this.available);
   }
 }
