@@ -130,7 +130,7 @@ export interface TourStartOptions {
 }
 
 type TourWindow = Pick<Window, "innerWidth" | "innerHeight" | "addEventListener" | "removeEventListener"
-  | "requestAnimationFrame" | "cancelAnimationFrame">;
+  | "requestAnimationFrame" | "cancelAnimationFrame" | "location">;
 
 export interface GuidedTourOptions {
   /**
@@ -174,11 +174,21 @@ export class GuidedTour {
   private followUntil = 0;
   private readonly reposition = () => this.follow(0);
   private readonly keydown = (event: KeyboardEvent) => this.handleKey(event);
+  /** The address's hash when the tour last showed a step, after any page it opened for that step. */
+  private shownHash = "";
   // The tour opens its pages without adding history entries, so Back or
   // Forward means the user is leaving: the page changes under the bubble. The
   // app changes pages on hashchange, with a listener added at start-up, so by
   // the time the tour's runs the new page is on screen and takes the focus.
   private readonly historyChanged = () => this.end();
+  // Back or Forward to an entry with the same hash fires popstate and no
+  // hashchange. The tour's own page changes make such entries: once it opens
+  // Attack paths from Help, Help's entry has the hash of the entry before it.
+  // When the hash did change, the hashchange that follows ends the tour, once
+  // the new page is on screen.
+  private readonly historyPopped = () => {
+    if (this.view.location.hash === this.shownHash) this.end();
+  };
 
   constructor(
     private readonly documentRoot: Document,
@@ -261,6 +271,7 @@ export class GuidedTour {
     this.documentRoot.addEventListener("keydown", this.keydown, true);
     this.view.addEventListener("resize", this.reposition);
     this.view.addEventListener("hashchange", this.historyChanged);
+    this.view.addEventListener("popstate", this.historyPopped);
     this.documentRoot.addEventListener("scroll", this.reposition, true);
     if (this.startPart(0)) {
       this.view.requestAnimationFrame(() => this.element.classList.remove("tour-fresh"));
@@ -324,6 +335,7 @@ export class GuidedTour {
   }
 
   private render(step: TourStep): void {
+    this.shownHash = this.view.location.hash;
     const position = `${this.index + 1} of ${this.steps.length}`;
     const label = this.parts.length > 1 ? this.parts[this.part]?.label : undefined;
     const connected = (later: TourStep) => !!later.target()?.isConnected;
@@ -403,6 +415,7 @@ export class GuidedTour {
     this.documentRoot.removeEventListener("keydown", this.keydown, true);
     this.view.removeEventListener("resize", this.reposition);
     this.view.removeEventListener("hashchange", this.historyChanged);
+    this.view.removeEventListener("popstate", this.historyPopped);
     this.documentRoot.removeEventListener("scroll", this.reposition, true);
     if (restoreFocus) {
       this.giveFocusBack();

@@ -25,7 +25,7 @@ README still described the views as read-only and gave a broken first-launch ste
 | `apps/desktop/index.html` | A **Help** tab in the main menu and its page: what tmodel does, a seven-step walkthrough from import to risk score, what each page shows, AI setup, a glossary and troubleshooting. The page names the browser preview's limits when it runs there. |
 | `apps/desktop/src/main.ts`, `app-navigation.ts` | `help` as an app view, so `#help` links work, and the tour and offer installed at start-up, told which screen is the import's. `AppNavigation.withoutHistory` lets the tour change pages without adding history entries. |
 | `apps/desktop/src/project-view.ts`, `project-controller.ts` | **Help** in a project's side menu, and the project menu following the app to Help (so the Risk Score panel hides). Each project menu button carries `data-project-page`, which the tour uses to find it. |
-| `apps/desktop/src/help.test.ts` and updated tests | 25 new tests (placement, the tour's parts and steps, skipping, focus, Escape, Back and Forward, the offer, the steps for each place, the Help page's wiring beside an import screen) plus checks for the new tab, the project menu, the Help page's markup and page changes without history. |
+| `apps/desktop/src/help.test.ts` and updated tests | 27 new tests (placement, the tour's parts and steps, skipping, focus, Escape, Back and Forward, including Back to an entry with the same hash at any step, the offer, the steps for each place, the Help page's wiring beside an import screen) plus checks for the new tab, the project menu, the Help page's markup and page changes without history. |
 | `docs/app/` | The browser preview rebuilt with `render_app.py`; only the app bundle changed. |
 | `README.md` | Reorganized for two readers: **Use the app** (the tour, the seven steps, the pages, AI setup) first, then **Try it in five minutes**, then **Take over the project** (how the pieces fit, where things live, setup, checks, how the team works, known limits, open work), with the model reference after. Stale lines fixed: the views are no longer read-only, the packaged app bundles the library, and the first-launch steps are complete. |
 
@@ -148,10 +148,49 @@ count only after a person accepts them in Review & Edit") is used instead; and
 after Back, focus went to the page being left, because the tour ended on
 `popstate`.
 
+## Third round: @kriishnaa-18's re-review
+
+@kriishnaa-18 re-reviewed ed7bdb1 and found four of the five findings resolved.
+One P3 on browser history remained: Back or Forward between two history entries
+with the same hash left the tour open. She asked that `popstate` be handled
+alongside `hashchange`, with a targeted regression test.
+
+**Cause.** The second round ended the tour on `hashchange` alone. Back or Forward
+to an entry with the same hash fires `popstate` and no `hashchange`, and the
+tour's own page changes make such entries. Started from Help, the tour replaces
+Help's entry as it opens each tab, so once it opens Attack paths, Help's entry
+reads `#paths`, the same as the entry before it when the user came to Help from
+Attack paths. Back then fired no `hashchange`, and the tour stayed open.
+
+**Change.** The tour now listens for `popstate` too. It remembers the address's
+hash each time it shows a step, after any page it opened for that step. On
+`popstate`, if the hash is still that one, no `hashchange` will follow, so the
+tour ends there. If the hash changed, it leaves the ending to the `hashchange`
+that follows, so focus still lands on the page Back reached: the reason the
+second round stopped ending on `popstate`. Both listeners come off when the tour
+ends.
+
+**Tests.** A new test starts a tour on Help, lets its step open Attack paths and
+fires `popstate` with the hash unchanged: the tour ends, focus goes to the
+selected tab, and no listener is left. A second new test does the same in a
+two-step tour whose second step opens Attack paths, so the hash must be taken
+at each step, not only the first; a check of this round by a second Claude Code
+agent found that case untested. The second round's Back test now changes
+the hash before it fires `popstate`, as a browser does, and still checks that
+`popstate` alone doesn't end the tour when a `hashchange` will follow. The
+"shows nothing" test checks that no `popstate` listener is left either. Undoing
+any one of five parts (the listener, taking the hash after the step's page
+change, taking it at every step, the hash check, removing the listener) fails a
+test.
+
+Nothing else changed in this round.
+
 ## Human review status
 
 @Clovier asked for this work. @kriishnaa-18 reviewed the first round and requested
-changes; the second round above answers them. Nothing in it has been accepted yet:
+changes; the second round above answers them. Her re-review of the second round
+found four of the five resolved, and the third round answers the last one.
+Nothing in it has been accepted yet:
 the help text, the tour's steps and the README restructure are proposals for review
 in the pull request. No `DEC-*` is touched. The Help page and the README keep the
 project's rule that AI drafts are proposals until a person accepts them.
@@ -199,5 +238,24 @@ Second round, after @kriishnaa-18's review:
   or to the selected tab once the tour has moved on. The 9-step project tour
   still ends on Help. In the rebuilt browser preview the tour runs its 6 steps,
   and Back during it ends it the same way.
+- Not checked: the packaged app's WebKit view, and the engine's tests, since no
+  engine file changed.
+
+Third round, after @kriishnaa-18's re-review:
+
+- `npm run typecheck`: no errors. `npm run build`: passes. `npm test`: 1,038
+  tests, 1,037 passed; the one failure is the contrast test again (the machine's
+  appearance is still dark).
+- Undoing any one of the five parts of the change fails a test.
+- `render_app.py` rebuilt `docs/app/`: only the app bundle changed, and
+  `--check` says it is up to date.
+- In headless Chrome at 1280 by 800, through the development server with the
+  engine (no mock): after Attack paths, then Help, the tour started on Help
+  reached "4 of 7" on Attack paths without adding a history entry, and Back, to
+  an entry with the same hash, ended it with focus on the Attack paths tab.
+  Started on Help after Model report, Back still ends the tour once the app has
+  switched, with focus on the Model report tab. In the rebuilt browser preview
+  the same steps reached "3 of 6" on Attack paths, and Back ended the tour the
+  same way.
 - Not checked: the packaged app's WebKit view, and the engine's tests, since no
   engine file changed.

@@ -95,6 +95,8 @@ const view = () => {
   return {
     innerWidth: 1280,
     innerHeight: 800,
+    /** The address: a browser updates its hash before it fires popstate. */
+    location: { hash: "" },
     addEventListener: vi.fn((type: string, listener: () => void) => {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type)!.add(listener);
@@ -411,8 +413,11 @@ describe("guided tour", () => {
     t.win.addEventListener("hashchange", () => {
       selected = reached;
     });
+    t.win.location.hash = "#paths";
     t.guided.start(one(step(() => a, "A")));
-    // popstate comes first, before the app has changed anything, so it is not the tour's cue.
+    // popstate comes first: the address already has the new hash, but the app
+    // has changed nothing yet, so it is not the tour's cue.
+    t.win.location.hash = "#report";
     t.win.fire("popstate");
     expect(t.guided.isOpen).toBe(true);
     t.win.fire("hashchange");
@@ -422,6 +427,51 @@ describe("guided tour", () => {
     expect(ended).toHaveBeenCalledTimes(1);
     // Only the app's own listener is left.
     expect(t.win.listening("hashchange")).toBe(1);
+    expect(t.win.listening("popstate")).toBe(0);
+  });
+
+  it("ends when Back or Forward reaches an entry with the same hash, which fires popstate and no hashchange", () => {
+    const doc = new TourDocument();
+    const selected = doc.target("paths-tab");
+    const a = doc.target("a");
+    const ended = vi.fn();
+    const t = tour(doc, { ended, fallbackFocus: () => [selected] });
+    // Started from Help, the tour opens Attack paths in place of Help's entry,
+    // so that entry now has the hash of the entry before it.
+    t.win.location.hash = "#help";
+    t.guided.start(one(step(() => a, "A", { prepare: () => { t.win.location.hash = "#paths"; } })));
+    expect(t.guided.isOpen).toBe(true);
+    // Back to that entry: the hash stays #paths, so the browser fires popstate alone.
+    t.win.fire("popstate");
+    expect(t.guided.isOpen).toBe(false);
+    expect(t.layer.hidden).toBe(true);
+    expect(doc.activeElement).toBe(selected);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(t.win.listening("popstate")).toBe(0);
+    expect(t.win.listening("hashchange")).toBe(0);
+  });
+
+  it("remembers the hash at each step, so the same-hash Back still ends it after a later step opens a page", () => {
+    const doc = new TourDocument();
+    const selected = doc.target("paths-tab");
+    const a = doc.target("a");
+    const b = doc.target("b");
+    const ended = vi.fn();
+    const t = tour(doc, { ended, fallbackFocus: () => [selected] });
+    // The first step stays on Help; only the second opens Attack paths.
+    t.win.location.hash = "#help";
+    t.guided.start(one(
+      step(() => a, "A"),
+      step(() => b, "B", { prepare: () => { t.win.location.hash = "#paths"; } }),
+    ));
+    t.next().click();
+    expect(t.title()).toBe("B");
+    // Back to Help's entry, which now reads #paths: popstate alone.
+    t.win.fire("popstate");
+    expect(t.guided.isOpen).toBe(false);
+    expect(doc.activeElement).toBe(selected);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(t.win.listening("popstate")).toBe(0);
   });
 
   it("shows nothing when no step can show", () => {
@@ -433,6 +483,7 @@ describe("guided tour", () => {
     expect(t.layer.hidden).toBe(true);
     expect(doc.listening("keydown")).toBe(0);
     expect(t.win.listening("hashchange")).toBe(0);
+    expect(t.win.listening("popstate")).toBe(0);
   });
 
   it("ignores clicks outside the bubble without moving focus", () => {
