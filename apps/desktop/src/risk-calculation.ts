@@ -2,9 +2,9 @@
 import type { ModelReport } from "./model-report";
 import { html, type SafeHtml } from "./safe-html.ts";
 
+import { IMPACT_CATEGORIES as CATEGORIES, type ImpactCategory as Category } from "./risk-categories";
+
 export const RISK_MATRIX = "annex-h-table-h8";
-const CATEGORIES = ["safety", "financial", "operational", "privacy"] as const;
-type Category = typeof CATEGORIES[number];
 type Vector<T> = Record<Category, T>;
 interface Route {
   id: string;

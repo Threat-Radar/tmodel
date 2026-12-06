@@ -8,10 +8,11 @@ import type { AttackPathResponse } from "./graph-types";
 import type { EngineGraphResponse, ModelReportInput, ModelSummary } from "./model-types";
 import { parseRiskCalculation, RISK_MATRIX, type RiskCalculation } from "./risk-calculation";
 
+import { IMPACT_CATEGORIES, type ImpactCategory } from "./risk-categories";
+export { IMPACT_CATEGORIES, type ImpactCategory } from "./risk-categories";
+
 /** The one matrix profile the review operations accept (HUMAN_REVIEW.md). */
 export const REVIEW_MATRIX = RISK_MATRIX;
-export const IMPACT_CATEGORIES = ["safety", "financial", "operational", "privacy"] as const;
-export type ImpactCategory = typeof IMPACT_CATEGORIES[number];
 export const FEASIBILITY_VALUES = ["high", "medium", "low", "very_low"] as const;
 export type FeasibilityValue = typeof FEASIBILITY_VALUES[number];
 export const SEVERITY_VALUES = ["negligible", "moderate", "major", "severe"] as const;
@@ -230,6 +231,8 @@ const KINDS: Readonly<Record<string, ReviewFailureKind>> = {
   workspace_failure: "unavailable",
   internal_error: "unexpected",
   network_error: "network",
+  native_timeout: "network",
+  native_oversized: "malformed",
   malformed_response: "malformed",
 };
 
@@ -242,6 +245,7 @@ export class ReviewApiError extends Error {
     message: string,
     readonly details: {
       status?: number;
+      dispatched?: boolean;
       fields?: readonly ReviewFieldError[];
       currentRevision?: string;
     } = {},

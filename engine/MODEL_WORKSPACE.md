@@ -248,6 +248,14 @@ Error bodies are the `ReviewError` shape from `engine/review_workspace.py`, the 
 
 ## Limits
 
+- Native desktop model and version lists retain a 30-second deadline and a 32 MiB
+  response cap. Review context, refresh and save allow 60 seconds and 64 MiB because
+  they may return several projections of a single model, whose YAML can be up to
+  16 MiB. These are per-request bounds, including HTTP framing. Very large models
+  can still exceed the response cap. Saving review changes opens a separate socket
+  from cancellable reads. A timeout, disconnect or invalid answer after dispatch
+  leaves the save outcome uncertain. Check authoritative version history before
+  trying the write again.
 - Without `fcntl` (Windows), saves and lookups are serialized within one engine process
   only: two engines there share no lock, so "not saved" holds only within the engine
   that recorded it, and a save can set aside another engine's marked file before that

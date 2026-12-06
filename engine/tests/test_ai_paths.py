@@ -683,6 +683,61 @@ def test_serve_passes_the_ai_switch(monkeypatch, argv, on):
     assert seen["ai_enabled"] is on
 
 
+@pytest.mark.parametrize(
+    ("setting", "value", "guidance"),
+    [
+        ("TMODEL_OLLAMA_URL", "http://[private-marker", "Ollama URL"),
+        ("TMODEL_OLLAMA_URL", "http://private-marker.example:11434", "Ollama URL"),
+        ("TMODEL_OLLAMA_URL", "http://private-marker@127.0.0.1:11434", "Ollama URL"),
+        ("TMODEL_AI_MODEL", "private-marker:cloud", "choose a local model"),
+    ],
+)
+def test_invalid_ai_configuration_keeps_desktop_server_available(
+    monkeypatch, setting, value, guidance, capsys
+):
+    from workspace_support import TOKEN
+
+    monkeypatch.setenv(setting, value)
+    entered = False
+
+    def exercise(httpd):
+        nonlocal entered
+        entered = True
+        thread = threading.Thread(target=httpd.serve_forever_original, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+            assert call(base, "/health")[0] == 200
+            assert call(base, "/graph?file=mvp-01-software-doc-service.yaml")[0] == 200
+            bearer = {"Authorization": f"Bearer {TOKEN}"}
+            assert call(base, "/workspace/models", headers=bearer)[0] == 200
+            assert call(base, "/workspace/models")[0] == 403
+            status, _, body = call(base, "/ai/status")
+            assert (status, body["enabled"], body["ready"], body["reason"]) == (
+                200,
+                False,
+                False,
+                "not_enabled",
+            )
+            assert guidance in body["setup"][0] and "private-marker" not in str(body)
+            assert call(base, "/ai/attack-paths", {"model_text": "a: 1"})[0] == 503
+            assert call(base, "/ai/project/generate", {}, headers=bearer)[0] == 503
+            assert httpd.RequestHandlerClass.import_enabled
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=5)
+
+    monkeypatch.setattr(
+        ThreadingHTTPServer,
+        "serve_forever_original",
+        ThreadingHTTPServer.serve_forever,
+        raising=False,
+    )
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", exercise)
+    server.serve(port=0, ai_enabled=True, import_enabled=True, host_token=TOKEN)
+    assert entered and "private-marker" not in capsys.readouterr().out
+
+
 def test_the_ai_paths_command(monkeypatch, ollama, model_text, tmp_path, capsys):
     monkeypatch.setenv("TMODEL_OLLAMA_URL", ollama.url)
     monkeypatch.setenv("TMODEL_AI_MODEL", MODEL)

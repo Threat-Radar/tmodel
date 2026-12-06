@@ -883,6 +883,7 @@ describe("first assessment for a threat without a route", () => {
       const path = new URL(String(input)).pathname;
       if (!path.startsWith("/reviews/")) return backend.fetch(input, init);
       const payload = JSON.parse(String(init?.body));
+      if (payload.model_id !== ID) return backend.fetch(input, init);
       const prior = payload.revision === "v001";
       if (path === "/reviews/context") {
         contexts.push(payload);
@@ -973,6 +974,8 @@ describe("first assessment for a threat without a route", () => {
     h.workbench.handleClick(target({ "data-review-action": "load-version", "data-version": "v002" }));
     await tick();
     expect(h.workbench.unsavedCount).toBe(3);
+    expect(h.body()).toContain("discard it to edit this version's review or existing assessments");
+    expect(h.body()).not.toContain('data-review-field="impact"');
     expect(h.body()).not.toContain("Use draft on this version");
     expect(h.save().getAttribute("aria-disabled")).toBe("true");
     await h.workbench.save();
@@ -982,6 +985,25 @@ describe("first assessment for a threat without a route", () => {
     await tick();
     expect(h.body()).not.toContain('data-review-field="initial-impact"');
     expect(h.workbench.unsavedCount).toBe(3);
+    await h.controller.viewVersion("v002");
+    await tick();
+    expect(h.workbench.unsavedCount).toBe(3);
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    h.workbench.handleClick(target({ "data-review-action": "discard" }));
+    expect(h.body()).toContain('data-review-field="impact"');
+    const scoreId = impactOnly.create.response.created_risk_score_id;
+    h.workbench.handleChange(target({ "data-review-field": "impact", "data-target": scoreId,
+      "data-category": "privacy" }, { value: "major" }));
+    expect(h.workbench.unsavedCount).toBe(1);
+    const original = h.controller.openProjectVersions!;
+    expect(await h.controller.createProject(SECOND_SOURCE)).toBe(true);
+    await tick();
+    expect(h.controller.target()?.projectId).toBe(SECOND_ID);
+    expect(h.workbench.unsavedCount).toBe(0);
+    expect(h.workbench.unsavedForProject(ID)).toBe(1);
+    expect(await h.controller.open(original)).toBe(true);
+    await tick();
+    expect(h.workbench.unsavedCount).toBe(1);
   });
 
   it("keeps the creation outcome uncertain when the successor only matches ratings", async () => {

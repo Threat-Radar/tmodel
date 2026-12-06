@@ -359,6 +359,12 @@ Existing RiskScores keep their saved stakeholder, including a legacy software
 agent reference; this new-choice policy does not rewrite or block exact-ID
 impact updates to those scores.
 
+A first-assessment draft is scoped to its project, target and originating revision.
+Historical views keep it read-only. To continue it on a current version that still
+permits creation, choose **Use draft on this version**. If a RiskScore already
+exists on the current version, review and discard the incompatible draft before
+editing the existing score by its persisted ID.
+
 ### Request and result
 
 Use the ordinary selection, explicit matrix and expected revision:

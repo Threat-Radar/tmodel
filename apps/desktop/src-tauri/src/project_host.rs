@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,10 @@ use crate::engine::{EngineState, ENGINE_PORT};
 
 const PROOF_DOMAIN: &[u8] = b"tmodel-host-session-v1:";
 const MAX_RESPONSE: u64 = 32 * 1024 * 1024;
+// Review refresh/save answers contain several projections of the same 16 MiB model.
+const MAX_REVIEW_RESPONSE: u64 = 64 * 1024 * 1024;
+const WORKSPACE_TIMEOUT: Duration = Duration::from_secs(30);
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_MODEL_TEXT: usize = 16 * 1024 * 1024;
 const MAX_RESPONSE_HEADERS: u64 = 4096;
 const MAX_PROOF_RESPONSE: u64 = 4096;
@@ -189,22 +194,76 @@ fn raw_request(
     Ok((status, answer))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TransportError {
+    Connection,
+    Ownership,
+    NotEnabled,
+    Timeout,
+    Oversized,
+    Malformed,
+    Cancelled,
+    InvalidRequest,
+}
+
+impl TransportError {
+    fn io(error: &std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => Self::Timeout,
+            _ => Self::Connection,
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::Connection => "The local engine connection closed or could not be opened.",
+            Self::Ownership => "The desktop app could not verify the local engine session.",
+            Self::NotEnabled => "This operation is disabled in the local engine.",
+            Self::Timeout => "The local engine request timed out.",
+            Self::Oversized => "The engine response is too large.",
+            Self::Malformed => "The engine returned an invalid response.",
+            Self::Cancelled => "The request was cancelled.",
+            Self::InvalidRequest => "The project request is invalid.",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRequestError {
+    code: TransportError,
+    dispatched: bool,
+}
+
+impl ProjectRequestError {
+    fn before_dispatch(code: TransportError) -> Self {
+        Self {
+            code,
+            dispatched: false,
+        }
+    }
+}
+
 fn verified_project_answer(
     port: u16,
     credentials: &HostCredentials,
-    method: &str,
     route: &str,
     body: &Value,
-) -> Result<EngineAnswer, String> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let connection = open_verified_connection(port, credentials, "Project", deadline)?;
+    timeout: Duration,
+    limit: u64,
+) -> Result<EngineAnswer, ProjectRequestError> {
+    let deadline = Instant::now() + timeout;
+    let connection = prove_connection(port, credentials, "Project", deadline)
+        .map_err(ProjectRequestError::before_dispatch)?;
     send_project_answer(
         &connection,
         port,
         credentials,
-        (method, route),
+        ("POST", route),
         body,
         deadline,
+        limit,
     )
 }
 
@@ -215,22 +274,40 @@ fn send_project_answer(
     (method, route): (&str, &str),
     body: &Value,
     deadline: Instant,
-) -> Result<EngineAnswer, String> {
-    let stream = connection.take()?;
+    limit: u64,
+) -> Result<EngineAnswer, ProjectRequestError> {
+    let stream = connection.take().map_err(|_| {
+        ProjectRequestError::before_dispatch(if connection.cancelled.load(Ordering::Acquire) {
+            TransportError::Cancelled
+        } else {
+            TransportError::Connection
+        })
+    })?;
     let payload = if method == "POST" {
-        serde_json::to_vec(body).map_err(|_| "Invalid project request.")?
+        serde_json::to_vec(body)
+            .map_err(|_| ProjectRequestError::before_dispatch(TransportError::InvalidRequest))?
     } else {
         Vec::new()
     };
+    remaining(deadline)
+        .map_err(|_| ProjectRequestError::before_dispatch(TransportError::Timeout))?;
     send_authenticated(
         &stream,
         port,
         &credentials.token,
-        method,
-        route,
+        (method, route),
         &payload,
         deadline,
+        limit,
     )
+    .map_err(|code| ProjectRequestError {
+        code: if connection.cancelled.load(Ordering::Acquire) {
+            TransportError::Cancelled
+        } else {
+            code
+        },
+        dispatched: true,
+    })
 }
 
 fn verified_project_request(
@@ -242,7 +319,15 @@ fn verified_project_request(
     let EngineAnswer {
         status,
         body: answer,
-    } = verified_project_answer(port, credentials, "POST", route, body)?;
+    } = verified_project_answer(
+        port,
+        credentials,
+        route,
+        body,
+        WORKSPACE_TIMEOUT,
+        MAX_RESPONSE,
+    )
+    .map_err(|failure| failure.code.message())?;
     if !(200..300).contains(&status) {
         let message = answer
             .pointer("/error/message")
@@ -393,6 +478,7 @@ pub async fn project_host_session(window: WebviewWindow, app: AppHandle) -> Resu
 struct VerifiedEngineConnection {
     verified: Mutex<Option<TcpStream>>,
     cancellation: TcpStream,
+    cancelled: AtomicBool,
 }
 
 impl VerifiedEngineConnection {
@@ -405,6 +491,7 @@ impl VerifiedEngineConnection {
     }
 
     fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
         let _ = self.cancellation.shutdown(Shutdown::Both);
     }
 }
@@ -442,34 +529,48 @@ fn open_verified_connection(
     scope: &str,
     deadline: Instant,
 ) -> Result<VerifiedEngineConnection, String> {
-    let unavailable = |_| "unverified_engine".to_string();
+    prove_connection(port, credentials, scope, deadline).map_err(|error| match error {
+        TransportError::NotEnabled => "not_enabled".into(),
+        _ => "unverified_engine".into(),
+    })
+}
+
+fn prove_connection(
+    port: u16,
+    credentials: &HostCredentials,
+    scope: &str,
+    deadline: Instant,
+) -> Result<VerifiedEngineConnection, TransportError> {
     let deadline = deadline.min(Instant::now() + PROOF_TIMEOUT);
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let socket = TcpStream::connect_timeout(
         &address,
         remaining(deadline)
-            .map_err(unavailable)?
+            .map_err(|error| TransportError::io(&error))?
             .min(Duration::from_millis(500)),
     )
-    .map_err(unavailable)?;
-    let challenge = random_hex(32)?;
+    .map_err(|error| TransportError::io(&error))?;
+    let challenge = random_hex(32).map_err(|_| TransportError::Ownership)?;
     let probe = format!("GET /host/health?challenge={challenge} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nX-Tmodel-{scope}: 1\r\n\r\n");
-    write_before(&socket, probe.as_bytes(), deadline).map_err(unavailable)?;
+    write_before(&socket, probe.as_bytes(), deadline)
+        .map_err(|error| TransportError::io(&error))?;
     let proof = DeadlineReader {
         socket: &socket,
         deadline,
     };
-    let (answer, keep_alive) =
-        read_engine_response(proof, MAX_PROOF_RESPONSE).map_err(|_| "unverified_engine")?;
+    let (answer, keep_alive) = read_engine_response(proof, MAX_PROOF_RESPONSE)?;
     if answer.status != 200 || !verify_proof(&credentials.token, &challenge, &answer.body) {
-        return Err("unverified_engine".into());
+        return Err(TransportError::Ownership);
     }
     if !keep_alive {
-        return Err("not_enabled".into());
+        return Err(TransportError::NotEnabled);
     }
     Ok(VerifiedEngineConnection {
-        cancellation: socket.try_clone().map_err(unavailable)?,
+        cancellation: socket
+            .try_clone()
+            .map_err(|error| TransportError::io(&error))?,
         verified: Mutex::new(Some(socket)),
+        cancelled: AtomicBool::new(false),
     })
 }
 
@@ -501,20 +602,20 @@ fn send_authenticated(
     socket: &TcpStream,
     port: u16,
     token: &str,
-    method: &str,
-    route: &str,
+    (method, route): (&str, &str),
     payload: &[u8],
     deadline: Instant,
-) -> Result<EngineAnswer, String> {
+    limit: u64,
+) -> Result<EngineAnswer, TransportError> {
     let header = format!("{method} {route} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len());
     write_before(socket, header.as_bytes(), deadline)
         .and_then(|()| write_before(socket, payload, deadline))
-        .map_err(|_| "The verified engine request did not finish.")?;
-    let (answer, _) = read_engine_response(DeadlineReader { socket, deadline }, MAX_RESPONSE)?;
-    remaining(deadline).map_err(|_| "The engine response timed out.")?;
+        .map_err(|error| TransportError::io(&error))?;
+    let (answer, _) = read_engine_response(DeadlineReader { socket, deadline }, limit)?;
+    remaining(deadline).map_err(|error| TransportError::io(&error))?;
     // The secret is native-only even if a faulty engine reflects it.
     if contains_credential(&answer.body, token) {
-        return Err("The engine returned an invalid response.".into());
+        return Err(TransportError::Malformed);
     }
     Ok(answer)
 }
@@ -546,46 +647,69 @@ impl Read for DeadlineReader<'_> {
     }
 }
 
-fn read_engine_headers(mut headers: impl BufRead) -> Option<(u16, u64, bool)> {
+fn read_engine_headers(mut headers: impl BufRead) -> Result<(u16, u64, bool), TransportError> {
+    let invalid = TransportError::Malformed;
     let mut line = String::new();
-    headers.read_line(&mut line).ok()?;
+    let read_line = |headers: &mut _, line: &mut String| {
+        BufRead::read_line(headers, line).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                TransportError::Malformed
+            } else {
+                TransportError::io(&error)
+            }
+        })
+    };
+    if read_line(&mut headers, &mut line)? == 0 {
+        return Err(TransportError::Connection);
+    }
+    if !line.ends_with("\r\n") {
+        return Err(invalid);
+    }
     let mut status_line = line.split_ascii_whitespace();
     if !matches!(status_line.next(), Some("HTTP/1.0" | "HTTP/1.1")) {
-        return None;
+        return Err(invalid);
     }
-    let status = status_line.next()?.parse().ok()?;
+    let status = status_line
+        .next()
+        .ok_or(invalid)?
+        .parse()
+        .map_err(|_| invalid)?;
     if !(200..=599).contains(&status) {
-        return None;
+        return Err(invalid);
     }
     let mut length = None;
     let mut connection = None;
     loop {
         line.clear();
-        if headers.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        if line == "\r\n" {
+        read_line(&mut headers, &mut line)?;
+        let header = line.strip_suffix("\r\n").ok_or(invalid)?;
+        if header.is_empty() {
             break;
         }
-        let (key, value) = line.split_once(':')?;
+        let (key, value) = header.split_once(':').ok_or(invalid)?;
         if key.eq_ignore_ascii_case("content-length") {
+            let value = value.trim();
             if length.is_some()
-                || value.trim().is_empty()
-                || !value.trim().bytes().all(|byte| byte.is_ascii_digit())
+                || value.is_empty()
+                || !value.bytes().all(|byte| byte.is_ascii_digit())
             {
-                return None;
+                return Err(invalid);
             }
-            length = Some(value.trim().parse::<u64>().ok()?);
+            length = Some(
+                value
+                    .parse::<u64>()
+                    .map_err(|_| TransportError::Oversized)?,
+            );
         } else if key.eq_ignore_ascii_case("transfer-encoding")
             || (key.eq_ignore_ascii_case("connection")
                 && connection
                     .replace(value.trim().eq_ignore_ascii_case("keep-alive"))
                     .is_some())
         {
-            return None;
+            return Err(invalid);
         }
     }
-    Some((status, length?, connection.unwrap_or(false)))
+    Ok((status, length.ok_or(invalid)?, connection.unwrap_or(false)))
 }
 
 #[derive(Serialize)]
@@ -597,20 +721,22 @@ pub struct EngineAnswer {
 fn read_engine_response(
     socket: impl Read,
     response_limit: u64,
-) -> Result<(EngineAnswer, bool), &'static str> {
+) -> Result<(EngineAnswer, bool), TransportError> {
     let mut reader = BufReader::new(socket.take(response_limit));
     let (status, length, keep_alive) =
-        read_engine_headers((&mut reader).take(MAX_RESPONSE_HEADERS))
-            .ok_or("The engine returned invalid response headers.")?;
+        read_engine_headers((&mut reader).take(MAX_RESPONSE_HEADERS))?;
     let remaining = reader.get_ref().limit() + reader.buffer().len() as u64;
     if length > remaining {
-        return Err("The engine response is too large.");
+        return Err(TransportError::Oversized);
     }
     let mut response = reader.take(length);
     let body =
-        serde_json::from_reader(&mut response).map_err(|_| "The engine returned invalid JSON.")?;
+        serde_json::from_reader(&mut response).map_err(|error| match error.io_error_kind() {
+            Some(kind) => TransportError::io(&kind.into()),
+            None => TransportError::Malformed,
+        })?;
     if response.limit() != 0 {
-        return Err("The engine response was incomplete.");
+        return Err(TransportError::Malformed);
     }
     Ok((EngineAnswer { status, body }, keep_alive))
 }
@@ -632,7 +758,7 @@ fn send_import(
     drop(payload);
     // Imports already allow the length declared by the verified engine. Future
     // operations should supply the bound from their own response contract.
-    let (answer, _) = read_engine_response(stream, u64::MAX)?;
+    let (answer, _) = read_engine_response(stream, u64::MAX).map_err(TransportError::message)?;
     Ok(answer)
 }
 
@@ -687,6 +813,13 @@ pub enum ProjectReadOperation {
 }
 
 impl ProjectReadOperation {
+    fn limits(&self) -> (Duration, u64) {
+        match self {
+            Self::Context | Self::Refresh => (REVIEW_TIMEOUT, MAX_REVIEW_RESPONSE),
+            Self::Models | Self::Versions => (WORKSPACE_TIMEOUT, MAX_RESPONSE),
+        }
+    }
+
     fn route(&self, request: &Value) -> Result<(&'static str, String), String> {
         Ok(match self {
             Self::Models => ("GET", "/workspace/models".into()),
@@ -712,8 +845,11 @@ struct ProjectReadConnection {
 }
 
 impl ProjectReadConnection {
-    fn read(&self, port: u16, request: &Value) -> Result<EngineAnswer, String> {
-        let (method, route) = self.operation.route(request)?;
+    fn read(&self, port: u16, request: &Value) -> Result<EngineAnswer, ProjectRequestError> {
+        let (method, route) = self
+            .operation
+            .route(request)
+            .map_err(|_| ProjectRequestError::before_dispatch(TransportError::InvalidRequest))?;
         send_project_answer(
             &self.socket,
             port,
@@ -721,6 +857,7 @@ impl ProjectReadConnection {
             (method, &route),
             request,
             self.deadline,
+            self.operation.limits().1,
         )
     }
 }
@@ -736,16 +873,13 @@ pub async fn open_project_read(
     window: WebviewWindow,
     app: AppHandle,
     operation: ProjectReadOperation,
-) -> Result<ResourceId, String> {
-    trusted_window(&window)?;
-    if !app.state::<EngineState>().owned() {
-        return Err("This engine has no desktop project session.".into());
-    }
-    let credentials = app.state::<ProjectHostState>().credentials()?;
+) -> Result<ResourceId, ProjectRequestError> {
+    let credentials = owned_project_credentials(&window, &app)?;
     let connection = tauri::async_runtime::spawn_blocking(move || {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let socket = open_verified_connection(ENGINE_PORT, &credentials, "Project", deadline)?;
-        Ok::<_, String>(ProjectReadConnection {
+        let deadline = Instant::now() + operation.limits().0;
+        let socket = prove_connection(ENGINE_PORT, &credentials, "Project", deadline)
+            .map_err(ProjectRequestError::before_dispatch)?;
+        Ok::<_, ProjectRequestError>(ProjectReadConnection {
             socket,
             credentials,
             operation,
@@ -753,9 +887,11 @@ pub async fn open_project_read(
         })
     })
     .await
-    .map_err(|_| "The project connection did not open.".to_string())??;
+    .map_err(|_| ProjectRequestError::before_dispatch(TransportError::Connection))??;
     if !app.state::<EngineState>().owned() {
-        return Err("This engine has no desktop project session.".into());
+        return Err(ProjectRequestError::before_dispatch(
+            TransportError::Ownership,
+        ));
     }
     Ok(window.resources_table().add(connection))
 }
@@ -766,18 +902,15 @@ pub async fn read_project(
     app: AppHandle,
     connection: ResourceId,
     request: Value,
-) -> Result<EngineAnswer, String> {
-    trusted_window(&window)?;
-    if !app.state::<EngineState>().owned() {
-        return Err("This engine has no desktop project session.".into());
-    }
+) -> Result<EngineAnswer, ProjectRequestError> {
+    owned_project_credentials(&window, &app)?;
     let connection = window
         .resources_table()
         .get::<ProjectReadConnection>(connection)
-        .map_err(|_| "The project read connection is unavailable.")?;
+        .map_err(|_| ProjectRequestError::before_dispatch(TransportError::Cancelled))?;
     tauri::async_runtime::spawn_blocking(move || connection.read(ENGINE_PORT, &request))
         .await
-        .map_err(|_| "The project read did not finish.".to_string())?
+        .map_err(|_| ProjectRequestError::before_dispatch(TransportError::Connection))?
 }
 
 #[tauri::command]
@@ -785,23 +918,39 @@ pub async fn save_project_changes(
     window: WebviewWindow,
     app: AppHandle,
     request: Value,
-) -> Result<EngineAnswer, String> {
-    trusted_window(&window)?;
-    if !app.state::<EngineState>().owned() {
-        return Err("This engine has no desktop project session.".into());
-    }
-    let credentials = app.state::<ProjectHostState>().credentials()?;
+) -> Result<EngineAnswer, ProjectRequestError> {
+    let credentials = owned_project_credentials(&window, &app)?;
     tauri::async_runtime::spawn_blocking(move || {
         verified_project_answer(
             ENGINE_PORT,
             &credentials,
-            "POST",
             "/reviews/changes",
             &request,
+            REVIEW_TIMEOUT,
+            MAX_REVIEW_RESPONSE,
         )
     })
     .await
-    .map_err(|_| "The project save did not finish.".to_string())?
+    .map_err(|_| ProjectRequestError {
+        code: TransportError::Connection,
+        dispatched: true,
+    })?
+}
+
+fn owned_project_credentials(
+    window: &WebviewWindow,
+    app: &AppHandle,
+) -> Result<HostCredentials, ProjectRequestError> {
+    let denied = |_| ProjectRequestError::before_dispatch(TransportError::Ownership);
+    trusted_window(window).map_err(denied)?;
+    if !app.state::<EngineState>().owned() {
+        return Err(ProjectRequestError::before_dispatch(
+            TransportError::Ownership,
+        ));
+    }
+    app.state::<ProjectHostState>()
+        .credentials()
+        .map_err(denied)
 }
 
 #[derive(Deserialize)]
@@ -1209,7 +1358,7 @@ mod tests {
         let headers = b"HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\n";
         assert_eq!(
             read_engine_response(headers.as_slice(), headers.len() as u64 + 2).err(),
-            Some("The engine response is too large.")
+            Some(TransportError::Oversized)
         );
 
         for response in [
@@ -1229,6 +1378,76 @@ mod tests {
         let (answer, _) = read_engine_response(valid.as_slice(), valid.len() as u64).unwrap();
         assert_eq!(answer.status, 200);
         assert_eq!(answer.body, json!({}));
+    }
+
+    #[test]
+    fn review_response_limit_allows_multiple_large_model_projections() {
+        let size = MAX_RESPONSE as usize + 1024;
+        let value = "x".repeat(size - 2);
+        let header = format!("HTTP/1.0 200 OK\r\nContent-Length: {size}\r\n\r\n");
+        let response = || {
+            header
+                .as_bytes()
+                .chain(b"\"".as_slice())
+                .chain(value.as_bytes())
+                .chain(b"\"".as_slice())
+        };
+        assert_eq!(
+            read_engine_response(response(), MAX_RESPONSE).err(),
+            Some(TransportError::Oversized)
+        );
+        let (answer, _) = read_engine_response(response(), MAX_REVIEW_RESPONSE).unwrap();
+        assert_eq!(answer.body.as_str().unwrap().len(), value.len());
+        let too_large = format!(
+            "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n",
+            MAX_REVIEW_RESPONSE + 1
+        );
+        assert_eq!(
+            read_engine_response(too_large.as_bytes(), MAX_REVIEW_RESPONSE).err(),
+            Some(TransportError::Oversized)
+        );
+    }
+
+    #[test]
+    fn dispatched_review_save_timeout_and_disconnect_stay_ambiguous() {
+        use std::net::TcpListener;
+        for timeout in [true, false] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let probe = read_test_request(&mut socket);
+                socket.write_all(proof_response(&probe).as_bytes()).unwrap();
+                assert!(read_test_request(&mut socket).starts_with("POST /reviews/changes "));
+                if timeout {
+                    // A partial header must preserve the socket's timeout classification.
+                    socket
+                        .write_all(b"HTTP/1.0 200 OK\r\nContent-Length: ")
+                        .unwrap();
+                    std::thread::sleep(Duration::from_millis(650));
+                }
+            });
+            let failure = verified_project_answer(
+                port,
+                &test_credentials(),
+                "/reviews/changes",
+                &json!({}),
+                Duration::from_millis(350),
+                MAX_REVIEW_RESPONSE,
+            )
+            .err()
+            .unwrap();
+            assert!(failure.dispatched);
+            assert_eq!(
+                failure.code,
+                if timeout {
+                    TransportError::Timeout
+                } else {
+                    TransportError::Connection
+                }
+            );
+            server.join().unwrap();
+        }
     }
 
     #[test]
@@ -1415,7 +1634,10 @@ mod tests {
         waiting.recv_timeout(Duration::from_secs(3)).unwrap();
         let second = open(ProjectReadOperation::Refresh);
         Resource::close(first);
-        assert!(stalled.join().unwrap().is_err());
+        assert_eq!(
+            stalled.join().unwrap().err().unwrap().code,
+            TransportError::Cancelled
+        );
         assert_eq!(second.read(port, &json!({})).unwrap().status, 200);
         assert!(second.read(port, &json!({})).is_err());
         server.join().unwrap();

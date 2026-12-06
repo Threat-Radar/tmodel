@@ -2,7 +2,7 @@
 // Development replay and contract tests provide a synthetic fetch session.
 
 import { DEFAULT_ENGINE_URL } from "./engine";
-import type { nativeProjectRequest } from "./project-host";
+import { nativeProjectFailure, type nativeProjectRequest } from "./project-host";
 import {
   malformed,
   parseReviewContext,
@@ -70,7 +70,7 @@ export class ReviewApiClient {
         answer = await session.request(path, payload, signal);
       } catch (error) {
         if (isAbort(error)) throw error;
-        throw new ReviewApiError("network_error", "Could not reach the local engine.");
+        throw nativeProjectFailure(error);
       }
       if (answer.status < 200 || answer.status >= 300) throw reviewErrorFromResponse(answer.status, answer.body);
       return answer.body;

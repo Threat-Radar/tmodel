@@ -23,6 +23,7 @@ export interface ProposalPersistence {
   save(request: ProposalSaveRequest, signal: AbortSignal): Promise<unknown>;
   /** Resolve this exact operation even if another version was saved afterward. */
   finish?(source: ProposalSource, operationId: string): Promise<void>;
+  forget?(pending: PendingProposalSave): Promise<void>;
   lookup(source: ProposalSource, operationId: string, signal: AbortSignal): Promise<unknown>;
 }
 
@@ -55,3 +56,31 @@ export function parseProposalSaveOutcome(
   }
   return { status: "unknown" };
 }
+
+
+export interface PendingProposalSave extends ProposalSource {
+  operationId: string;
+}
+
+const recoveryMessages = {
+  close_other_project: "Close the current project before reopening the original project to check this save.",
+  folder_unavailable: "The original project folder could not be found. If it was moved or its drive is disconnected, reopen the original folder and check again.",
+  identity_changed: "The original location contains a replacement folder. The app cannot check the save against that copy.",
+  project_unreadable: "The original project data could not be read. Check the folder and its permissions, then try again.",
+  temporary: "The local engine could not verify the pending save. Try again when the engine and project are available.",
+  no_longer_pending: "The app could not find this pending record. Reopen the app to reload pending saves.",
+  original_available: "The original project is available. Check the save outcome against that project.",
+} as const;
+
+export class PendingRecoveryError extends Error {
+  readonly canForget: boolean;
+
+  constructor(reason: unknown) {
+    const code = typeof reason === "string" && Object.prototype.hasOwnProperty.call(recoveryMessages, reason)
+      ? reason as keyof typeof recoveryMessages : "temporary";
+    super(recoveryMessages[code]);
+    this.canForget = code === "folder_unavailable" || code === "identity_changed";
+  }
+}
+
+export const FORGET_PROPOSAL_WARNING = "Forgetting removes the local tracking record. The original outcome will remain unknown, and any version it saved stays in the project.";

@@ -9,10 +9,11 @@
 
 import { AiClient, sameProposalSource } from "./ai-client";
 import { nativeProposalRecovery, productionAiAdapters } from "./ai-native";
-import { AiProposalController } from "./ai-controller";
+import { AiProposalController, type ProposalState } from "./ai-controller";
 import { AiProposalPanel } from "./ai-panel";
 import { aiMockRequested, createAiMock, mockProposalReplay } from "./ai-mock";
-import type { ProposalPersistence } from "./ai-persistence";
+import { FORGET_PROPOSAL_WARNING, PendingRecoveryError, type PendingProposalSave, type ProposalPersistence } from "./ai-persistence";
+import { html } from "./safe-html";
 import aiStyles from "./ai-panel.css?inline";
 import type { AppNavigation, AppView } from "./app-navigation";
 import { HomeEntryPoints, type HomeActions } from "./home-entry";
@@ -167,6 +168,7 @@ export class DesktopProjects {
   private enterWorkspace: () => void = () => {};
   private readonly beforeEnter: (() => void)[] = [];
   private home?: HomeEntryPoints;
+  private readonly pendingRecovery: HTMLElement;
 
   constructor(private readonly options: DesktopProjectsOptions) {
     const { documentRoot, backend } = options;
@@ -225,6 +227,11 @@ export class DesktopProjects {
     this.chrome.announcer.className = "workspace-project-status";
     projectActions.append(this.chrome.announcer);
     options.header.append(projectActions);
+    this.pendingRecovery = documentRoot.createElement("section");
+    this.pendingRecovery.className = "ai-detached-recovery";
+    this.pendingRecovery.setAttribute("aria-label", "Pending proposal saves");
+    this.pendingRecovery.hidden = true;
+    projectActions.after(this.pendingRecovery);
     void backend.ready.then(() => { projectActions.hidden = !this.controller.projectsAvailable(); });
 
     // The project bar and side navigation follow the header; the Risk Score panel joins the views.
@@ -241,6 +248,7 @@ export class DesktopProjects {
       const ai = new AiProposalController({
         changed: (state) => {
           panel.render(state);
+          renderRecovery(state);
           if (saving === ai.isSaving) return;
           saving = ai.isSaving;
           this.controller.unsavedChanged();
@@ -249,7 +257,7 @@ export class DesktopProjects {
         reloadCurrent: async (source) => {
           const target = this.controller.target();
           if (!target || !sameProposalSource({ projectId: target.projectId, revision: target.version.id }, source)) return false;
-          return !!await this.controller.refreshVersions(true, true);
+          return !!await this.controller.refreshVersions(true, true, ai.state.working === "forget");
         },
         showSaved: async (source, revision, paths) => {
           const before = this.controller.target();
@@ -282,27 +290,72 @@ export class DesktopProjects {
       }
       toolbar.after(panel.element);
       this.controller.attachProposals({ update: (target) => ai.setTarget(target), isSaving: () => ai.isSaving });
+      let checking: string | undefined;
+      let confirming: string | undefined;
+      let recoveryMarkup = "";
+      const renderRecovery = (state: ProposalState) => {
+        const detached = state.pendingSaves.filter(({ pending }) => pending.projectId !== state.target?.projectId);
+        if (!detached.some(({ pending }) => pending.operationId === confirming)) confirming = undefined;
+        this.pendingRecovery.hidden = detached.length === 0;
+        const markup = html`${detached.map(({ pending, problem }) => html`<div class="review-notice">
+<p role="status"><strong>Pending proposal save from Version ${Number(pending.revision.slice(1))}</strong>${detached.length > 1 ? html` · Project ${pending.projectId.slice(-8)}` : ""}</p>
+<p>${checking === pending.operationId ? "Checking the original project…" : problem?.message ?? "Check the original project to learn whether this save committed."}</p>
+${confirming === pending.operationId ? html`<p>${FORGET_PROPOSAL_WARNING}</p>
+<button type="button" class="review-secondary" data-recovery-action="cancel" data-operation="${pending.operationId}">Keep Tracking</button>
+<button type="button" class="review-secondary" data-recovery-action="confirm" data-operation="${pending.operationId}">Forget Pending Save</button>`
+          : html`<button type="button" class="review-secondary" data-recovery-action="check" data-operation="${pending.operationId}"${checking || state.working ? " disabled" : ""}>Check Save Outcome</button>
+${problem?.canForget ? html`<button type="button" class="review-secondary" data-recovery-action="forget" data-operation="${pending.operationId}"${checking || state.working ? " disabled" : ""}>Forget Pending Save…</button>` : ""}`}
+</div>`)}`.value;
+        if (markup === recoveryMarkup) return;
+        const hadFocus = this.pendingRecovery.contains(documentRoot.activeElement);
+        recoveryMarkup = markup;
+        this.pendingRecovery.innerHTML = markup;
+        if (hadFocus) this.pendingRecovery.querySelector<HTMLElement>("button:enabled")?.focus();
+      };
+      const checkPending = async (pending: PendingProposalSave) => {
+        checking = pending.operationId;
+        try {
+          renderRecovery(ai.state);
+          if (this.controller.isOpen && this.controller.target()?.projectId !== pending.projectId) {
+            throw new PendingRecoveryError("close_other_project");
+          }
+          const projectId = await nativeProposalRecovery.reopen(pending);
+          if (projectId !== pending.projectId || !await this.controller.reopenPendingProposal(pending)) {
+            throw new PendingRecoveryError("temporary");
+          }
+          this.controller.navigate("paths");
+          ai.openPanel();
+          await ai.checkSave();
+          return true;
+        } catch (error) {
+          ai.reportPendingFailure(pending, error);
+          return false;
+        } finally {
+          checking = undefined;
+          renderRecovery(ai.state);
+        }
+      };
+      this.pendingRecovery.addEventListener("click", (event) => {
+        const button = (event.target as Element).closest<HTMLButtonElement>("[data-recovery-action]");
+        const entry = ai.state.pendingSaves.find(({ pending }) => pending.operationId === button?.dataset.operation);
+        if (!button || !entry || checking || ai.state.working) return;
+        const { pending } = entry;
+        if (button.dataset.recoveryAction === "check") void checkPending(pending);
+        else if (button.dataset.recoveryAction === "confirm" && confirming === pending.operationId) {
+          confirming = undefined;
+          void ai.forgetPending(pending);
+        } else {
+          confirming = button.dataset.recoveryAction === "forget" && entry.problem?.canForget ? pending.operationId : undefined;
+          renderRecovery(ai.state);
+        }
+      });
       if (!backend.mock) {
         void backend.ready.then(async () => {
-          if (!this.controller.projectsAvailable()) return;
           const pendingSaves = await nativeProposalRecovery.pending();
           for (const { projectId, revision, operationId } of pendingSaves) ai.restorePending({ projectId, revision }, operationId);
           for (const pending of pendingSaves) {
-            if (this.controller.isOpen) break;
-            try {
-              const projectId = await nativeProposalRecovery.reopen(pending);
-              if (projectId === pending.projectId
-                && await this.controller.reopenPendingProposal(pending)) {
-                this.controller.navigate("paths");
-                ai.openPanel();
-                await ai.checkSave();
-                return;
-              }
-            } catch {
-              // The journal remains available when the user reopens its project.
-            }
+            if (this.controller.isOpen || checking || await checkPending(pending)) break;
           }
-          if (pendingSaves.length) this.chrome.announce("Open the original project folder to check its pending proposal save.");
         }).catch(() => this.chrome.announce("Pending proposal saves could not be read."));
       }
     }
@@ -384,7 +437,10 @@ export class DesktopProjects {
       openThreatModel: () => this.controller.openThreatModel(),
       openProject: () => this.controller.openProject(),
     }, () => ({ projects: this.controller.projectsAvailable(), reason: this.controller.unavailableReason() }), this.options.documentRoot);
-    start.before(this.home.element);
+    const recovery = this.pendingRecovery;
+    const recoveryAnchor = recovery.previousElementSibling;
+    start.before(this.home.element, recovery);
+    start.addEventListener("click", () => recoveryAnchor?.after(recovery), { once: true });
     // The host answers after start-up: show what it offers once it has.
     void this.options.backend.ready.then(() => {
       this.home?.render();

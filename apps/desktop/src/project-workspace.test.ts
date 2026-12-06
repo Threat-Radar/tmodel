@@ -147,6 +147,20 @@ describe("versions and risk summaries", () => {
     expect(currentVersion(checkProjectVersions({ project, versions: [version("v001", 1, false), version("v002", 2, true)] })).id).toBe("v002");
   });
 
+  it("uses ISO order for shuffled live results and partial recorded summaries", () => {
+    const { risk } = parseRevisionViews(revisions.refresh_r1.response, { model_id: "local:one" });
+    const [assessment] = risk.assessments;
+    const shuffled = { ...risk, assessments: [{
+      ...assessment, derived_risk: { privacy: null, operational: null, safety: 4, financial: 3 }, complete: false,
+    }] };
+    expect(riskSummaryText(riskSummaryOf(shuffled))).toBe(
+      "Safety 4 · Financial 3 · Operational not calculated · Privacy not calculated (highest of 1 assessment, 1 incomplete)",
+    );
+    expect(riskSummaryText(riskSummaryFromMetadata({ derived_risk: { privacy: null, safety: 4 } }))).toBe(
+      "Safety 4 · Privacy not calculated (recorded with the version)",
+    );
+  });
+
   it("summarises a version's risk in the engine's own impact categories", () => {
     const before = riskSummaryOf(parseRevisionViews(revisions.refresh_r1.response, { model_id: "local:one" }).risk);
     const after = riskSummaryOf(parseRevisionViews(revisions.save_r2.response, { model_id: "local:one" }).risk);
