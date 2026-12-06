@@ -218,3 +218,14 @@ this image. The desktop tests replay these snapshots.
 `engine/tests/test_import_route.py` checks the live import route with the same
 Alpine inputs. The snapshot model IDs use 16 hex digits of the SHA-256 keys
 as in #268 (55a5f40).
+
+## AI proposal replay
+
+`ai-proposals-contract.json` is a byte-for-byte copy of the engine's contract
+fixture from merged #303. Its example is synthetic.
+`ai-proposals-revisions.json` projects that example through #291's review
+service, including both revisions' review inventory and the saved revision's
+contexts. Run `apps/desktop/scripts/render-ai-proposal-revisions.py` to
+regenerate both files or pass `--check` to verify them. See
+[DL-0084](../../../../design-log/0084-ai-proposals-frontend/README.md) for the
+development opt-in, provenance and handoff requirements.

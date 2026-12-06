@@ -109,6 +109,26 @@ engine/.venv/bin/tmodel paths spec/vectors/mvp-02-automotive-ecu.yaml --goal thr
 For native development and building a `.dmg`, follow
 [CONTRIBUTING §10](CONTRIBUTING.md), including its Rust and Xcode prerequisites.
 
+### Generate and review proposals in the macOS app
+
+1. Install and open [Ollama for macOS](https://ollama.com/download). Ollama
+   requires [macOS 14 or newer](https://docs.ollama.com/macos). In Terminal, run
+   `ollama pull qwen3.5:9b` for the default model. Allow about 8 GB of disk space
+   for the [model download](https://ollama.com/library/qwen3.5:9b), plus free space
+   for Ollama and project files. A Mac with 16 GB or more of memory is recommended.
+2. Stop any standalone `tmodel serve` using the desktop port, then open the
+   packaged tmodel app. It starts its bundled engine with project import and AI
+   operations enabled. Open or create a project, then select
+   **Attack Paths → Suggest Attack Paths → Generate Proposals** on its current version.
+3. Preview the proposed paths and select **Save New Version**. If the outcome is
+   uncertain, use **Check Save Outcome**. The app checks the original save again
+   when it can reopen the project after a restart.
+4. In **Review & Edit**, enter human judgments. For the first **Scenario impact**
+   assessment, choose a damage scenario and a stakeholder or **No stakeholder**,
+   then rate at least one category. Route feasibility and review decisions are
+   separate human inputs. A threat without a route is selectable for impact only.
+   Unrated inputs remain unresolved in the calculated risk.
+
 ## What the model tracks
 
 The logical model covers these concepts. The accepted core type system is

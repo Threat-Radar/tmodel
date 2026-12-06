@@ -177,7 +177,7 @@ function historyBlock(input: ReviewRenderInput): SafeHtml | string {
 function feasibilityBlock(input: ReviewRenderInput): SafeHtml {
   const { context, names, editable, saving } = input;
   if (context.problems.includes("review_target_not_effective")) return html``;
-  const owners = context.route.rating_paths.filter((id) => feasibilityOwner(context, id));
+  const owners = (context.route?.rating_paths ?? []).filter((id) => feasibilityOwner(context, id));
   const canRate = editable && context.permitted_actions.save_feasibility;
   const rows = owners.map((pathId, index) => {
     const id = `review-p${index}-feasibility`;
@@ -193,7 +193,7 @@ function feasibilityBlock(input: ReviewRenderInput): SafeHtml {
 </select>${value !== recorded ? html`<span class="review-was">Recorded: ${feasibilityLabel(recorded)}</span>` : ""}
 ${error ? html`<p id="${id}-error" class="field-error">${error.message}</p>` : ""}</div>`;
   });
-  const problems = [...context.route.problems, ...context.problems].filter((code, index, all) => all.indexOf(code) === index);
+  const problems = [...(context.route?.problems ?? []), ...context.problems].filter((code, index, all) => all.indexOf(code) === index);
   return html`<section class="review-block" aria-labelledby="review-feasibility-heading">
 <h3 id="review-feasibility-heading">Route feasibility</h3>
 <p class="review-help">How hard this route is for an attacker. The rating is stored on the authored attack path. Threats that share the path also share this rating.</p>
@@ -202,12 +202,57 @@ ${problems.length ? html`<ul class="review-flags">${problems.map((code) => html`
 </section>`;
 }
 
+function creationForm(input: ReviewRenderInput): SafeHtml {
+  const { context, draft, names, editable, saving, problems } = input;
+  const choices = context.risk_score_creation;
+  if (!choices || !editable || !context.permitted_actions.create_risk_score) {
+    if (choices?.problems.includes("damage_scenario_required")) {
+      return html`<p class="review-flag">An effective damage scenario is required before impact can be rated.</p>`;
+    }
+    return html`<p class="review-flag">No risk assessment is recorded for this threat.</p>`;
+  }
+  const initial = draft?.creation;
+  const disabled = saving || (draft !== undefined && draft.baseRevision !== context.revision);
+  const error = (field: DraftProblem["field"]) => fieldError(problems, context.threat.id, field);
+  const feedback = (id: string, problem: DraftProblem | undefined) => problem
+    ? html`<p class="field-error" id="${id}-error">${problem.message}</p>` : "";
+  const attributes = (id: string, field: DraftProblem["field"]) => html` id="${id}" data-review-field="${field}"
+    data-target="${context.threat.id}"${disabled ? html` disabled` : ""}${error(field)
+      ? html` aria-invalid="true" aria-describedby="${field === "initial-impact" ? "review-create-safety" : id}-error"` : ""}`;
+  return html`<fieldset class="review-impact"><legend>First impact assessment</legend>
+<div class="review-impact-grid">
+<div class="review-field"><label class="review-label" for="review-create-damage">Damage scenario</label>
+<select${attributes("review-create-damage", "damage")}>
+<option value=""${initial?.damageId === undefined ? html` selected` : ""}>Choose damage scenario</option>
+${choices.damage_scenarios.map(({ id, name }) => html`<option value="${id}"${initial?.damageId === id ? html` selected` : ""}>${name ?? names.of(id)}</option>`)}
+</select>${feedback("review-create-damage", error("damage"))}</div>
+<div class="review-field"><label class="review-label" for="review-create-stakeholder">Stakeholder</label>
+<select${attributes("review-create-stakeholder", "stakeholder")}>
+<option value=""${initial?.stakeholderId === undefined ? html` selected` : ""}>Choose stakeholder</option>
+${choices.stakeholder_optional ? html`<option value="null"${initial?.stakeholderId === null ? html` selected` : ""}>No stakeholder</option>` : ""}
+${choices.stakeholders.map(({ id, name }) => html`<option value="${JSON.stringify(id)}"${initial?.stakeholderId === id ? html` selected` : ""}>${name ?? names.of(id)}</option>`)}
+</select>${feedback("review-create-stakeholder", error("stakeholder"))}</div>
+</div>
+<p class="review-help">Rate at least one category. The remaining categories stay unrated.</p>
+<div class="review-impact-grid">${IMPACT_CATEGORIES.map((category) => {
+  const id = `review-create-${category}`;
+  const value = initial?.values[category];
+  return html`<div class="review-field"><label class="review-label" for="${id}">${categoryLabel(category)}</label>
+<select${attributes(id, "initial-impact")} data-category="${category}">
+<option value=""${value === undefined ? html` selected` : ""}>Not rated</option>
+${SEVERITY_VALUES.map((rating) => html`<option value="${rating}"${value === rating ? html` selected` : ""}>${severityLabel(rating)}</option>`)}
+</select></div>`;
+})}</div>
+${feedback("review-create-safety", error("initial-impact"))}
+</fieldset>`;
+}
+
 function impactBlock(input: ReviewRenderInput): SafeHtml {
   const { context, names, editable, saving } = input;
   const canRate = editable && context.permitted_actions.save_impacts;
   const scores = context.risk_scores.map((score, index) => {
     const missing = IMPACT_CATEGORIES.filter((category) => (score.impact[category] ?? null) === null);
-    const title = html`${names.of(score.damage_scenario, "Damage scenario not recorded")} for ${names.of(score.for_stakeholder, "stakeholder not recorded")}`;
+    const title = html`${names.of(score.damage_scenario, "Damage scenario not recorded")} for ${names.of(score.for_stakeholder, "No stakeholder")}`;
     const cells = IMPACT_CATEGORIES.map((category) => {
       const id = `review-s${index}-${category}`;
       const recorded = score.impact[category] ?? null;
@@ -226,12 +271,12 @@ ${error ? html`<p class="field-error">${error.message}</p>` : ""}</fieldset>`;
   return html`<section class="review-block" aria-labelledby="review-impact-heading">
 <h3 id="review-impact-heading">Scenario impact</h3>
 <p class="review-help">How bad the damage is, per damage scenario and stakeholder. It is recorded on the threat's risk assessment, so it applies to every route of this threat.</p>
-${scores.length ? scores : html`<p class="review-flag">No risk assessment is recorded for this threat, so there is no impact to rate.</p>`}
+${scores.length ? scores : creationForm(input)}
 </section>`;
 }
 
 /** The engine's derived risk for one route, per assessment of its threat. */
-export function routeRisk(risk: RiskCalculation, threatId: string, routeId: string) {
+export function routeRisk(risk: RiskCalculation, threatId: string, routeId: string | null) {
   return risk.assessments
     .filter((assessment) => assessment.threat === threatId)
     .map((assessment) => ({
@@ -253,13 +298,13 @@ export function riskValues(values: Readonly<Record<string, number | null>> | und
 
 function riskBlock(input: ReviewRenderInput): SafeHtml {
   const { context, names, versions } = input;
-  const entries = routeRisk(context.calculated_risk, context.threat.id, context.route.id);
+  const entries = routeRisk(context.calculated_risk, context.threat.id, context.route?.id ?? null);
   return html`<section class="review-block" aria-labelledby="review-risk-heading">
-<h3 id="review-risk-heading">Calculated risk for this route</h3>
+<h3 id="review-risk-heading">Calculated risk for this ${context.route ? "route" : "threat"}</h3>
 <p class="review-help">Calculated by the engine for ${revisionName(versions, context.revision)} with the Annex H, Table H.8 example profile. Each impact category stays separate, and mitigation status does not lower the score.</p>
 ${entries.length ? html`<ul class="review-risk">${entries.map(({ assessment, route, withheld }) => html`<li>
 <strong>${assessment.id ? names.of(assessment.id) : "No risk assessment recorded"}</strong>${assessment.for_stakeholder ? html` for ${names.of(assessment.for_stakeholder)}` : ""}:
- ${withheld ? "risk withheld until the assessment's damage and attack-path scope are valid" : riskValues(route?.derived_risk)}.
+ ${withheld ? "risk withheld until the assessment's damage and attack-path scope are valid" : riskValues(context.route ? route?.derived_risk : assessment.derived_risk)}.
  ${assessment.complete ? "Inputs complete." : html`<span class="review-flag">Incomplete assessment.</span>`}
 ${assessment.problems.length ? html`<ul class="review-flags">${assessment.problems.map((code) => html`<li>${problemText(code)}</li>`)}</ul>` : ""}</li>`)}</ul>`
     : html`<p class="review-empty">The engine calculated no assessment for this threat.</p>`}
@@ -271,7 +316,7 @@ export function renderReviewContext(input: ReviewRenderInput): string {
   const { context, names } = input;
   const inactive = context.problems.includes("review_target_not_effective");
   return html`${inactive ? html`<p class="review-flag">This relationship is excluded from effective attack paths and risk. Its review history and any permitted corrections are available here.</p>` : ""}
-<section class="review-block" aria-labelledby="review-assertions-heading">
+${context.route ? html`<section class="review-block" aria-labelledby="review-assertions-heading">
 <h3 id="review-assertions-heading">Proposals and reviews</h3>
 ${input.editable
     ? html`<p class="review-help">Reviewing as ${names.of(context.reviewer_id)}, the reviewer the app's verified session names. Accepting or rejecting records your review in a new version; a proposal stays proposed until the sponsor accepts it, so the app never marks AI output as accepted on its own.</p>`
@@ -279,7 +324,7 @@ ${input.editable
 ${context.assertions.length ? context.assertions.map((_, index) => assertionBlock(input, index)) : html`<p class="review-empty">This route has no proposal to review.</p>`}
 ${historyBlock(input)}
 </section>
-${feasibilityBlock(input)}
+${feasibilityBlock(input)}` : ""}
 ${impactBlock(input)}
 ${riskBlock(input)}`.value;
 }
@@ -305,6 +350,15 @@ export function changeLines(context: ReviewContext, draft: RouteDraft | undefine
     const score = context.risk_scores.find((item) => item.id === scoreId);
     for (const [category, value] of changed) {
       lines.push(`${categoryLabel(category)} impact for ${names.of(score?.damage_scenario ?? scoreId)}: ${severityLabel(score?.impact[category] ?? null)} to ${severityLabel(value)}`);
+    }
+  }
+  const initial = draft.creation;
+  if (initial) {
+    if (initial.damageId !== undefined) lines.push(`Damage scenario: ${names.of(initial.damageId)}`);
+    if (initial.stakeholderId !== undefined) lines.push(`Stakeholder: ${names.of(initial.stakeholderId, "No stakeholder")}`);
+    for (const category of IMPACT_CATEGORIES) {
+      const value = initial.values[category];
+      if (value) lines.push(`${categoryLabel(category)} impact: ${severityLabel(value)}`);
     }
   }
   return lines;

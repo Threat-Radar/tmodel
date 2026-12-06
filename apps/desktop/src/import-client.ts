@@ -5,6 +5,8 @@
 // matches the file; it never carries a local path. Kept in its own files
 // (import-*.ts) so it can ship separately from #290.
 
+import { withNativeConnection } from "./native-connection";
+
 /** The command line's limit for each file, which the engine also applies. */
 export const IMPORT_FILE_LIMIT_BYTES = 64 * 1024 * 1024;
 export const IMPORT_FILE_LIMIT_TEXT = "64 MiB";
@@ -168,31 +170,24 @@ const unverifiedEngine = () => new ImportError(
 );
 
 const nativeImport: ImportTransport = async (request, signal) => {
-  const { invoke, isTauri, Resource } = await import("@tauri-apps/api/core");
+  const { invoke, isTauri } = await import("@tauri-apps/api/core");
   signal?.throwIfAborted();
   if (!isTauri()) throw unverifiedEngine();
 
-  let resource: InstanceType<typeof Resource>;
-  try {
-    resource = new Resource(await invoke<number>("open_import_connection"));
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (error === "not_enabled") throw new ImportError("not_enabled", "Importing is disabled in the app's verified engine.");
-    throw unverifiedEngine();
-  }
-  let closed: Promise<void> | undefined;
-  const close = () => { closed ??= resource.close().catch(() => {}); };
-  signal?.addEventListener("abort", close, { once: true });
-  try {
-    signal?.throwIfAborted();
-    return await invoke<Awaited<ReturnType<ImportTransport>>>("upload_import", { connection: resource.rid, request });
-  } catch {
-    signal?.throwIfAborted();
-    throw new ImportError("network_error", "The verified local engine closed the import connection or returned an unreadable answer.");
-  } finally {
-    signal?.removeEventListener("abort", close);
-    close();
-  }
+  return withNativeConnection(async () => {
+    try {
+      return await invoke<number>("open_import_connection");
+    } catch (error) {
+      if (error === "not_enabled") throw new ImportError("not_enabled", "Importing is disabled in the app's verified engine.");
+      throw unverifiedEngine();
+    }
+  }, async (connection) => {
+    try {
+      return await invoke<Awaited<ReturnType<ImportTransport>>>("upload_import", { connection, request });
+    } catch {
+      throw new ImportError("network_error", "The verified local engine closed the import connection or returned an unreadable answer.");
+    }
+  }, signal);
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

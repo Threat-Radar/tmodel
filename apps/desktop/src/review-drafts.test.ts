@@ -17,7 +17,7 @@ import {
 
 const r1 = () => parseReviewContext(contract.context.response, contract.context.request as ContextRequest);
 const r2 = () => parseReviewContext(revisions.context_r2.response, revisions.context_r2.request as ContextRequest);
-const draftFor = (context: ReviewContext) => new RouteDraft(context.threat.id, context.route.id, context.revision);
+const draftFor = (context: ReviewContext) => new RouteDraft(context.threat.id, context.route?.id ?? null, context.revision);
 
 describe("review drafts", () => {
   it("keeps only what differs from the recorded values", () => {
@@ -128,6 +128,11 @@ describe("review drafts", () => {
     setFeasibility(context, draft, "path:a", "high");
     setImpact(context, draft, "risk:r", "privacy", "major");
     setImpact(context, draft, "risk:r", "safety", "moderate");
+    const ratingsOnly = planSave(context, draft, REVIEW_MATRIX).request;
+    const review = successor.reviews[0];
+    setReviewField(context, draft, "assertion:path", "verdict", "accepted");
+    setReviewField(context, draft, "assertion:path", "rationale", review.justification!);
+    setReviewField(context, draft, "assertion:path", "annotation", review.description!);
     const { request } = planSave(context, draft, REVIEW_MATRIX);
     const submitted = snapshot(draft, request);
     const views = parseRevisionViews(revisions.save_r2.response, { model_id: request.model_id, revision: "r2" });
@@ -135,6 +140,9 @@ describe("review drafts", () => {
     expect(confirmedSave(submitted, request, "r2", context.reviewer_id, undefined, {
       ...views, reviewTargets: { ...views.reviewTargets, routes: [] },
     }).empty).toBe(true);
+    expect(confirmedSave(snapshot(draft, ratingsOnly), ratingsOnly, "r2", context.reviewer_id, successor, views).empty).toBe(true);
+    const inherited = { ...successor, history: successor.history.map((entry) => ({ ...entry, revision: "r1" })) };
+    expect(confirmedSave(submitted, request, "r2", context.reviewer_id, inherited, views).empty).toBe(true);
     setFeasibility(context, draft, "path:a", "medium");
     const confirmed = confirmedSave(submitted, request, "r2", context.reviewer_id, successor, views);
     expect(confirmed.feasibility.get("path:a")).toBe("high");

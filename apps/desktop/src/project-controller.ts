@@ -5,6 +5,9 @@
 // A save hands back the new version's views, which replace every view the same
 // way; the workspace (#288) supplies the version list.
 
+import { sameProposalSource, type ProposalSource } from "./ai-client";
+import type { AiPath } from "./ai-contract";
+import type { ProposalTarget } from "./ai-controller";
 import type { AppView } from "./app-navigation";
 import { EngineGraphDataProvider } from "./engine-graph-provider";
 import { buildModelReport, type ModelReport } from "./model-report";
@@ -63,10 +66,13 @@ export class ProjectController implements ReviewWorkbenchHost {
   private retryProject?: { versions: ProjectVersions; versionId: string; error: string };
   private shownExample?: ModelSummary;
   private readonly loads = new LatestRequestGuard();
+  private readonly versionLists = new LatestRequestGuard();
   private readonly opens = new LatestRequestGuard();
   private readonly riskSummaries = new Map<string, Map<string, VersionRiskSummary>>();
   private workbench?: ReviewWorkbench;
   private busy = false;
+  private opening?: number;
+  private proposals?: { update(target: ProposalTarget | undefined): void; isSaving(): boolean };
 
   constructor(
     private readonly workspace: ProjectWorkspaceProvider,
@@ -77,6 +83,14 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   attach(workbench: ReviewWorkbench): void {
     this.workbench = workbench;
+  }
+
+  attachProposals(proposals: NonNullable<ProjectController["proposals"]>): void {
+    this.proposals = proposals;
+  }
+
+  private get isSaving(): boolean {
+    return !!(this.workbench?.isSaving || this.proposals?.isSaving());
   }
 
   /** Projects need both the workspace (#288) and a verified review session (#289). */
@@ -126,7 +140,7 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   private async fromWorkspace(run: () => Promise<ProjectVersions | null>, what: string): Promise<boolean> {
     if (!this.projectsAvailable()) throw new Error(this.unavailableReason());
-    if (this.busy || this.workbench?.isSaving) throw new Error("Wait for the current project action to finish.");
+    if (this.busy || this.isSaving) throw new Error("Wait for the current project action to finish.");
     this.busy = true;
     try {
       const versions = await run().catch((error: unknown) => {
@@ -148,12 +162,13 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   /** Shows a project at its current version (or `versionId`). */
   async open(versions: ProjectVersions, versionId?: string): Promise<boolean> {
-    if (this.workbench?.isSaving) return false;
+    if (this.isSaving) return false;
     const checked = checkProjectVersions(versions);
     const wanted = versionId ?? currentVersion(checked).id;
     const version = findVersion(checked, wanted);
     if (!version) throw new Error(`This project has no version ${wanted}.`);
     const request = this.opens.begin();
+    this.opening = request.token;
     this.retryProject = undefined;
     this.error = undefined;
     this.chrome.announce(`Opening ${checked.project.name}…`);
@@ -164,7 +179,7 @@ export class ProjectController implements ReviewWorkbenchHost {
         request.signal,
       );
       if (!this.opens.isCurrent(request)) return false;
-      if (this.workbench?.isSaving) throw new Error("Wait for the current save to finish, then retry.");
+      if (this.isSaving) throw new Error("Wait for the current save to finish, then retry.");
       const previous = this.versions?.project;
       const unsaved = previous ? this.workbench?.unsavedForProject(previous.id) ?? 0 : 0;
       await this.show(checked, version, views, true);
@@ -179,13 +194,17 @@ export class ProjectController implements ReviewWorkbenchHost {
       this.renderChrome();
       return false;
     } finally {
+      if (this.opening === request.token) {
+        this.opening = undefined;
+        this.renderChrome();
+      }
       this.opens.complete(request);
     }
   }
 
   /** Version selector and history table. Never while a save is in flight. */
   viewVersion(versionId: string): Promise<boolean> {
-    if (this.workbench?.isSaving) {
+    if (this.isSaving) {
       this.renderChrome();
       this.chrome.announce("Wait for the save to finish before changing the version.");
       return Promise.resolve(false);
@@ -195,7 +214,7 @@ export class ProjectController implements ReviewWorkbenchHost {
   }
 
   retry(): void {
-    if (this.busy || this.workbench?.isSaving) return;
+    if (this.busy || this.isSaving) return;
     if (this.error && this.retryVersion) void this.load(this.retryVersion);
     else if (this.retryProject) void this.open(this.retryProject.versions, this.retryProject.versionId);
     else if (this.error) void this.refreshVersions();
@@ -203,18 +222,21 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   close(): void {
     if (!this.versions) return;
-    if (this.busy || this.workbench?.isSaving) {
+    if (this.busy || this.isSaving) {
       this.chrome.announce("Wait for the current action to finish before closing the project.");
       return;
     }
     const unsaved = this.workbench?.unsavedForProject(this.versions.project.id) ?? 0;
     const name = this.versions.project.name;
     this.opens.cancel();
+    this.versionLists.cancel();
+    this.opening = undefined;
     this.loads.cancel();
     this.versions = undefined;
     this.shown = undefined;
     this.loading = undefined;
     this.retryProject = undefined;
+    this.proposals?.update(undefined);
     this.chrome.exit();
     this.hooks.activate(this.hooks.currentView() ?? "report");
     this.workbench?.setMode("view");
@@ -281,6 +303,7 @@ export class ProjectController implements ReviewWorkbenchHost {
     // Publish the new header and views in the same turn, after all revision data is ready.
     if (opening) {
       this.loads.cancel();
+      this.versionLists.cancel();
       this.notice = undefined;
       this.retryVersion = undefined;
     }
@@ -312,11 +335,85 @@ export class ProjectController implements ReviewWorkbenchHost {
       kind: versions.project.kind,
       versions,
       version: shown.version,
-      editable: versions.project.editable && shown.version.current && !this.loading,
+      editable: versions.project.editable && shown.version.current && !this.loading && !this.proposals?.isSaving(),
       loading: this.loading !== undefined,
       views: shown.views,
       report: shown.report,
     };
+  }
+
+  private proposalTarget(): ProposalTarget | undefined {
+    const target = this.target();
+    if (!target) return undefined;
+    const blocked = this.opening !== undefined ? "Wait for the selected project to open."
+      : target.loading ? "Wait for the selected version to load."
+      : target.kind !== "project" || !target.versions.project.editable ? "Open an editable project to generate proposals."
+      : !target.version.current ? "Switch to the current version to generate proposals."
+      : this.workbench?.isSaving ? "Wait for the review save to finish."
+      : this.workbench?.unsavedForProject(target.projectId) ? "Save or discard your review changes before generating proposals."
+      : undefined;
+    return { projectId: target.projectId, revision: target.version.id,
+      projectName: target.projectName, versionLabel: versionLabel(target.version), blocked };
+  }
+
+  async reopenPendingProposal(source: ProposalSource): Promise<boolean> {
+    if (this.isOpen || this.busy || this.opening !== undefined || !this.projectsAvailable()) return false;
+    const versions = await this.workspace.listVersions(source.projectId);
+    if (this.isOpen || this.busy || this.opening !== undefined || versions.project.id !== source.projectId) return false;
+    return this.open(versions, source.revision);
+  }
+
+  /** A confirmed proposal save uses the same revision loader and providers as review. */
+  async openProposalVersion(source: ProposalSource, revision: string): Promise<boolean> {
+    const versions = this.versions;
+    const original = this.shown;
+    if (!versions || this.loading || versions.project.id !== source.projectId) return false;
+    if (original?.version.id === revision) return true;
+    const next = checkProjectVersions(await this.workspace.listVersions(source.projectId));
+    const version = findVersion(next, revision);
+    const parentIndex = next.versions.findIndex((candidate) => candidate.id === source.revision);
+    if (next.project.id !== source.projectId || !version || parentIndex < 0
+      || next.versions[parentIndex + 1] !== version) return false;
+    const views = await this.client.refreshModel({ model_id: source.projectId, revision, matrix: REVIEW_MATRIX });
+    if (this.versions !== versions || this.shown !== original || this.loading) return false;
+    this.loads.cancel();
+    await this.show(next, version, views);
+    return sameProposalSource(this.proposalTarget(), { projectId: source.projectId, revision });
+  }
+
+  /** Use the saved revision's route ID for the generated relationship and ordered steps. */
+  selectSavedProposal(source: ProposalSource, paths: readonly AiPath[], previousPaths?: ReadonlySet<string>): string | undefined {
+    const target = this.target();
+    if (!target || target.loading || target.projectId !== source.projectId
+      || target.version.id !== source.revision) return undefined;
+    for (const path of paths) {
+      const shown = target.report.attackPaths.some((row) => row.id === path.id && row.threat?.id === path.threat);
+      if (!shown) continue;
+      const entry = target.views.reviewTargets.routes.find(({ threat_id, route, effective }) =>
+        effective && threat_id === path.threat
+        && (route.authored_path === path.id || route.rating_paths.includes(path.id))
+        && route.steps.length === path.steps.length
+        && route.steps.every((step, index) => step === path.steps[index].id));
+      if (entry && this.workbench?.selectTarget({
+        model_id: source.projectId, revision: source.revision, threat_id: path.threat, route_id: entry.route.id,
+      })) return path.id;
+    }
+    // After reopening, the confirmed successor and its source identify the newly appended paths.
+    if (previousPaths) {
+      for (const { threat_id, route, effective } of target.views.reviewTargets.routes) {
+        const pathId = route.authored_path;
+        if (!effective || !pathId || previousPaths.has(pathId)
+          || !target.report.attackPaths.some((row) => row.id === pathId && row.threat?.id === threat_id)) continue;
+        if (this.workbench?.selectTarget({ model_id: source.projectId, revision: source.revision,
+          threat_id, route_id: route.id })) return pathId;
+      }
+    }
+    return undefined;
+  }
+
+  showProposalSaveNotice(message: string): void {
+    this.notice = message;
+    this.renderChrome();
   }
 
   exampleShown(model: ModelSummary): void {
@@ -355,12 +452,13 @@ export class ProjectController implements ReviewWorkbenchHost {
     return this.viewVersion(versionId);
   }
 
-  async refreshVersions(openLatest = false): Promise<ProjectVersions | undefined> {
+  async refreshVersions(openLatest = false, reloadContents = false): Promise<ProjectVersions | undefined> {
     const versions = this.versions;
-    if (!versions || this.workbench?.isSaving) return undefined;
+    if (!versions || this.isSaving) return undefined;
+    const request = this.versionLists.begin();
     try {
-      const next = checkProjectVersions(await this.workspace.listVersions(versions.project.id));
-      if (this.versions !== versions || this.workbench?.isSaving) return undefined;
+      const next = checkProjectVersions(await this.workspace.listVersions(versions.project.id, request.signal));
+      if (!this.versionLists.isCurrent(request) || this.versions !== versions || this.isSaving) return undefined;
       if (next.project.id !== versions.project.id) throw new Error("The workspace returned another project's versions.");
       this.versions = next;
       const shown = this.shown && findVersion(next, this.shown.version.id);
@@ -369,13 +467,19 @@ export class ProjectController implements ReviewWorkbenchHost {
       this.error = undefined;
       this.renderChrome();
       this.workbench?.targetChanged();
-      if (openLatest && !await this.viewVersion(currentVersion(next).id)) return undefined;
+      if (openLatest) {
+        const revision = currentVersion(next).id;
+        const loaded = await (reloadContents ? this.load(revision) : this.viewVersion(revision));
+        if (!loaded || !this.versionLists.isCurrent(request)) return undefined;
+      }
       return next;
     } catch (error) {
-      if (this.versions !== versions) return undefined;
+      if (isAbort(error) || !this.versionLists.isCurrent(request) || this.versions !== versions) return undefined;
       this.error = `Could not reload the version list: ${message(error)}`;
       this.renderChrome();
       return undefined;
+    } finally {
+      this.versionLists.complete(request);
     }
   }
 
@@ -399,7 +503,7 @@ export class ProjectController implements ReviewWorkbenchHost {
 
   // --- navigation -----------------------------------------------------------------
 
-  navigate(page: ProjectPage): void {
+  navigate(page: ProjectPage, { focusReview = true } = {}): void {
     this.chrome.setPage(page);
     this.workbench?.setMode(page === "review" ? "review" : "view");
     if (page === "risk") {
@@ -407,7 +511,7 @@ export class ProjectController implements ReviewWorkbenchHost {
       return;
     }
     this.hooks.activate(page === "review" ? "paths" : page);
-    if (page === "review") this.workbench?.focus();
+    if (page === "review" && focusReview) this.workbench?.focus();
   }
 
   /** The app activated a view on its own (such as "Open in path view"). */
@@ -463,6 +567,7 @@ export class ProjectController implements ReviewWorkbenchHost {
   private renderChrome(): void {
     const versions = this.versions;
     if (!versions) return;
+    this.proposals?.update(this.proposalTarget());
     this.chrome.render({
       versions,
       shown: this.shown?.version,
@@ -471,7 +576,7 @@ export class ProjectController implements ReviewWorkbenchHost {
       notice: this.notice,
       riskSummaries: this.summaries(versions.project.id),
       unsaved: this.workbench?.unsavedForProject(versions.project.id) ?? 0,
-      saving: this.workbench?.isSaving ?? false,
+      saving: this.isSaving,
     });
   }
 }
