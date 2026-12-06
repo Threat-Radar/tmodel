@@ -1,0 +1,100 @@
+/* In-app help: the Help page, the guided tour's bubbles and the first-run
+   tour offer. Colors come from theme.css, so light and dark mode both work. */
+
+:root {
+  --tour-dim: #0f1d2b73;
+  --tour-ring: var(--focus);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --tour-dim: #020910a6; }
+}
+
+/* --- Help page --------------------------------------------------------------- */
+
+.help-scroll { width: 100%; max-width: 1180px; min-height: 0; flex: 1; margin: 0 auto; padding-bottom: var(--space-6); overflow-y: auto; }
+.help-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-5); margin: var(--space-2) 0 var(--space-4); }
+.help-hero-text { max-width: 46rem; }
+.help-hero h2 { margin-bottom: var(--space-2); font-size: 1.5rem; letter-spacing: -.025em; }
+.help-lead { margin: 0; color: var(--text-secondary); font-size: .95rem; line-height: 1.55; }
+.help-tour-button { flex: none; }
+.help-note { margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-bg); color: var(--warning-text); font-size: .84rem; font-weight: var(--weight-semibold); }
+.help-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+.help-card { min-width: 0; padding: var(--space-4) var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--shadow-panel); color: var(--text-secondary); font-size: .86rem; line-height: 1.5; }
+.help-card-wide { grid-column: 1 / -1; }
+.help-card h3 { margin: 0 0 var(--space-3); color: var(--text); font-size: 1rem; font-weight: var(--weight-bold); letter-spacing: -.01em; text-transform: none; }
+.help-card p { margin: 0 0 var(--space-2); }
+.help-card-intro { padding-bottom: var(--space-3); border-bottom: 1px solid var(--divider); }
+.help-card p.help-card-intro { margin-bottom: var(--space-4); }
+.help-card p:last-child { margin-bottom: 0; }
+.help-card :is(b, strong, dt) { color: var(--text); }
+.help-card code { padding: 1px 5px; border: 1px solid var(--divider); border-radius: var(--radius-small); background: var(--surface-inset); color: var(--text); font-size: .82rem; }
+
+.help-steps { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; counter-reset: help-step; }
+/* Two columns read downwards: steps 1 to 4 on the left, 5 to 7 on the right. */
+.help-card-wide .help-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); grid-auto-flow: column; column-gap: var(--space-6); }
+.help-steps li { position: relative; min-height: 26px; padding-left: 36px; counter-increment: help-step; }
+.help-steps li::before { content: counter(help-step); position: absolute; top: 0; left: 0; display: grid; width: 24px; height: 24px; place-items: center; border-radius: var(--radius-pill); background: var(--primary-bg); color: var(--primary-text); font-size: .74rem; font-weight: var(--weight-bold); }
+.help-steps-compact { margin-bottom: var(--space-2); }
+
+.help-terms { display: grid; grid-template-columns: minmax(7.5rem, max-content) minmax(0, 1fr); gap: 6px var(--space-4); margin: 0; }
+.help-terms dt { font-weight: var(--weight-semibold); }
+.help-terms dd { margin: 0; }
+
+.help-more summary { display: flex; align-items: center; gap: var(--space-2); margin: calc(-1 * var(--space-2)) 0; padding: var(--space-2) 0; list-style: none; cursor: pointer; }
+.help-more summary::-webkit-details-marker { display: none; }
+.help-more summary::before { content: ""; width: 7px; height: 7px; flex: none; border-right: 2px solid var(--icon); border-bottom: 2px solid var(--icon); transform: rotate(-45deg); }
+.help-more[open] summary::before { transform: rotate(45deg); }
+.help-more summary h3 { margin: 0; }
+.help-more[open] summary { margin-bottom: var(--space-3); }
+.help-more summary:hover h3 { color: var(--link); }
+
+@media (max-width: 760px) {
+  .help-hero { flex-direction: column; align-items: flex-start; }
+  .help-grid, .help-card-wide .help-steps { grid-template-columns: minmax(0, 1fr); }
+  .help-card-wide .help-steps { grid-template-rows: none; grid-auto-flow: row; }
+  .help-terms { grid-template-columns: minmax(0, 1fr); }
+  .help-terms dd { margin-bottom: var(--space-2); }
+}
+
+/* --- Guided tour ------------------------------------------------------------- */
+
+/* The layer covers the window: clicks outside the bubble do nothing while the tour runs. */
+.tour-layer { position: fixed; z-index: 100; inset: 0; }
+/* The ring around the target; its huge shadow dims everything else. */
+.tour-spotlight { position: fixed; border-radius: var(--radius-panel); box-shadow: 0 0 0 3px var(--tour-ring), 0 0 0 9999px var(--tour-dim); pointer-events: none; }
+
+.tour-bubble { position: fixed; width: min(21rem, calc(100vw - 24px)); padding: var(--space-3) var(--space-4) var(--space-4); border: 1px solid var(--control-border); border-radius: var(--radius-panel); background: var(--surface-raised); box-shadow: var(--shadow-popover); color: var(--text); font-size: .86rem; line-height: 1.5; }
+.tour-bubble:focus { outline: none; }
+.tour-arrow { position: absolute; width: 14px; height: 14px; border: 1px solid var(--control-border); background: var(--surface-raised); transform: rotate(45deg); }
+.tour-bubble[data-side="bottom"] .tour-arrow { top: -8px; left: calc(var(--tour-arrow, 50%) - 7px); border-right: 0; border-bottom: 0; }
+.tour-bubble[data-side="top"] .tour-arrow { bottom: -8px; left: calc(var(--tour-arrow, 50%) - 7px); border-top: 0; border-left: 0; }
+.tour-bubble[data-side="right"] .tour-arrow { left: -8px; top: calc(var(--tour-arrow, 50%) - 7px); border-top: 0; border-right: 0; }
+.tour-bubble[data-side="left"] .tour-arrow { right: -8px; top: calc(var(--tour-arrow, 50%) - 7px); border-bottom: 0; border-left: 0; }
+
+.tour-bubble-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: 2px; }
+.tour-count { margin: 0; color: var(--text-muted); font-size: .72rem; font-weight: var(--weight-bold); letter-spacing: .08em; text-transform: uppercase; }
+.tour-close { display: grid; width: 28px; height: 28px; margin-right: -6px; place-items: center; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--icon); cursor: pointer; }
+.tour-close:hover { background: var(--hover); color: var(--text); }
+.tour-title { margin: 0 0 var(--space-1); font-size: 1rem; letter-spacing: -.01em; }
+.tour-body { margin: 0 0 var(--space-4); color: var(--text-secondary); }
+
+.tour-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.tour-actions .primary-button.tour-next { min-height: 36px; padding: 0 var(--space-4); font-size: .84rem; }
+.tour-back { min-height: 36px; padding: 0 var(--space-3); border: 1px solid var(--control-border); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font-size: .84rem; font-weight: var(--weight-semibold); cursor: pointer; }
+.tour-back:hover:not(:disabled) { background: var(--hover); }
+.tour-back:disabled { border-color: var(--border); background: var(--disabled-bg); color: var(--disabled-text); cursor: default; }
+
+/* --- First-run offer ------------------------------------------------------------- */
+
+.tour-offer { position: fixed; z-index: 90; right: var(--space-5); bottom: var(--space-5); width: min(22rem, calc(100vw - 2 * var(--space-5))); padding: var(--space-4) var(--space-5); border: 1px solid var(--control-border); border-radius: var(--radius-panel); background: var(--surface-raised); box-shadow: var(--shadow-popover); color: var(--text); font-size: .86rem; line-height: 1.5; }
+.tour-offer .eyebrow { margin-bottom: 2px; }
+.tour-offer-title { margin: 0 0 var(--space-1); font-size: 1.05rem; }
+.tour-offer-text { margin: 0 0 var(--space-3); color: var(--text-secondary); }
+.tour-offer-status { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: .8rem; }
+.tour-offer-status:empty { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tour-layer:not(.tour-fresh) :is(.tour-spotlight, .tour-bubble) { transition: top var(--motion-enter) var(--ease-out), left var(--motion-enter) var(--ease-out), width var(--motion-enter) var(--ease-out), height var(--motion-enter) var(--ease-out); }
+  .tour-offer { animation: tour-offer-in var(--motion-enter) var(--ease-out); }
+  @keyframes tour-offer-in { from { opacity: 0; transform: translateY(8px); } }
+}

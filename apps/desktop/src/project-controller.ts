@@ -518,7 +518,7 @@ export class ProjectController implements ReviewWorkbenchHost {
   viewShown(view: AppView): void {
     if (!this.versions) return;
     const page: ProjectPage = view === "paths" && this.chrome.currentPage === "review" ? "review"
-      : view === "graph" ? "graph" : view === "paths" ? "paths" : "report";
+      : view === "graph" ? "graph" : view === "paths" ? "paths" : view === "help" ? "help" : "report";
     if (page === this.chrome.currentPage) return;
     this.chrome.setPage(page);
     this.workbench?.setMode(page === "review" ? "review" : "view");

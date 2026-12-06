@@ -5,7 +5,7 @@ describe("integrated application shell", () => {
   it("puts all five Library views under a single application tab", () => {
     const navigation = html.slice(html.indexOf('<nav class="app-navigation"'), html.indexOf("</nav>"));
     const tabs = [...navigation.matchAll(/role="tab"[^>]*>([^<]+)/g)].map((match) => match[1]);
-    expect(tabs).toEqual(["Model report", "Attack paths", "Explore graph", "Library"]);
+    expect(tabs).toEqual(["Model report", "Attack paths", "Explore graph", "Library", "Help"]);
     const library = html.slice(html.indexOf('id="library-view-panel"'), html.indexOf('id="graph-view-panel"'));
     expect(library).toContain('role="tabpanel" aria-labelledby="library-tab"');
     expect(navigation).toMatch(/<\/div>\s*<select [^>]*id="library-view-select"[^>]*aria-label="Library view"[^>]* hidden>/);
@@ -22,6 +22,20 @@ describe("integrated application shell", () => {
       expect(section).toContain(`id="${workspace}-workspace"`);
       expect(section.split(">")[0].includes(" hidden")).toBe(view !== "records");
     }
+  });
+
+  it("has a Help tab whose page starts the tour and explains the preview's limits", () => {
+    expect(html).toContain('<link rel="stylesheet" href="/src/help.css" />');
+    expect(html).toMatch(/<button id="help-tab" type="button" role="tab" aria-controls="help-view-panel" aria-selected="false" tabindex="-1">Help<\/button>/);
+    const help = html.slice(html.indexOf('id="help-view-panel"'), html.indexOf("</main>", html.indexOf('id="help-view-panel"')));
+    expect(help).toContain('role="tabpanel" aria-labelledby="help-tab" hidden');
+    expect(help).toContain('<button id="help-start-tour" class="primary-button help-tour-button" type="button">Take the tour</button>');
+    expect(help).toMatch(/<p id="help-preview-note" class="help-note" role="note" hidden>/);
+    for (const heading of ["Model your own product, step by step", "What each page shows", "AI suggestions", "Words you'll see", "If something looks wrong"]) {
+      expect(help).toContain(heading);
+    }
+    // AI drafts are never presented as reviewed (CLAUDE.md).
+    expect(help).toContain("They count only after a person accepts them in <b>Review &amp; Edit</b>.");
   });
 
   it("keeps the compact header's brand, model picker, summary and engine indicator", () => {

@@ -37,6 +37,7 @@ import { RequirementsView, requirementsViewElements } from "./requirements-view"
 import { StaticRequirementStandardsSource } from "./requirements-catalog-provider";
 
 import { initializeWelcome } from "./welcome";
+import { helpStorage, installHelp } from "./help";
 import radarMark from "./assets/radar.svg?raw";
 // #290: projects, review and the home entry points (desktop only; see desktop-projects.ts).
 import { DesktopProjects, ProjectAttackPathView, ProjectReportView, projectBackend } from "./desktop-projects";
@@ -435,6 +436,12 @@ window.addEventListener("DOMContentLoaded", () => {
         libraryViews[view].activate();
       },
     },
+    {
+      view: "help",
+      button: required("help-tab"),
+      panel: required("help-view-panel"),
+      activated: () => show("help"),
+    },
   ]);
   librarySelect.addEventListener("change", () => navigation.activateLibrary(librarySelect.value as LibraryView));
 
@@ -455,7 +462,10 @@ window.addEventListener("DOMContentLoaded", () => {
       backend: projectBackend(parameters),
       workspace: required("workspace"),
       header,
-      appPanels: [required("report-view-panel"), required("paths-view-panel"), libraryPanel, required("graph-view-panel")],
+      appPanels: [
+        required("report-view-panel"), required("paths-view-panel"), libraryPanel, required("graph-view-panel"),
+        required("help-view-panel"),
+      ],
       pathSummary: required("path-view-summary"),
       pathView: pathView as ProjectAttackPathView,
       navigation,
@@ -487,6 +497,16 @@ window.addEventListener("DOMContentLoaded", () => {
     reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)"),
   });
   navigation.start();
+  // In-app help: the Help page's tour button, and a one-time offer of the tour.
+  installHelp({
+    documentRoot: document,
+    navigation,
+    workspace: required("workspace"),
+    startButton: required<HTMLButtonElement>("help-start-tour"),
+    previewNote: required("help-preview-note"),
+    preview,
+    storage: helpStorage(),
+  });
   const refreshCanvasThemes = () => {
     pathView.refreshTheme();
     explore?.view.refreshTheme();

@@ -101,10 +101,10 @@ describe("project view (the team's design)", () => {
     expect(formatVersionDate("2026-11-27T09:30:00Z").datetime).toBe("2026-11-27T09:30:00Z");
   });
 
-  it("navigates with Model Report, Attack Paths, Graph, Risk Score and Review & Edit", () => {
+  it("navigates with Model Report, Attack Paths, Graph, Risk Score, Review & Edit and Help", () => {
     const { view, nav, actions, panels } = chrome();
     const buttons = nav.all().filter((element) => element.tagName === "button");
-    expect(buttons.map((button) => button.textContent)).toEqual(["Model Report", "Attack Paths", "Graph", "Risk Score", "Review & Edit"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["Model Report", "Attack Paths", "Graph", "Risk Score", "Review & Edit", "Help"]);
     buttons[3].click();
     expect(actions.navigate).toHaveBeenCalledWith("risk");
     view.setPage("risk");
@@ -114,6 +114,11 @@ describe("project view (the team's design)", () => {
     view.setPage("report");
     expect(buttons[3].getAttribute("aria-current")).toBeNull();
     expect(view.riskPanel.hidden).toBe(true);
+    // The guided tour finds each page's button by name.
+    expect(buttons.map((button) => button.getAttribute("data-project-page")))
+      .toEqual(["report", "paths", "graph", "risk", "review", "help"]);
+    buttons[5].click();
+    expect(actions.navigate).toHaveBeenCalledWith("help");
   });
 
   it("shows the version's own calculated risk on Risk Score", () => {

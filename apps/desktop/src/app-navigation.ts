@@ -1,6 +1,6 @@
 // Application tabs, synchronized with the URL hash.
 // The Model Report is the default view.
-export type AppView = "report" | "paths" | "graph" | "library";
+export type AppView = "report" | "paths" | "graph" | "library" | "help";
 export type LibraryView = "records" | "weaknesses" | "attack-patterns" | "requirements" | "sdl";
 
 // Keep the original hashes so bookmarks and links still open the same table.
