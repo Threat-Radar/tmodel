@@ -173,6 +173,20 @@ describe("Review & Edit (#290)", () => {
     expect(h.body()).toContain("Synthetic contract example");
   });
 
+  it("opens Help from the project menu and keeps the menu on Help when the app shows it", async () => {
+    const h = harness();
+    expect(await h.controller.createProject({ kind: "example", file: EXAMPLE.file, title: EXAMPLE.title })).toBe(true);
+    h.controller.navigate("help");
+    expect(h.activated[h.activated.length - 1]).toBe("help");
+    expect(h.chrome.currentPage).toBe("help");
+    h.controller.navigate("risk");
+    expect(h.chrome.riskPanel.hidden).toBe(false);
+    // The tour and the Help tab open Help through the app's navigation.
+    h.controller.viewShown("help");
+    expect(h.chrome.currentPage).toBe("help");
+    expect(h.chrome.riskPanel.hidden).toBe(true);
+  });
+
   it("drops delayed project and version responses after a newer project switch succeeds", async () => {
     const backend = new MockProjectBackend();
     const release = new Map<string, () => void>();

@@ -1,7 +1,7 @@
 // #290: the project view of the team's design. A project header names the
 // project and has a version selector ("Version 4 (Current)"); a side
-// navigation leads to Model Report, Attack Paths, Graph, Risk Score and
-// Review & Edit; the Version History table lists every version with its
+// navigation leads to Model Report, Attack Paths, Graph, Risk Score,
+// Review & Edit and Help; the Version History table lists every version with its
 // description, risk summary and date. An older version can be viewed, always
 // read-only. The existing views render the shown version; this module only
 // adds the project's own chrome, and only in the desktop app.
@@ -19,7 +19,7 @@ import type { RevisionViews } from "./review-contract";
 import { renderRiskCalculation } from "./risk-calculation";
 import { html } from "./safe-html";
 
-export type ProjectPage = "report" | "paths" | "graph" | "risk" | "review";
+export type ProjectPage = "report" | "paths" | "graph" | "risk" | "review" | "help";
 
 export const PROJECT_PAGES: readonly { page: ProjectPage; label: string }[] = [
   { page: "report", label: "Model Report" },
@@ -27,6 +27,7 @@ export const PROJECT_PAGES: readonly { page: ProjectPage; label: string }[] = [
   { page: "graph", label: "Graph" },
   { page: "risk", label: "Risk Score" },
   { page: "review", label: "Review & Edit" },
+  { page: "help", label: "Help" },
 ];
 
 export interface ProjectChromeActions {
@@ -151,6 +152,7 @@ export class ProjectChrome {
       const button = make("button", "project-nav-button");
       button.type = "button";
       button.textContent = text;
+      button.setAttribute("data-project-page", page);
       button.addEventListener("click", () => actions.navigate(page));
       if (page === "review") button.append(this.reviewMarker);
       this.pageButtons.set(page, button);

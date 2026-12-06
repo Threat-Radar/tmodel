@@ -37,6 +37,7 @@ import { RequirementsView, requirementsViewElements } from "./requirements-view"
 import { StaticRequirementStandardsSource } from "./requirements-catalog-provider";
 
 import { initializeWelcome } from "./welcome";
+import { helpStorage, installHelp } from "./help";
 import radarMark from "./assets/radar.svg?raw";
 // #290: projects, review and the home entry points (desktop only; see desktop-projects.ts).
 import { DesktopProjects, ProjectAttackPathView, ProjectReportView, projectBackend } from "./desktop-projects";
@@ -435,6 +436,12 @@ window.addEventListener("DOMContentLoaded", () => {
         libraryViews[view].activate();
       },
     },
+    {
+      view: "help",
+      button: required("help-tab"),
+      panel: required("help-view-panel"),
+      activated: () => show("help"),
+    },
   ]);
   librarySelect.addEventListener("change", () => navigation.activateLibrary(librarySelect.value as LibraryView));
 
@@ -446,6 +453,8 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!preview) projects?.viewShown(view);
   }
 
+  // Screens the guided tour does not cover: while one shows, the tour does not start.
+  const otherScreens: HTMLElement[] = [];
   if (!preview) {
     // #290: projects, Review & Edit and the home entry points of the team's design.
     const header = required("workspace").querySelector<HTMLElement>(":scope > .app-header");
@@ -455,7 +464,10 @@ window.addEventListener("DOMContentLoaded", () => {
       backend: projectBackend(parameters),
       workspace: required("workspace"),
       header,
-      appPanels: [required("report-view-panel"), required("paths-view-panel"), libraryPanel, required("graph-view-panel")],
+      appPanels: [
+        required("report-view-panel"), required("paths-view-panel"), libraryPanel, required("graph-view-panel"),
+        required("help-view-panel"),
+      ],
       pathSummary: required("path-view-summary"),
       pathView: pathView as ProjectAttackPathView,
       navigation,
@@ -468,6 +480,7 @@ window.addEventListener("DOMContentLoaded", () => {
     // Import New Product: its own screen, opened from the home page.
     const importScreen = createImportScreen(document, parameters, projects);
     document.body.append(importScreen.element);
+    otherScreens.push(importScreen.element);
     projects.onEnterWorkspace(() => importScreen.hide());
     const welcome = required("welcome");
     projects.installHome(welcome, required<HTMLButtonElement>("get-started"), {
@@ -487,6 +500,17 @@ window.addEventListener("DOMContentLoaded", () => {
     reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)"),
   });
   navigation.start();
+  // In-app help: the Help page's tour button, and a one-time offer of the tour.
+  installHelp({
+    documentRoot: document,
+    navigation,
+    workspace: required("workspace"),
+    startButton: required<HTMLButtonElement>("help-start-tour"),
+    previewNote: required("help-preview-note"),
+    preview,
+    storage: helpStorage(),
+    otherScreens,
+  });
   const refreshCanvasThemes = () => {
     pathView.refreshTheme();
     explore?.view.refreshTheme();
