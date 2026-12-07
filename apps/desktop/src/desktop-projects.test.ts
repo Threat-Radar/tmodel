@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import contract from "../../../engine/examples/human-review/contract.json";
 import mvp02 from "./fixtures/report-input-mvp-02.json";
 import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
 import { DesktopProjects, PROJECT_NOTICE, ProjectAttackPathView, ProjectReportView, projectBackend } from "./desktop-projects";
@@ -7,21 +8,102 @@ import { buildModelReport } from "./model-report";
 import type { ModelReportInput } from "./model-types";
 import { HOST_SESSION_COMMAND, NO_HOST_REASON } from "./project-host";
 import { EngineProjectWorkspace } from "./project-workspace";
-import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
+import { routeKey } from "./review-drafts";
+import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend, retag } from "./project-mock";
 import type { PathViewElements } from "./path-view";
 // @ts-expect-error The app deliberately does not install @types/node; Vitest runs this in Node.
 import { readFileSync } from "node:fs";
 
 const MAIN: string = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
 
-function pathView(doc: FakeDocument, layout?: { canvas: FakeElement; summary: FakeElement; fit(): void }) {
-  const select = Object.assign(doc.createElement("select"), { replaceChildren: () => {} });
+function pathView(doc: FakeDocument, layout?: { canvas: FakeElement; summary: FakeElement; fit(): void; select?: FakeElement }) {
+  const select = layout?.select ?? doc.createElement("select");
   const core = {
     batch: (callback: () => void) => callback(), elements: () => ({ remove: () => {}, length: layout ? 1 : 0 }), add: () => {},
     resize: () => {}, fit: layout?.fit ?? (() => {}), zoom: () => 1, center: () => {}, on: () => {}, style: () => {}, destroy: () => {},
   };
   const elements = { select, banner: doc.createElement("p"), canvas: layout?.canvas ?? {}, summary: layout?.summary ?? doc.createElement("aside") };
   return new ProjectAttackPathView(elements as unknown as PathViewElements, doc.as(), (() => core) as never);
+}
+
+const secondRoute = `route:${"b".repeat(64)}`;
+
+function secondPath<T>(value: T): T {
+  const ids = {
+    [contract.context.response.route.id]: secondRoute,
+    "path:a": "path:b",
+    "step:a": "step:b",
+    "threat:t": "threat:second",
+    "assertion:path": "assertion:second",
+    "risk:r": "risk:second",
+  };
+  let encoded = JSON.stringify(value);
+  for (const [original, replacement] of Object.entries(ids)) encoded = encoded.split(original).join(replacement);
+  return JSON.parse(encoded);
+}
+
+async function openTwoPathReview() {
+  const doc = new FakeDocument();
+  const select = doc.createElement("select");
+  const canvas = Object.assign(doc.createElement("div"), { clientWidth: 500, clientHeight: 400 });
+  const summary = doc.createElement("aside");
+  const view = pathView(doc, { select, canvas, summary, fit: vi.fn() });
+  const workspace = doc.createElement("main");
+  const header = doc.createElement("header");
+  workspace.append(header, summary);
+  const backend = new MockProjectBackend();
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/reviews/context") {
+      const request = JSON.parse(String(init?.body));
+      if (request.threat_id === "threat:second") {
+        expect(request.route_id).toBe(secondRoute);
+        return Response.json(retag(secondPath(contract.context.response), request.model_id, request.revision));
+      }
+    }
+    const response = await backend.fetch(input, init);
+    if (path !== "/reviews/refresh" && path !== "/reviews/changes") return response;
+    const views = await response.json();
+    const second = secondPath(views);
+    for (const key of ["nodes", "edges"] as const) {
+      const ids = new Set(views.graph[key].map(({ id }: { id: string }) => id));
+      views.graph[key].push(...second.graph[key].filter(({ id }: { id: string }) => !ids.has(id)));
+    }
+    views.attack_paths.responses.push(...second.attack_paths.responses);
+    views.report_data.graph = views.graph;
+    views.report_data.attackPaths = views.attack_paths.responses;
+    views.review_targets.routes.push(...second.review_targets.routes);
+    views.review_targets.threats.push(...second.review_targets.threats);
+    views.risk.assessments.push(...second.risk.assessments);
+    views.risk.count = views.risk.assessments.length;
+    return Response.json(views);
+  };
+  const projects = new DesktopProjects({
+    documentRoot: doc.as(), workspace: workspace.as(), header: header.as(), pathSummary: summary.as(),
+    backend: { workspace: backend.workspace, session: MOCK_SESSION, engineBase: MOCK_ENGINE_BASE, fetch: fetchImpl, mock: false, ready: Promise.resolve() },
+    appPanels: [], pathView: view, navigation: { activate: vi.fn(), currentView: undefined },
+    showModel: async () => {
+      view.setReport(undefined, "Loading model…");
+      await tick();
+      view.setReport(projects.controller.target()?.report);
+    },
+    reopenExample: vi.fn(),
+  });
+  const { workbench } = projects;
+  expect(await projects.createProject({ kind: "example", file: "workspace-example.yaml", title: "Two paths" })).toBe(true);
+  select.value = "path:a";
+  select.dispatch("change");
+  workbench.handleClick(target({ "data-review-action": "review" }));
+  await tick();
+  const panel = workbench.element as unknown as FakeElement;
+  const choose = (path: string) => {
+    select.value = path;
+    select.dispatch("change");
+  };
+  const body = () => panel.querySelector(".review-body")!.innerHTML;
+  const save = () => panel.querySelector(".review-save")!;
+  const saves = () => backend.requests.filter(({ path }) => path === "/reviews/changes");
+  return { projects, workbench, panel, select, choose, summary, view, body, save, saves };
 }
 
 describe("desktop projects wiring (#290)", () => {
@@ -102,7 +184,75 @@ describe("desktop projects wiring (#290)", () => {
     view.setReport(report);
     view.showPath(report.attackPaths[1].id);
     expect(shown.mock.calls).toEqual(report.attackPaths.slice(0, 2)
-      .map((path) => [path.id, path.threat?.id, report.model.file]));
+      .map((path, index) => [path.id, path.threat?.id, report.model.file, index === 1]));
+  });
+
+  it("switches the diagram and review form together when either picker changes", async () => {
+    const h = await openTwoPathReview();
+    expect(h.body()).toContain('data-target="assertion:path"');
+    h.choose("path:b");
+    expect(h.panel.classList.contains("review-without-path")).toBe(false);
+    expect(h.view.currentPathId).toBe("path:b");
+    expect(h.summary.innerHTML).toContain("path:b");
+    expect(h.body()).toContain("Loading the review for this selection");
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
+    await tick();
+    expect(h.body()).toContain('data-target="assertion:second"');
+    expect(h.body()).not.toContain('data-target="assertion:path"');
+    expect(h.workbench.unsavedCount).toBe(0);
+
+    const route = h.panel.querySelector(".review-route-select")!;
+    route.value = routeKey("threat:t", contract.context.response.route.id);
+    h.workbench.handleChange(route.as());
+    await tick();
+    expect(h.select.value).toBe("path:a");
+    expect(h.view.currentPathId).toBe("path:a");
+    expect(h.panel.classList.contains("review-without-path")).toBe(false);
+    expect(h.body()).toContain('data-target="assertion:path"');
+  });
+
+  it("restores drafts on their original paths and saves only the selected route", async () => {
+    const h = await openTwoPathReview();
+    const edit = (assertion: string, path: string, rationale: string, rating: string) => {
+      h.workbench.handleChange(target({ "data-review-field": "verdict", "data-target": assertion }, { value: "accepted", checked: true }));
+      h.workbench.handleInput(target({ "data-review-field": "rationale", "data-target": assertion }, { value: rationale }));
+      h.workbench.handleChange(target({ "data-review-field": "feasibility", "data-target": path }, { value: rating }));
+    };
+    edit("assertion:path", "path:a", "Draft for the first path", "high");
+    h.choose("path:b");
+    await h.workbench.save();
+    await tick();
+    expect(h.body()).not.toContain("Draft for the first path");
+    expect(h.save().getAttribute("aria-disabled")).toBe("true");
+    await h.workbench.save();
+    expect(h.saves()).toHaveLength(0);
+
+    edit("assertion:second", "path:b", "Draft for the second path", "medium");
+    h.choose("path:a");
+    await tick();
+    expect(h.body()).toContain("Draft for the first path");
+    expect(h.body()).toContain('<option value="high" selected>');
+    expect(h.body()).not.toContain("Draft for the second path");
+    h.choose("path:b");
+    await tick();
+    expect(h.body()).toContain("Draft for the second path");
+    const saving = h.workbench.save();
+    h.choose("path:a");
+    expect(h.select.value).toBe("path:b");
+    await saving;
+    await tick();
+    expect(h.saves().map(({ body }) => body)).toEqual([expect.objectContaining({
+      expected_revision: "v001", threat_id: "threat:second", route_id: secondRoute,
+      reviews: [expect.objectContaining({ assertion_id: "assertion:second", rationale: "Draft for the second path" })],
+      feasibility: [{ attack_path_id: "path:b", rating: "medium" }],
+    })]);
+    expect(h.projects.controller.openProjectVersions?.versions.map(({ id }) => id)).toEqual(["v001", "v002"]);
+    expect(h.select.value).toBe("path:b");
+    expect(h.panel.classList.contains("review-without-path")).toBe(false);
+    h.choose("path:a");
+    await tick();
+    expect(h.body()).toContain("Draft for the first path");
+    expect(h.body()).not.toContain("Draft for the second path");
   });
 
   it("reveals the saved path after review layout and ignores an obsolete handoff frame", () => {
