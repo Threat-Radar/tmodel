@@ -499,6 +499,10 @@ export class ProjectController implements ReviewWorkbenchHost {
     this.navigate("review");
   }
 
+  showPaths(): void {
+    this.navigate("paths");
+  }
+
   unsavedChanged(): void {
     if (this.versions) this.renderChrome();
   }

@@ -25,7 +25,7 @@ import { connectProjectHost, nativeProjectRequest, ProjectHostHolder } from "./p
 import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
 import { ProjectChrome } from "./project-view";
 import { EngineProjectWorkspace, WorkspaceClient, type ProjectSource, type ProjectWorkspaceProvider } from "./project-workspace";
-import { REVIEW_MATRIX } from "./review-contract";
+import { REVIEW_MATRIX, type ReviewTargetRoute } from "./review-contract";
 import { ReviewApiClient, type ReviewSessionSource } from "./review-client";
 import { ReviewWorkbench } from "./review-workbench";
 import type { ModelReport } from "./model-report";
@@ -62,7 +62,8 @@ export const PROJECT_NOTICE = "Project version. A project starts from a model yo
 
 /** The attack-path view, telling the review panel which path it shows. */
 export class ProjectAttackPathView extends AttackPathView {
-  onPathShown?: (pathId: string | undefined, threatId?: string, modelFile?: string) => void;
+  onPathShown?: (pathId: string | undefined, threatId?: string, modelFile?: string, selected?: boolean) => void;
+  canSelectPath = () => true;
   private pathReport?: ModelReport;
 
   override setReport(report: ModelReport | undefined, message?: string): void {
@@ -71,30 +72,39 @@ export class ProjectAttackPathView extends AttackPathView {
   }
 
   override showPath(pathId: string): void {
-    this.updatePath(() => super.showPath(pathId));
+    if (!this.canSelectPath()) {
+      this.elements.select.value = this.currentPathId ?? "";
+      return;
+    }
+    this.updatePath(() => super.showPath(pathId), true);
+  }
+
+  /** Show an effective route's authored path (or one of its rating paths) in the same revision. */
+  showReviewPath(entry: ReviewTargetRoute, modelFile: string): void {
+    if (this.pathReport?.model.file !== modelFile) return;
+    const paths = this.pathReport.attackPaths.filter((path) => path.threat?.id === entry.threat_id);
+    const path = paths.find(({ id }) => id === entry.route.authored_path)
+      ?? paths.find(({ id }) => entry.route.rating_paths.includes(id));
+    if (path) this.updatePath(() => super.showPath(path.id));
   }
 
   override resize(): void {
     if (this.elements.canvas.clientWidth > 0 && this.elements.canvas.clientHeight > 0) super.resize();
   }
 
-  private updatePath(update: () => void): void {
+  private updatePath(update: () => void, selected = false): void {
     // The workbench decides whether this path can be shown. Let it update the
     // panel before measuring the canvas, keeping the pending fit if hidden.
     const visible = this.visible;
     this.visible = false;
     try {
       update();
-      this.notifyPathShown();
+      const path = this.pathReport?.attackPaths.find((row) => row.id === this.currentPathId);
+      this.onPathShown?.(path?.id, path?.threat?.id, this.pathReport?.model.file, selected);
     } finally {
       this.visible = visible;
     }
     this.resize();
-  }
-
-  private notifyPathShown(): void {
-    const path = this.pathReport?.attackPaths.find((row) => row.id === this.currentPathId);
-    this.onPathShown?.(path?.id, path?.threat?.id, this.pathReport?.model.file);
   }
 
   /** Review mode changes the canvas dimensions. Fit once the destination layout is active. */
@@ -199,9 +209,13 @@ export class DesktopProjects {
         this.enterWorkspace();
       },
     });
-    this.workbench = new ReviewWorkbench(client, this.controller, documentRoot, () => options.pathView.resize());
+    this.workbench = new ReviewWorkbench(client, this.controller, documentRoot, {
+      reveal: () => options.pathView.resize(),
+      show: (entry, file) => options.pathView.showReviewPath(entry, file),
+    });
     this.controller.attach(this.workbench);
-    options.pathView.onPathShown = (pathId, threatId, modelFile) => this.workbench.pathChanged(pathId, threatId, modelFile);
+    options.pathView.onPathShown = (...path) => this.workbench.pathChanged(...path);
+    options.pathView.canSelectPath = () => !this.workbench.isSaving;
 
     let opening = false;
     const addOpenAction = (button: HTMLButtonElement, label: string, open: () => Promise<boolean>) => {
