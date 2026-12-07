@@ -4,19 +4,16 @@
    light and dark themes both apply. */
 
 /* Home page entry points (the team's design), under the welcome text. */
-.welcome-entry { width: min(100%, 44rem); margin: 0 0 clamp(18px, 3vh, 28px); }
-.welcome-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.welcome-entry { width: min(100%, 44rem); }
+.welcome-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
 .welcome-option { display: grid; width: 100%; height: 100%; gap: var(--space-2); align-content: start; padding: var(--space-4); border: 1px solid var(--control-border); border-radius: var(--radius-panel); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; box-shadow: var(--shadow-panel); }
 .welcome-option:hover:not([aria-disabled="true"]) { border-color: var(--focus); background: var(--hover); }
 .welcome-option[aria-disabled="true"] { border-style: dashed; background: var(--surface-subtle); color: var(--text-secondary); cursor: default; box-shadow: none; }
 .welcome-option-title { font-size: 1rem; font-weight: var(--weight-bold); }
 .welcome-option-help { color: var(--text-secondary); font-size: 0.82rem; line-height: 1.45; }
 .welcome-option-unavailable { display: block; margin-top: var(--space-1); color: var(--warning-text); font-weight: var(--weight-semibold); }
-.welcome .welcome-entry-status { min-height: 1.2em; margin: var(--space-2) 0 0; font-size: 0.82rem; }
-.welcome .welcome-entry-status:empty { min-height: 0; margin: 0; }
-@media (max-width: 720px) {
-  .welcome-options { grid-template-columns: minmax(0, 1fr); }
-}
+/* Keep the status row in the centered layout when the connection message clears. */
+.welcome .welcome-entry-status { min-block-size: 1.55em; margin: var(--space-2) auto 0; font-size: 0.82rem; line-height: 1.55; }
 
 .project-mock-banner { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: 1px dashed var(--warning-border); border-radius: var(--radius-control); background: var(--warning-bg); color: var(--warning-text); font-size: 0.76rem; font-weight: var(--weight-semibold); }
 

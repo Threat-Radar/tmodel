@@ -4,7 +4,7 @@ import { requestedModel } from "./model-catalog";
 interface WelcomeElements {
   welcome: HTMLElement;
   workspace: HTMLElement;
-  start: HTMLButtonElement;
+  onEnter?(): void;
 }
 
 interface WelcomeEnvironment {
@@ -16,9 +16,9 @@ interface WelcomeEnvironment {
 }
 
 export function initializeWelcome(
-  { welcome, workspace, start }: WelcomeElements,
+  { welcome, workspace, onEnter }: WelcomeElements,
   { isPreview, location, navigation, events, reducedMotion }: WelcomeEnvironment,
-): void {
+): (() => void) | undefined {
   const hasDeepLink = () => navigation.hasDestination(location.hash)
     || requestedModel(new URLSearchParams(location.search)) !== undefined;
   if (isPreview || hasDeepLink()) {
@@ -36,9 +36,10 @@ export function initializeWelcome(
   };
 
   const enter = () => {
+    if (!workspace.hidden) return;
     events.removeEventListener("hashchange", followLink);
     reducedMotion.removeEventListener("change", updateContourMotion);
-    start.removeEventListener("click", enter);
+    onEnter?.();
     welcome.remove();
     workspace.classList.add("workspace-enter");
     workspace.hidden = false;
@@ -48,16 +49,16 @@ export function initializeWelcome(
     if (hasDeepLink()) enter();
   };
   events.addEventListener("hashchange", followLink);
-  start.addEventListener("click", enter);
   welcome.addEventListener("keydown", (event) => {
     // The button handles its own Enter and Space through native activation.
     if (event.target === welcome && event.key === "Enter" && !event.isComposing && !event.repeat) {
       event.preventDefault();
-      start.click();
+      enter();
     }
   });
   welcome.hidden = false;
   if (!reducedMotion.matches) updateContourMotion();
   reducedMotion.addEventListener("change", updateContourMotion);
   welcome.focus({ preventScroll: true });
+  return enter;
 }

@@ -1,8 +1,8 @@
 // In-app help: the Help page, the tour's steps and the first-run tour offer.
 //
 // The tour fits where the user is when it starts:
-// - on the home screen, it shows the three ways in, then opens the example
-//   workspace through Get started and carries on there, as a second part;
+// - on the home screen, it shows the four cards, then opens the example
+//   workspace and carries on there as a second part;
 // - in the example workspace, it shows the header and each tab;
 // - in an open project, it shows the project bar and the project's pages.
 // It ends on the Help page, which can start it again. On another screen, such
@@ -35,7 +35,7 @@ export function tourPlace(
 
 /**
  * The tour for one place, in parts. From the home screen it has two: the home
- * screen, then the examples that Get started opens, because the home screen
+ * screen, then the example workspace, because the home screen
  * closes for good once they open.
  */
 export function tourParts(place: TourPlace, documentRoot: Lookup, navigation: TourNavigation, workspaceScreen: HTMLElement): TourPart[] {
@@ -60,7 +60,7 @@ export function tourParts(place: TourPlace, documentRoot: Lookup, navigation: To
     {
       target: find('[data-home-action="threat-model"]'),
       title: "Open a threat model file",
-      body: "Open a single threat model file (YAML) to read it. You can start a project from it later.",
+      body: "Open a YAML threat model in read-only mode. Choose Start a project from this file to create an editable project.",
     },
     {
       target: find('[data-home-action="project"]'),
@@ -68,9 +68,9 @@ export function tourParts(place: TourPlace, documentRoot: Lookup, navigation: To
       body: "Pick up a project you saved before. A project keeps every version of its threat model, so you can see how it changed.",
     },
     {
-      target: byId("get-started"),
-      title: "Look around first",
-      body: "Get started opens the built-in example models, so you can explore without your own product. Choose Open the examples to go there now. The home screen closes, and the tour carries on with the examples.",
+      target: find('[data-home-action="examples"]'),
+      title: "Explore Example Models",
+      body: "Browse the built-in threat models to see how tmodel works. Choose Open the examples to continue the tour in the example workspace.",
       nextLabel: "Open the examples",
       leave: (button) => quietly(() => button.click()),
     },

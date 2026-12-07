@@ -79,7 +79,7 @@ the words tmodel uses and fixes for common problems.
    unrated stays unresolved: tmodel never fills in a rating for you. The details
    are in [`engine/RISK.md`](engine/RISK.md).
 
-Just looking around? Choose **Get started** on the home screen to open the
+Just looking around? Choose **Explore Example Models** on the home screen to open the
 built-in example models, or try them in the
 [browser preview](https://threat-radar.github.io/tmodel/app/), no install needed.
 Coming back to your work? Choose **Open Existing Project** and pick the project's

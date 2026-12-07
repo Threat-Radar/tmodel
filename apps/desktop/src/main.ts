@@ -453,6 +453,18 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!preview) projects?.viewShown(view);
   }
 
+  const welcome = required("welcome");
+  const enterWelcome = initializeWelcome({
+    welcome,
+    workspace: required("workspace"),
+    onEnter: () => projects?.leaveHome(),
+  }, {
+    isPreview: preview,
+    location: window.location,
+    navigation,
+    events: window,
+    reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)"),
+  });
   // Screens the guided tour does not cover: while one shows, the tour does not start.
   const otherScreens: HTMLElement[] = [];
   if (!preview) {
@@ -482,23 +494,13 @@ window.addEventListener("DOMContentLoaded", () => {
     document.body.append(importScreen.element);
     otherScreens.push(importScreen.element);
     projects.onEnterWorkspace(() => importScreen.hide());
-    const welcome = required("welcome");
-    projects.installHome(welcome, required<HTMLButtonElement>("get-started"), {
-      importProduct: (opener) => importScreen.open(welcome, opener),
-    });
+    if (enterWelcome) {
+      projects.installHome(required("welcome-content"), enterWelcome, {
+        importProduct: (opener) => importScreen.open(welcome, opener),
+      });
+    }
   }
 
-  initializeWelcome({
-    welcome: required("welcome"),
-    workspace: required("workspace"),
-    start: required("get-started"),
-  }, {
-    isPreview: preview,
-    location: window.location,
-    navigation,
-    events: window,
-    reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)"),
-  });
   navigation.start();
   // In-app help: the Help page's tour button, and a one-time offer of the tour.
   installHelp({

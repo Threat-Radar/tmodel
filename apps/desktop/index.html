@@ -111,7 +111,7 @@
         </g>
         <ellipse cx="706" cy="420" rx="470" ry="350" fill="url(#fog)"/>
       </svg>
-      <div class="welcome-content">
+      <div id="welcome-content" class="welcome-content">
         <div class="brand-lockup">
           <span class="brand-radar" aria-hidden="true"></span>
           <div class="brand-lettering">
@@ -121,12 +121,6 @@
         </div>
         <h1 id="welcome-title">See the threat.<br />Understand the risk.</h1>
         <p>Your workspace for threat modeling and risk assessment.</p>
-        <button id="get-started" class="primary-button" type="button">
-          Get started
-          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
-            <path d="M4 10h11m-4-4 4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
       </div>
     </main>
     <main id="workspace" class="app-shell" aria-label="tmodel workspace" tabindex="-1" hidden>
@@ -512,7 +506,7 @@
           <div class="help-grid">
             <section class="help-card help-card-wide" aria-labelledby="help-steps-heading">
               <h3 id="help-steps-heading">Model your own product, step by step</h3>
-              <p class="help-card-intro">Just looking around? Choose <b>Get started</b> on the home screen to open the built-in example models, pick one from <b>Model</b> at the top and try each tab. Coming back to your work? Choose <b>Open Existing Project</b> and pick the project's folder.</p>
+              <p class="help-card-intro">Just looking around? Choose <b>Explore Example Models</b> on the home screen, pick a built-in example from <b>Model</b> at the top and try each tab. Coming back to your work? Choose <b>Open Existing Project</b> and pick the project's folder.</p>
               <ol class="help-steps">
                 <li><strong>Import it.</strong> On the home screen, choose <b>Import New Product</b>. Pick your product's SBOM (Syft's CycloneDX JSON, the list of software parts in a container image). Add a Grype vulnerability scan of the same image if you have one. The AI in step 4 drafts attack paths from the vulnerabilities the scan finds, so it needs one.</li>
                 <li><strong>Create the project.</strong> Check the import report, name the project, choose <b>Create project</b> and pick an empty folder for it. A folder that already has files in it is refused. The project opens at Version 1.</li>

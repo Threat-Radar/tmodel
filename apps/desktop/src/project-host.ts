@@ -45,13 +45,18 @@ export const NO_PROJECT_HOST: ProjectHost = {
 export const HOST_SESSION_COMMAND = "project_host_session";
 export const HOST_STEP_COMMAND = "project_host_step";
 
+/** Read Tauri's injected flag synchronously so the first render can identify startup. */
+export function isNativeProjectHost(): boolean {
+  return (globalThis as typeof globalThis & { isTauri?: boolean }).isTauri === true;
+}
+
 /**
  * Asks the Tauri host for its session. A host without the commands, or outside
  * Tauri (a browser on the Vite server), gives NO_PROJECT_HOST.
  */
 export async function connectProjectHost(): Promise<ProjectHost> {
-  const { invoke, isTauri } = await import("@tauri-apps/api/core");
-  if (!isTauri()) return NO_PROJECT_HOST;
+  if (!isNativeProjectHost()) return NO_PROJECT_HOST;
+  const { invoke } = await import("@tauri-apps/api/core");
   let available: unknown;
   try {
     available = await invoke(HOST_SESSION_COMMAND);
