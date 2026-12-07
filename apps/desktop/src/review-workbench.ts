@@ -88,6 +88,7 @@ export interface ReviewWorkbenchHost {
   refreshVersions(openLatest?: boolean): Promise<ProjectVersions | undefined>;
   startProjectFromExample(): void;
   showReview(): void;
+  showPaths(): void;
   unsavedChanged(count: number): void;
 }
 
@@ -153,7 +154,10 @@ export class ReviewWorkbench {
     private readonly client: ReviewApiClient,
     private readonly host: ReviewWorkbenchHost,
     documentRoot: Pick<Document, "createElement"> = document,
-    private readonly pathPreviewRevealed: () => void = () => {},
+    private readonly pathPreview?: {
+      show(entry: ReviewTargetRoute, modelFile: string): void;
+      reveal(): void;
+    },
   ) {
     const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] => {
       const element = documentRoot.createElement(tag);
@@ -226,14 +230,27 @@ export class ReviewWorkbench {
     this.heading.scrollIntoView?.({ block: "nearest" });
   }
 
-  /** The effective path view may change without changing the review selection. */
-  pathChanged(pathId: string | undefined, threatId?: string, modelFile?: string): void {
+  /** An explicit path choice drives review. A refreshed diagram follows the remembered route. */
+  pathChanged(pathId: string | undefined, threatId?: string, modelFile?: string, selected = false): void {
     if (pathId === this.pathId && threatId === this.pathThreatId && modelFile === this.pathModelFile) return;
     this.pathId = pathId;
     this.pathThreatId = threatId;
     this.pathModelFile = modelFile;
-    if (this.mode === "review") this.renderPathPreview(this.host.target());
-    else this.render();
+    if (this.mode === "view") {
+      this.render();
+      return;
+    }
+    const target = this.host.target();
+    if (selected && target && !target.loading && modelFile === projectVersionLabel(target.projectId, target.version.id)) {
+      const current = this.selectedTarget(target);
+      if (!current || !("route" in current) || !this.matchesPath(target, current)) {
+        const [match] = this.pathTargets(target);
+        if (match) this.selectRoute(keyOf(match));
+        else this.host.showPaths();
+        return;
+      }
+    }
+    this.renderPathPreview(target);
   }
 
   /** Another project, version or example is shown. */
@@ -885,12 +902,16 @@ ${newer ? html`<button type="button" class="review-secondary" data-review-action
   }
 
   private renderPathPreview(target: ReviewTarget | undefined): void {
-    const selected = this.selectedTarget(target);
+    const reviewTarget = this.selectedTarget(target);
+    const route = reviewTarget && "route" in reviewTarget ? reviewTarget : undefined;
+    if (this.mode === "review" && target && !target.loading && route?.effective && !this.matchesPath(target, route)) {
+      this.pathPreview?.show(route, projectVersionLabel(target.projectId, target.version.id));
+    }
     const wasHidden = this.element.classList.contains("review-without-path");
     const hide = this.mode === "review" && target !== undefined
-      && (!selected || !("route" in selected) || !this.matchesPath(target, selected));
+      && (!route || !this.matchesPath(target, route));
     this.element.classList.toggle("review-without-path", hide);
-    if (wasHidden && !hide) this.pathPreviewRevealed();
+    if (wasHidden && !hide) this.pathPreview?.reveal();
   }
 
   private renderRouteOptions(target: ReviewTarget): void {
