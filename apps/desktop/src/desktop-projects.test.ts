@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import mvp02 from "./fixtures/report-input-mvp-02.json";
 import { FakeDocument, target, tick, type FakeElement } from "./fake-dom.test-support";
 import { DesktopProjects, PROJECT_NOTICE, ProjectAttackPathView, ProjectReportView, projectBackend } from "./desktop-projects";
 import { renderModelReport } from "./report-render";
 import { buildModelReport } from "./model-report";
 import type { ModelReportInput } from "./model-types";
-import { NO_HOST_REASON } from "./project-host";
+import { HOST_SESSION_COMMAND, NO_HOST_REASON } from "./project-host";
 import { EngineProjectWorkspace } from "./project-workspace";
 import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
 import type { PathViewElements } from "./path-view";
@@ -25,13 +25,63 @@ function pathView(doc: FakeDocument, layout?: { canvas: FakeElement; summary: Fa
 }
 
 describe("desktop projects wiring (#290)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("uses #288's routes, and offers no projects until the desktop host gives its session", async () => {
     const backend = projectBackend(new URLSearchParams());
+    expect(backend.nativeSession).toBeUndefined();
     await backend.ready;
     expect(backend.mock).toBe(false);
     expect(backend.workspace).toBeInstanceOf(EngineProjectWorkspace);
     expect(backend.workspace.status()).toEqual({ available: false, reason: NO_HOST_REASON });
     expect(backend.session.current()).toBeUndefined();
+  });
+
+  it.each(["verified", "unavailable", "rejected"])("updates welcome when the native probe is %s", async (result) => {
+    let resolveProbe!: (verified: boolean) => void;
+    let rejectProbe!: (error: Error) => void;
+    const probe = new Promise<boolean>((resolve, reject) => {
+      resolveProbe = resolve;
+      rejectProbe = reject;
+    });
+    const invoke = vi.fn((command: string) => command === HOST_SESSION_COMMAND ? probe : Promise.resolve([]));
+    vi.stubGlobal("isTauri", true);
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+    const backend = projectBackend(new URLSearchParams());
+    const doc = new FakeDocument();
+    const welcome = doc.createElement("main");
+    const workspace = doc.createElement("main");
+    const header = doc.createElement("header");
+    const summary = doc.createElement("aside");
+    workspace.append(header, summary);
+    doc.body.append(welcome, workspace);
+    const projects = new DesktopProjects({
+      documentRoot: doc.as(), backend, workspace: workspace.as(), header: header.as(), pathSummary: summary.as(),
+      appPanels: [], pathView: pathView(doc), navigation: { activate: vi.fn(), currentView: undefined },
+      showModel: vi.fn(), reopenExample: vi.fn(),
+    });
+    const home = projects.installHome(welcome.as(), vi.fn(), { importProduct: vi.fn() });
+    const entry = home.element as unknown as FakeElement;
+    const disabled = () => entry.all().filter((element) => element.getAttribute("aria-disabled") === "true");
+    expect(home.statusText).toBe("Connecting to local engine…");
+    expect(entry.text).not.toContain(NO_HOST_REASON);
+    expect(disabled()).toHaveLength(2);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith(HOST_SESSION_COMMAND, {}, undefined));
+
+    if (result === "rejected") rejectProbe(new Error("The project session could not be verified."));
+    else resolveProbe(result === "verified");
+    await backend.ready;
+
+    expect(home.statusText).toBe("");
+    if (result === "verified") {
+      expect(projects.projectsAvailable()).toBe(true);
+      expect(disabled()).toHaveLength(0);
+    } else {
+      expect(projects.projectsAvailable()).toBe(false);
+      expect(entry.text).toContain("The desktop app could not establish a local engine session for projects.");
+      expect(disabled()).toHaveLength(2);
+      expect(entry.text).not.toContain(NO_HOST_REASON);
+    }
   });
 
   it("uses the shared-example mock only when a development server asks for it", () => {
@@ -125,11 +175,8 @@ describe("desktop projects wiring (#290)", () => {
     const header = doc.createElement("header");
     const summary = doc.createElement("aside");
     const welcome = doc.createElement("main");
-    const start = doc.createElement("button");
     doc.body.append(welcome, workspace);
-    welcome.append(start);
     workspace.append(header, summary);
-    start.addEventListener("click", () => welcome.remove());
     const backend = new MockProjectBackend();
     const projects = new DesktopProjects({
       documentRoot: doc.as(), workspace: workspace.as(), header: header.as(), pathSummary: summary.as(),
@@ -137,9 +184,13 @@ describe("desktop projects wiring (#290)", () => {
       appPanels: [], pathView: pathView(doc), navigation: { activate: vi.fn(), currentView: undefined },
       showModel: vi.fn(), reopenExample: vi.fn(),
     });
-    const home = projects.installHome(welcome.as(), start.as());
+    const home = projects.installHome(welcome.as(), () => {
+      projects.leaveHome();
+      welcome.remove();
+    });
     await home.handleClick(target({ "data-home-action": "project" }));
     expect(welcome.isConnected).toBe(false);
+    expect(header.querySelector(".ai-detached-recovery")?.isConnected).toBe(true);
     const project = projects.controller.openProjectVersions?.project.id;
     projects.workbench.pathChanged("path:a");
     projects.controller.navigate("review");

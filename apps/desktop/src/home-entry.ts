@@ -1,78 +1,74 @@
 // #290: the home page entry points of the team's design, added to #278's
 // welcome screen in the desktop app only (the browser preview removes the
-// welcome screen and never loads this module). Three large options, each with
-// one line of explanation, sit under the welcome text; "Get started" still
-// opens the example models.
+// welcome screen and never loads this module).
 //
 // An option that cannot work in this build says so and stays unavailable,
 // rather than pretending to work.
-
-import { html } from "./safe-html";
 
 export interface HomeActions {
   /** Opens the Import New Product screen; absent when the import screen is not part of the build. */
   importProduct?(opener: HTMLElement): void;
   openThreatModel(): Promise<boolean>;
   openProject(): Promise<boolean>;
+  exploreExamples(): void;
 }
 
-export interface HomeAvailability {
-  /** Projects need the workspace (#288) and a verified review session (#289). */
-  projects: boolean;
-  reason: string;
-}
+/** Projects need the workspace (#288) and a verified review session (#289). */
+export type HomeAvailability =
+  | { kind: "connecting" }
+  | { kind: "available" }
+  | { kind: "unavailable"; reason: string };
 
-type HomeAction = "import" | "threat-model" | "project";
+const CONNECTING = "Connecting to local engine…";
+
+type HomeAction = "import" | "threat-model" | "project" | "examples";
 
 interface HomeOption {
   action: HomeAction;
   title: string;
   help: string;
   available: boolean;
-  unavailable: string;
+  unavailable?: string;
 }
 
-export function homeOptions(actions: HomeActions, availability: HomeAvailability): HomeOption[] {
+function homeOptions(actions: HomeActions, availability: HomeAvailability): HomeOption[] {
   return [
     {
       action: "import",
       title: "Import New Product",
-      help: "Create a threat model from an SBOM and a vulnerability scan.",
+      help: "Create an editable project from an SBOM and an optional vulnerability scan.",
       available: Boolean(actions.importProduct),
       unavailable: "Coming soon to the app. For now, import from a terminal with tmodel import-sbom.",
     },
     {
       action: "threat-model",
       title: "Open Existing Threat Model",
-      help: "Open a previously saved YAML file.",
-      available: availability.projects,
-      unavailable: availability.reason,
+      help: "View a saved YAML model in read-only mode. Start an editable project from it when you’re ready.",
+      available: availability.kind === "available",
+      unavailable: availability.kind === "unavailable" ? availability.reason : undefined,
     },
     {
       action: "project",
       title: "Open Existing Project",
       help: "Continue a project and its version history.",
-      available: availability.projects,
-      unavailable: availability.reason,
+      available: availability.kind === "available",
+      unavailable: availability.kind === "unavailable" ? availability.reason : undefined,
+    },
+    {
+      action: "examples",
+      title: "Explore Example Models",
+      help: "Browse built-in threat models to see how tmodel works.",
+      available: true,
     },
   ];
 }
 
-export function renderHomeOptions(options: readonly HomeOption[]): string {
-  return html`<ul class="welcome-options">${options.map((option) => html`<li>
-<button type="button" class="welcome-option" data-home-action="${option.action}" aria-labelledby="home-${option.action}-title" aria-describedby="home-${option.action}-help"${option.available ? "" : html` aria-disabled="true"`}>
-<span id="home-${option.action}-title" class="welcome-option-title">${option.title}</span>
-<span id="home-${option.action}-help" class="welcome-option-help">${option.help}${option.available ? "" : html` <span class="welcome-option-unavailable">${option.unavailable}</span>`}</span>
-</button></li>`)}</ul>`.value;
-}
-
-/**
- * Adds the options to the welcome screen. `enter` leaves the welcome screen
- * for the workspace the same way "Get started" does.
- */
+/** Adds the options to the welcome screen. */
 export class HomeEntryPoints {
   readonly element: HTMLElement;
   private readonly status: HTMLElement;
+  private readonly cards = new Map<HomeAction, { button: HTMLButtonElement; warning: HTMLElement }>();
+  private message = "";
   private busy = false;
 
   constructor(
@@ -87,13 +83,47 @@ export class HomeEntryPoints {
     this.status.className = "welcome-entry-status";
     this.status.setAttribute("role", "status");
     this.status.setAttribute("aria-live", "polite");
+    const list = documentRoot.createElement("ul");
+    list.className = "welcome-options";
+    for (const option of homeOptions(this.actions, this.availability())) {
+      const item = documentRoot.createElement("li");
+      const button = documentRoot.createElement("button");
+      button.type = "button";
+      button.className = "welcome-option";
+      button.setAttribute("data-home-action", option.action);
+      const title = documentRoot.createElement("span");
+      title.id = `home-${option.action}-title`;
+      title.className = "welcome-option-title";
+      title.textContent = option.title;
+      const help = documentRoot.createElement("span");
+      help.id = `home-${option.action}-help`;
+      help.className = "welcome-option-help";
+      help.textContent = option.help;
+      const warning = documentRoot.createElement("span");
+      warning.className = "welcome-option-unavailable";
+      help.append(warning);
+      button.setAttribute("aria-labelledby", title.id);
+      button.setAttribute("aria-describedby", help.id);
+      button.append(title, help);
+      item.append(button);
+      list.append(item);
+      this.cards.set(option.action, { button, warning });
+    }
+    this.element.append(list, this.status);
     this.element.addEventListener("click", (event) => void this.handleClick(event.target as Element | null));
     this.render();
   }
 
   render(): void {
-    this.element.innerHTML = renderHomeOptions(homeOptions(this.actions, this.availability()));
-    this.element.append(this.status);
+    // Keep the cards connected while the probe settles so focus and the tour's target survive.
+    for (const option of homeOptions(this.actions, this.availability())) {
+      const card = this.cards.get(option.action)!;
+      if (option.available) card.button.removeAttribute("aria-disabled");
+      else card.button.setAttribute("aria-disabled", "true");
+      card.warning.textContent = option.available ? "" : option.unavailable ?? "";
+      card.warning.hidden = !card.warning.textContent;
+    }
+    this.setMessage(this.message);
   }
 
   async handleClick(target: Element | null): Promise<void> {
@@ -103,24 +133,33 @@ export class HomeEntryPoints {
     const option = homeOptions(this.actions, this.availability()).find((candidate) => candidate.action === action);
     if (!option) return;
     if (!option.available) {
-      this.status.textContent = `${option.title}: ${option.unavailable}`;
+      if (option.unavailable) this.setMessage(`${option.title}: ${option.unavailable}`);
       return;
     }
     if (action === "import") {
-      this.status.textContent = "";
+      this.setMessage("");
       this.actions.importProduct?.(button as HTMLElement);
       return;
     }
+    if (action === "examples") {
+      this.actions.exploreExamples();
+      return;
+    }
     this.busy = true;
-    this.status.textContent = action === "project" ? "Choose a project folder…" : "Choose a saved threat model file…";
+    this.setMessage(action === "project" ? "Choose a project folder…" : "Choose a saved threat model file…");
     try {
       const opened = action === "project" ? await this.actions.openProject() : await this.actions.openThreatModel();
-      this.status.textContent = opened ? "" : "Nothing was opened.";
+      this.setMessage(opened ? "" : "Nothing was opened.");
     } catch (error) {
-      this.status.textContent = error instanceof Error ? error.message : String(error);
+      this.setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       this.busy = false;
     }
+  }
+
+  private setMessage(message: string): void {
+    this.message = message;
+    this.status.textContent = this.availability().kind === "connecting" ? CONNECTING : message;
   }
 
   get statusText(): string {

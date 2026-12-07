@@ -21,7 +21,7 @@ import type { ModelListResponse, ModelSummary } from "./model-types";
 import { AttackPathView } from "./path-view";
 import { ModelReportView, type ReportViewElements } from "./report-view";
 import { PROJECT_KIND, ProjectController } from "./project-controller";
-import { connectProjectHost, nativeProjectRequest, ProjectHostHolder } from "./project-host";
+import { connectProjectHost, isNativeProjectHost, nativeProjectRequest, ProjectHostHolder } from "./project-host";
 import { MOCK_ENGINE_BASE, MOCK_SESSION, MockProjectBackend } from "./project-mock";
 import { ProjectChrome } from "./project-view";
 import { EngineProjectWorkspace, WorkspaceClient, type ProjectSource, type ProjectWorkspaceProvider } from "./project-workspace";
@@ -122,6 +122,8 @@ export interface ProjectBackend {
   ai?: { client: AiClient; persistence?: ProposalPersistence };
   /** Settles once the host has said whether it offers projects. */
   ready: Promise<void>;
+  /** Present only in the native app. */
+  nativeSession?: () => "connecting" | "available" | "unavailable";
 }
 
 /**
@@ -140,9 +142,17 @@ export function projectBackend(parameters: URLSearchParams): ProjectBackend {
   }
   const host = new ProjectHostHolder();
   const session: ReviewSessionSource = { current: () => host.session() ? { request: nativeProjectRequest } : undefined };
-  const ready = connectProjectHost().then((connected) => host.set(connected), () => undefined);
+  let connecting = true;
+  const ready = connectProjectHost()
+    .then((connected) => host.set(connected), () => undefined)
+    .finally(() => { connecting = false; });
+  const nativeSession = (): "connecting" | "available" | "unavailable" => {
+    if (connecting) return "connecting";
+    return host.session() ? "available" : "unavailable";
+  };
   const ai = productionAiAdapters();
   return { workspace: new EngineProjectWorkspace(host, new WorkspaceClient(session)), session, mock: false, ready,
+    nativeSession: isNativeProjectHost() ? nativeSession : undefined,
     ai: { client: new AiClient(ai.transport), persistence: ai.persistence } };
 }
 
@@ -167,7 +177,6 @@ export class DesktopProjects {
   private lastExample?: ModelSummary;
   private enterWorkspace: () => void = () => {};
   private readonly beforeEnter: (() => void)[] = [];
-  private home?: HomeEntryPoints;
   private readonly pendingRecovery: HTMLElement;
 
   constructor(private readonly options: DesktopProjectsOptions) {
@@ -232,7 +241,10 @@ export class DesktopProjects {
     this.pendingRecovery.setAttribute("aria-label", "Pending proposal saves");
     this.pendingRecovery.hidden = true;
     projectActions.after(this.pendingRecovery);
-    void backend.ready.then(() => { projectActions.hidden = !this.controller.projectsAvailable(); });
+    void backend.ready.then(() => {
+      projectActions.hidden = !this.controller.projectsAvailable();
+      this.workbench.targetChanged();
+    });
 
     // The project bar and side navigation follow the header; the Risk Score panel joins the views.
     options.header.after(this.chrome.bar, this.chrome.navigation);
@@ -426,29 +438,34 @@ ${problem?.canForget ? html`<button type="button" class="review-secondary" data-
     return this.controller.unavailableReason();
   }
 
-  /**
-   * Adds the entry points to the welcome screen. `start` is its "Get started"
-   * button, whose click leaves the welcome screen, so opening a project leaves
-   * it the same way.
-   */
-  installHome(welcome: HTMLElement, start: HTMLButtonElement, extra: Pick<HomeActions, "importProduct"> = {}): HomeEntryPoints {
-    this.home = new HomeEntryPoints({
+  /** Returns pending recovery controls to the workspace when the welcome screen closes. */
+  leaveHome(): void {
+    this.options.header.append(this.pendingRecovery);
+  }
+
+  installHome(content: HTMLElement, enter: () => void, extra: Pick<HomeActions, "importProduct"> = {}): HomeEntryPoints {
+    const home = new HomeEntryPoints({
       ...extra,
       openThreatModel: () => this.controller.openThreatModel(),
       openProject: () => this.controller.openProject(),
-    }, () => ({ projects: this.controller.projectsAvailable(), reason: this.controller.unavailableReason() }), this.options.documentRoot);
-    const recovery = this.pendingRecovery;
-    const recoveryAnchor = recovery.previousElementSibling;
-    start.before(this.home.element, recovery);
-    start.addEventListener("click", () => recoveryAnchor?.after(recovery), { once: true });
+      exploreExamples: enter,
+    }, () => {
+      const nativeSession = this.options.backend.nativeSession?.();
+      if (nativeSession === "connecting") return { kind: "connecting" };
+      if (this.controller.projectsAvailable()) return { kind: "available" };
+      return {
+        kind: "unavailable",
+        reason: nativeSession === "unavailable"
+          ? "The desktop app could not establish a local engine session for projects."
+          : this.controller.unavailableReason(),
+      };
+    }, this.options.documentRoot);
+    content.append(home.element, this.pendingRecovery);
     // The host answers after start-up: show what it offers once it has.
     void this.options.backend.ready.then(() => {
-      this.home?.render();
-      this.workbench.targetChanged();
+      if (content.isConnected) home.render();
     });
-    this.enterWorkspace = () => {
-      if (welcome.isConnected) start.click();
-    };
-    return this.home;
+    this.enterWorkspace = enter;
+    return home;
   }
 }

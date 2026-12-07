@@ -608,24 +608,25 @@ describe("tour steps", () => {
   it("tours the home screen, then the examples as a second part, opening pages without adding history", () => {
     const { doc, add, lookup, navigation } = page();
     const welcome = add("#welcome");
-    const getStarted = add("#get-started");
+    const exploreExamples = add('[data-home-action="examples"]');
     const workspace = doc.target("workspace");
     const clicks: string[] = [];
-    getStarted.addEventListener("click", () => clicks.push(navigation.quiet ? "get started, quietly" : "get started"));
+    exploreExamples.addEventListener("click", () => clicks.push(navigation.quiet ? "explore examples, quietly" : "explore examples"));
     const parts = tourParts("home", lookup, navigation, workspace.as());
     expect(parts.map((part) => part.label)).toEqual(["Home screen", "Examples"]);
     expect(parts[0].screen?.()).toBe(welcome);
     expect(parts[1].screen?.()).toBe(workspace);
     expect(parts.map((part) => part.steps.map((candidate) => candidate.title))).toEqual([
-      ["Import your product", "Open a threat model file", "Open a project", "Look around first"],
+      ["Import your product", "Open a threat model file", "Open a project", "Explore Example Models"],
       ["Choose a model", "Engine status", "Open your own work", "Model report", "Attack paths", "Explore graph", "Library", "Help"],
     ]);
+    expect(parts[0].steps[1].body).toContain("read-only mode. Choose Start a project from this file to create an editable project.");
     const leaving = parts[0].steps[3];
-    expect(leaving.target()).toBe(getStarted);
+    expect(leaving.target()).toBe(exploreExamples);
     expect(leaving.nextLabel).toBe("Open the examples");
-    expect(leaving.body).toContain("Choose Open the examples to go there now. The home screen closes, and the tour carries on with the examples.");
-    leaving.leave?.(getStarted.as());
-    expect(clicks).toEqual(["get started, quietly"]);
+    expect(leaving.body).toContain("Choose Open the examples to continue the tour in the example workspace.");
+    leaving.leave?.(exploreExamples.as());
+    expect(clicks).toEqual(["explore examples, quietly"]);
     for (const candidate of parts[1].steps.slice(3)) candidate.prepare?.(add("#x").as());
     expect(navigation.opened).toEqual(["report", "paths", "graph", "library", "help"].map((view) => `${view}, quietly`));
     expect(parts[0].steps[0].body).toContain("a starter model, with no attack paths yet, and saves it as a project in a new or empty folder");
@@ -745,23 +746,27 @@ describe("help page wiring", () => {
       welcome.append(button);
       elements.set(`[data-home-action="${action}"]`, button);
     }
-    const getStarted = doc.target("get-started");
-    welcome.append(getStarted);
-    elements.set("#get-started", getStarted);
+    const exploreExamples = doc.target("home-examples");
+    welcome.append(exploreExamples);
+    elements.set('[data-home-action="examples"]', exploreExamples);
     workspace.hidden = true;
     for (const id of ["model-select", "help-tab"]) {
       const target = doc.target(id);
       workspace.append(target);
       elements.set(`#${id}`, target);
     }
-    getStarted.addEventListener("click", () => {
+    exploreExamples.addEventListener("click", () => {
       welcome.remove();
       workspace.hidden = false;
     });
-    expect(help.startTour()).toBe(true);
+    const offer = help.offer.element as unknown as TourElement;
+    expect(offer.hidden).toBe(false);
+    offer.all().find((element) => element.textContent === "Take the tour")?.click();
+    expect(help.tour.isOpen).toBe(true);
+    expect(offer.hidden).toBe(true);
     expect(part("tour-count").textContent).toBe("Home screen · 1 of 4");
     for (let step = 0; step < 3; step += 1) part("tour-next").click();
-    expect(help.tour.currentTitle).toBe("Look around first");
+    expect(help.tour.currentTitle).toBe("Explore Example Models");
     part("tour-next").click();
     expect(help.tour.currentTitle).toBe("Choose a model");
     expect(part("tour-count").textContent).toBe("Examples · 1 of 2");

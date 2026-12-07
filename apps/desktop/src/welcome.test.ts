@@ -19,9 +19,7 @@ function launch(location = { hash: "", search: "" }, isPreview = false, reduceMo
   const welcome = Object.assign(surface(), { querySelectorAll: vi.fn(() => [contour]) });
   const reducedMotion = Object.assign(new EventTarget(), { matches: reduceMotion });
   const workspace = surface();
-  const start = Object.assign(new EventTarget(), {
-    click: () => start.dispatchEvent(new Event("click")),
-  });
+  const onEnter = vi.fn();
   const events = new EventTarget();
   const navigation = new AppNavigation(
     (["report", "paths", "graph", "library"] as const).map((view) => ({
@@ -33,10 +31,10 @@ function launch(location = { hash: "", search: "" }, isPreview = false, reduceMo
     location,
     events,
   );
-  initializeWelcome({
+  const enter = initializeWelcome({
     welcome: welcome as unknown as HTMLElement,
     workspace: workspace as unknown as HTMLElement,
-    start: start as unknown as HTMLButtonElement,
+    onEnter,
   }, {
     isPreview,
     location,
@@ -44,17 +42,17 @@ function launch(location = { hash: "", search: "" }, isPreview = false, reduceMo
     events,
     reducedMotion,
   });
-  return { welcome, workspace, start, events, reducedMotion, contour };
+  return { welcome, workspace, enter: () => enter?.(), events, reducedMotion, contour, onEnter };
 }
 
 describe("desktop welcome and direct navigation", () => {
-  it("keeps the workspace inaccessible until the native button is activated", () => {
-    const { welcome, workspace, start } = launch();
+  it("keeps the workspace inaccessible until the user enters from welcome", () => {
+    const { welcome, workspace, enter } = launch();
     expect(welcome.hidden).toBe(false);
     expect(welcome.focus).toHaveBeenCalledOnce();
     expect(workspace.hidden).toBe(true);
-    start.click();
-    start.click();
+    enter();
+    enter();
     expect(welcome.remove).toHaveBeenCalledOnce();
     expect(workspace.hidden).toBe(false);
     expect(workspace.focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
@@ -63,7 +61,7 @@ describe("desktop welcome and direct navigation", () => {
 
   it("shows welcome on the next fresh launch after entering the workspace", () => {
     const first = launch();
-    first.start.click();
+    first.enter();
     expect(first.workspace.hidden).toBe(false);
 
     const reopened = launch();
@@ -74,8 +72,8 @@ describe("desktop welcome and direct navigation", () => {
 
   it("keeps welcome dismissed while navigating the workspace and changing models", () => {
     const location = { hash: "", search: "" };
-    const { events, start, welcome, workspace } = launch(location);
-    start.click();
+    const { events, enter, welcome, workspace } = launch(location);
+    enter();
 
     location.hash = "#graph";
     events.dispatchEvent(new Event("hashchange"));
@@ -122,14 +120,14 @@ describe("desktop welcome and direct navigation", () => {
 
   it("lets history open a recognized view while welcome is visible", () => {
     const location = { hash: "", search: "" };
-    const { events, start, welcome, workspace } = launch(location);
+    const { events, enter, welcome, workspace } = launch(location);
     location.hash = "#unknown";
     events.dispatchEvent(new Event("hashchange"));
     expect(workspace.hidden).toBe(true);
     location.hash = "#sdl";
     events.dispatchEvent(new Event("hashchange"));
     expect(workspace.hidden).toBe(false);
-    start.click();
+    enter();
     expect(workspace.hidden).toBe(false);
     expect(welcome.remove).toHaveBeenCalledOnce();
     expect(location.hash).toBe("#sdl");
@@ -175,7 +173,7 @@ describe("desktop welcome and direct navigation", () => {
   });
 
   it("starts the contours only when motion is allowed and releases the listener on entry", () => {
-    const { contour, reducedMotion, start } = launch(undefined, false, true);
+    const { contour, reducedMotion, enter } = launch(undefined, false, true);
     expect(contour.beginElement).not.toHaveBeenCalled();
 
     reducedMotion.matches = false;
@@ -186,7 +184,7 @@ describe("desktop welcome and direct navigation", () => {
     reducedMotion.dispatchEvent(new Event("change"));
     expect(contour.endElement).toHaveBeenCalledOnce();
 
-    start.click();
+    enter();
     reducedMotion.matches = false;
     reducedMotion.dispatchEvent(new Event("change"));
     expect(contour.beginElement).toHaveBeenCalledOnce();
@@ -196,7 +194,10 @@ describe("desktop welcome and direct navigation", () => {
     expect(html).toMatch(/<main id="welcome"[^>]+aria-labelledby="welcome-title"[^>]+hidden>/);
     expect(html).toMatch(/<main id="workspace"[^>]+tabindex="-1" hidden>/);
     expect(html).toMatch(/<svg class="welcome-art"[^>]+aria-hidden="true">/);
-    expect(html).toMatch(/<button id="get-started"[^>]+type="button">\s*Get started/);
+    const welcomeMarkup = html.slice(html.indexOf('<main id="welcome"'), html.indexOf('<main id="workspace"'));
+    expect(welcomeMarkup).toContain('id="welcome-content"');
+    expect(welcomeMarkup).not.toMatch(/<button\b/);
+    expect(html).toMatch(/<button id="help-start-tour"[^>]*>Take the tour<\/button>/);
     expect(css).toMatch(/prefers-reduced-motion: reduce[^}]+\.welcome-sweep, \.welcome-node, \.workspace-enter\s*\{ animation: none/);
   });
 });
