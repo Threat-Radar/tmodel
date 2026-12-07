@@ -1,0 +1,1857 @@
+# STARTER MODEL, imported by `tmodel import-sbom` (tmodel 0.1.0; #257, DL-0068)
+#
+# Product: python. The build: digest
+# sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+# for linux/arm64/v8 (from --platform).
+#
+# SBOM: python-3.13-alpine.cdx.json, sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+#   CycloneDX 1.7 from syft 1.52.0, serial urn:uuid:9bf2b31b-f55b-4040-8d8e-c513b365c417
+#   made 2026-12-06T20:36:34Z
+# Scan: python-3.13-alpine.grype.json, sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+#   Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+#   scanned 2026-12-06T20:36:38Z
+#
+# It holds only what the two files say: the product, the scanned build, its parts
+# and their dependencies, and the known vulnerabilities and CWEs the scan found. No
+# assets, trust boundaries, data flows, threats, attack paths or mitigations: add
+# them by hand or with `tmodel propose` (RPT-0004 Table 6f).
+#
+# IMPORTED, NOT REVIEWED. Every Assertion is `proposed` and no Review is recorded
+# (R-018). A package match is a lead, not a verdict.
+#
+# Validate:
+#   linkml-validate -s spec/vectors/example-container-proposed.linkml.yaml \
+#     -C ExampleModelProposed original.yaml
+
+parties:
+  - id: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    name: 134c704f-9b21-4f2e-91b3-4a467353bcc0
+    description: Assigned CWEs to CVEs, as the scan's database records.
+    party_kind: organization
+  - id: party:cna-python-org-82f3cd436cd4356d
+    name: cna@python.org
+    description: Assigned CWEs to CVEs, as the scan's database records.
+    party_kind: organization
+  - id: party:cve-disclosure-tech-gov-sg-0b55ba41ec899090
+    name: cve_disclosure@tech.gov.sg
+    description: Assigned CWEs to CVEs, as the scan's database records.
+    party_kind: organization
+  - id: party:disclosure-vulncheck-com-a12666b088d9c609
+    name: disclosure@vulncheck.com
+    description: Assigned CWEs to CVEs, as the scan's database records.
+    party_kind: organization
+  - id: party:grype
+    name: Grype
+    description: Anchore's vulnerability scanner. It matched the SBOM's packages to known vulnerabilities (Grype 0.119.0).
+    party_kind: software_agent
+  - id: party:openssl-security-openssl-org-0849714927d4c08b
+    name: openssl-security@openssl.org
+    description: Assigned CWEs to CVEs, as the scan's database records.
+    party_kind: organization
+products:
+  - id: product:index-docker-io-library-python-8132c86866ed7d9c
+    name: python
+    description: The container image the SBOM describes, keyed by its versionless package URL (R-ID-2).
+    identifiers:
+      - pkg:oci/python?repository_url=index.docker.io/library/python
+product_instances:
+  - id: product-instance:sha256-9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e-linux-arm64-v8
+    name: python at sha256:9ef1a599f863 for linux/arm64/v8
+    description: 'The scanned build, keyed by the digest the SBOM records and the platform, linux/arm64/v8 (from --platform): the SBOM does not say whether its digest is a platform manifest''s or an index''s, which every platform of a release shares (R-ID-1). SBOM made by syft 1.52.0 at 2026-12-06T20:36:34Z.'
+    of_product: product:index-docker-io-library-python-8132c86866ed7d9c
+    version: sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    identifiers:
+      - sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+      - pkg:oci/python@sha256%3A9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e?arch=arm64&repository_url=index.docker.io/library/python
+    build_composed_of:
+      - component:apk-alpine-alpine-baselayout-3-7-2-r1-9b674b66425d68da
+      - component:apk-alpine-alpine-baselayout-data-3-7-2-r1-3cc382f95fd94edb
+      - component:apk-alpine-alpine-keys-2-6-r0-dd9ff7214ce8ffa4
+      - component:apk-alpine-alpine-release-3-24-4-r0-3c1fd409fae825ef
+      - component:apk-alpine-apk-tools-3-0-9-r0-f72bd5136bf850de
+      - component:apk-alpine-busybox-1-37-0-r31-aee192344c0c7e9e
+      - component:apk-alpine-busybox-binsh-1-37-0-r31-a60d66cfaf250f7f
+      - component:apk-alpine-ca-certificates-20261020-r0-24e15c2c840a943e
+      - component:apk-alpine-ca-certificates-bundle-20261020-r0-1e987458e6a3288a
+      - component:apk-alpine-gdbm-1-26-r0-291c9ada95255f95
+      - component:apk-alpine-libapk-3-0-9-r0-7aa67423644c29b6
+      - component:apk-alpine-libbz2-1-0-8-r6-e60efafa5c20013a
+      - component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+      - component:apk-alpine-libffi-3-5-2-r1-8475db476377c57a
+      - component:apk-alpine-libncursesw-6-6-p20260516-r0-522b69e0f0e4795c
+      - component:apk-alpine-libpanelw-6-6-p20260516-r0-afbd6f8b76086356
+      - component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+      - component:apk-alpine-libuuid-2-42-3-r1-294c6bab2884d823
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+      - component:apk-alpine-musl-utils-1-2-6-r3-8c5b9bae6547afa4
+      - component:apk-alpine-ncurses-terminfo-base-6-6-p20260516-r0-b84e399026bf351e
+      - component:apk-alpine-python-rundeps-20261105-193009-c9286b85cba2ab4f
+      - component:apk-alpine-readline-8-3-3-r1-04bc5e2e86d3d575
+      - component:apk-alpine-scanelf-1-3-9-r1-6b70a742ffb4f407
+      - component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+      - component:apk-alpine-ssl-client-1-37-0-r31-d7e4d300840392d1
+      - component:apk-alpine-tzdata-2026f-r0-bf8d6bc9d59b4170
+      - component:apk-alpine-xz-libs-5-8-4-r0-3681ea2035f909b8
+      - component:apk-alpine-zlib-1-3-2-r1-3757b835d3edf116
+      - component:application-simple-launcher-1-1-0-14-d6afbf8519640f6f
+      - component:generic-python-3-13-18-0fdb1acb38fafb35
+      - component:operating-system-alpine-3-24-4-2b8c5489194aa8dc
+      - component:pypi-pip-26-2-2-f03ca87d16b9055c
+components:
+  - id: component:apk-alpine-alpine-baselayout-3-7-2-r1-9b674b66425d68da
+    name: alpine-baselayout 3.7.2-r1
+    description: Alpine base dir structure and init scripts
+    component_kind: library
+    version: 3.7.2-r1
+    identifiers:
+      - pkg:apk/alpine/alpine-baselayout@3.7.2-r1?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:alpine-baselayout:alpine-baselayout:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine-baselayout:alpine_baselayout:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_baselayout:alpine-baselayout:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_baselayout:alpine_baselayout:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine-baselayout:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine_baselayout:3.7.2-r1:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-alpine-baselayout-data-3-7-2-r1-3cc382f95fd94edb
+      - component:apk-alpine-busybox-binsh-1-37-0-r31-a60d66cfaf250f7f
+  - id: component:apk-alpine-alpine-baselayout-data-3-7-2-r1-3cc382f95fd94edb
+    name: alpine-baselayout-data 3.7.2-r1
+    description: Alpine base dir structure and init scripts
+    component_kind: library
+    version: 3.7.2-r1
+    identifiers:
+      - pkg:apk/alpine/alpine-baselayout-data@3.7.2-r1?arch=aarch64&distro=alpine-3.24.4&upstream=alpine-baselayout
+      - cpe:2.3:a:alpine-baselayout-data:alpine-baselayout-data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine-baselayout-data:alpine_baselayout_data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_baselayout_data:alpine-baselayout-data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_baselayout_data:alpine_baselayout_data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine-baselayout:alpine-baselayout-data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine-baselayout:alpine_baselayout_data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_baselayout:alpine-baselayout-data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_baselayout:alpine_baselayout_data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine-baselayout-data:3.7.2-r1:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine_baselayout_data:3.7.2-r1:*:*:*:*:*:*:*
+  - id: component:apk-alpine-alpine-keys-2-6-r0-dd9ff7214ce8ffa4
+    name: alpine-keys 2.6-r0
+    description: Public keys for Alpine Linux packages
+    component_kind: library
+    version: 2.6-r0
+    identifiers:
+      - pkg:apk/alpine/alpine-keys@2.6-r0?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:alpine-keys:alpine-keys:2.6-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine-keys:alpine_keys:2.6-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_keys:alpine-keys:2.6-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_keys:alpine_keys:2.6-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine-keys:2.6-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine_keys:2.6-r0:*:*:*:*:*:*:*
+  - id: component:apk-alpine-alpine-release-3-24-4-r0-3c1fd409fae825ef
+    name: alpine-release 3.24.4-r0
+    description: Alpine release data
+    component_kind: library
+    version: 3.24.4-r0
+    identifiers:
+      - pkg:apk/alpine/alpine-release@3.24.4-r0?arch=aarch64&distro=alpine-3.24.4&upstream=alpine-base
+      - cpe:2.3:a:alpine-release:alpine-release:3.24.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine-release:alpine_release:3.24.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_release:alpine-release:3.24.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine_release:alpine_release:3.24.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine-release:3.24.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:alpine:alpine_release:3.24.4-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-alpine-keys-2-6-r0-dd9ff7214ce8ffa4
+  - id: component:apk-alpine-apk-tools-3-0-9-r0-f72bd5136bf850de
+    name: apk-tools 3.0.9-r0
+    description: Alpine Package Keeper - package manager for alpine
+    component_kind: library
+    version: 3.0.9-r0
+    identifiers:
+      - pkg:apk/alpine/apk-tools@3.0.9-r0?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:apk-tools:apk-tools:3.0.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:apk-tools:apk_tools:3.0.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:apk_tools:apk-tools:3.0.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:apk_tools:apk_tools:3.0.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:apk:apk-tools:3.0.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:apk:apk_tools:3.0.9-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-ca-certificates-bundle-20261020-r0-1e987458e6a3288a
+      - component:apk-alpine-libapk-3-0-9-r0-7aa67423644c29b6
+      - component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+      - component:apk-alpine-zlib-1-3-2-r1-3757b835d3edf116
+  - id: component:apk-alpine-busybox-1-37-0-r31-aee192344c0c7e9e
+    name: busybox 1.37.0-r31
+    description: Size optimized toolbox of many common UNIX utilities
+    component_kind: library
+    version: 1.37.0-r31
+    identifiers:
+      - pkg:apk/alpine/busybox@1.37.0-r31?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:busybox:busybox:1.37.0-r31:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-busybox-binsh-1-37-0-r31-a60d66cfaf250f7f
+    name: busybox-binsh 1.37.0-r31
+    description: busybox ash /bin/sh
+    component_kind: library
+    version: 1.37.0-r31
+    identifiers:
+      - pkg:apk/alpine/busybox-binsh@1.37.0-r31?arch=aarch64&distro=alpine-3.24.4&upstream=busybox
+      - cpe:2.3:a:busybox-binsh:busybox-binsh:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:busybox-binsh:busybox_binsh:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:busybox_binsh:busybox-binsh:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:busybox_binsh:busybox_binsh:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:busybox:busybox-binsh:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:busybox:busybox_binsh:1.37.0-r31:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-busybox-1-37-0-r31-aee192344c0c7e9e
+  - id: component:apk-alpine-ca-certificates-20261020-r0-24e15c2c840a943e
+    name: ca-certificates 20261020-r0
+    description: Common CA certificates PEM files from Mozilla
+    component_kind: library
+    version: 20261020-r0
+    identifiers:
+      - pkg:apk/alpine/ca-certificates@20261020-r0?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:ca-certificates:ca-certificates:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca-certificates:ca_certificates:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca_certificates:ca-certificates:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca_certificates:ca_certificates:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:mozilla:ca-certificates:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:mozilla:ca_certificates:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca:ca-certificates:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca:ca_certificates:20261020-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-busybox-binsh-1-37-0-r31-a60d66cfaf250f7f
+      - component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-ca-certificates-bundle-20261020-r0-1e987458e6a3288a
+    name: ca-certificates-bundle 20261020-r0
+    description: Pre generated bundle of Mozilla certificates
+    component_kind: library
+    version: 20261020-r0
+    identifiers:
+      - pkg:apk/alpine/ca-certificates-bundle@20261020-r0?arch=aarch64&distro=alpine-3.24.4&upstream=ca-certificates
+      - cpe:2.3:a:ca-certificates-bundle:ca-certificates-bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca-certificates-bundle:ca_certificates_bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca_certificates_bundle:ca-certificates-bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca_certificates_bundle:ca_certificates_bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca-certificates:ca-certificates-bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca-certificates:ca_certificates_bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca_certificates:ca-certificates-bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca_certificates:ca_certificates_bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:mozilla:ca-certificates-bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:mozilla:ca_certificates_bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca:ca-certificates-bundle:20261020-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ca:ca_certificates_bundle:20261020-r0:*:*:*:*:*:*:*
+  - id: component:apk-alpine-gdbm-1-26-r0-291c9ada95255f95
+    name: gdbm 1.26-r0
+    description: GNU dbm is a set of database routines that use extensible hashing
+    component_kind: library
+    version: 1.26-r0
+    identifiers:
+      - pkg:apk/alpine/gdbm@1.26-r0?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:gdbm:gdbm:1.26-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:gnu:gdbm:1.26-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-libapk-3-0-9-r0-7aa67423644c29b6
+    name: libapk 3.0.9-r0
+    description: Alpine Package Keeper - package manager for alpine
+    component_kind: library
+    version: 3.0.9-r0
+    identifiers:
+      - pkg:apk/alpine/libapk@3.0.9-r0?arch=aarch64&distro=alpine-3.24.4&upstream=apk-tools
+      - cpe:2.3:a:libapk:libapk:3.0.9-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+      - component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+      - component:apk-alpine-zlib-1-3-2-r1-3757b835d3edf116
+  - id: component:apk-alpine-libbz2-1-0-8-r6-e60efafa5c20013a
+    name: libbz2 1.0.8-r6
+    description: Shared library for bz2
+    component_kind: library
+    version: 1.0.8-r6
+    identifiers:
+      - pkg:apk/alpine/libbz2@1.0.8-r6?arch=aarch64&distro=alpine-3.24.4&upstream=bzip2
+      - cpe:2.3:a:libbz2:libbz2:1.0.8-r6:*:*:*:*:*:*:*
+      - cpe:2.3:a:libbz2:libbz:1.0.8-r6:*:*:*:*:*:*:*
+      - cpe:2.3:a:libbz:libbz2:1.0.8-r6:*:*:*:*:*:*:*
+      - cpe:2.3:a:libbz:libbz:1.0.8-r6:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    name: libcrypto3 3.5.9-r0
+    description: Crypto library from openssl
+    component_kind: library
+    version: 3.5.9-r0
+    identifiers:
+      - pkg:apk/alpine/libcrypto3@3.5.9-r0?arch=aarch64&distro=alpine-3.24.4&upstream=openssl
+      - cpe:2.3:a:libcrypto3:libcrypto3:3.5.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:libcrypto3:libcrypto:3.5.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:libcrypto:libcrypto3:3.5.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:libcrypto:libcrypto:3.5.9-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-libffi-3-5-2-r1-8475db476377c57a
+    name: libffi 3.5.2-r1
+    description: portable, high level programming interface to various calling conventions.
+    component_kind: library
+    version: 3.5.2-r1
+    identifiers:
+      - pkg:apk/alpine/libffi@3.5.2-r1?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:libffi:libffi:3.5.2-r1:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-libncursesw-6-6-p20260516-r0-522b69e0f0e4795c
+    name: libncursesw 6.6_p20260516-r0
+    description: Console display library (libncursesw)
+    component_kind: library
+    version: 6.6_p20260516-r0
+    identifiers:
+      - pkg:apk/alpine/libncursesw@6.6_p20260516-r0?arch=aarch64&distro=alpine-3.24.4&upstream=ncurses
+      - cpe:2.3:a:libncursesw:libncursesw:6.6_p20260516-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+      - component:apk-alpine-ncurses-terminfo-base-6-6-p20260516-r0-b84e399026bf351e
+  - id: component:apk-alpine-libpanelw-6-6-p20260516-r0-afbd6f8b76086356
+    name: libpanelw 6.6_p20260516-r0
+    description: Console display library (libpanelw)
+    component_kind: library
+    version: 6.6_p20260516-r0
+    identifiers:
+      - pkg:apk/alpine/libpanelw@6.6_p20260516-r0?arch=aarch64&distro=alpine-3.24.4&upstream=ncurses
+      - cpe:2.3:a:libpanelw:libpanelw:6.6_p20260516-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-libncursesw-6-6-p20260516-r0-522b69e0f0e4795c
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+      - component:apk-alpine-ncurses-terminfo-base-6-6-p20260516-r0-b84e399026bf351e
+  - id: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    name: libssl3 3.5.9-r0
+    description: SSL shared libraries
+    component_kind: library
+    version: 3.5.9-r0
+    identifiers:
+      - pkg:apk/alpine/libssl3@3.5.9-r0?arch=aarch64&distro=alpine-3.24.4&upstream=openssl
+      - cpe:2.3:a:libssl3:libssl3:3.5.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:libssl3:libssl:3.5.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:libssl:libssl3:3.5.9-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:libssl:libssl:3.5.9-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-libuuid-2-42-3-r1-294c6bab2884d823
+    name: libuuid 2.42.3-r1
+    description: DCE compatible Universally Unique Identifier library
+    component_kind: library
+    version: 2.42.3-r1
+    identifiers:
+      - pkg:apk/alpine/libuuid@2.42.3-r1?arch=aarch64&distro=alpine-3.24.4&upstream=util-linux
+      - cpe:2.3:a:libuuid:libuuid:2.42.3-r1:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+    name: musl 1.2.6-r3
+    description: the musl c library (libc) implementation
+    component_kind: library
+    version: 1.2.6-r3
+    identifiers:
+      - pkg:apk/alpine/musl@1.2.6-r3?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:musl-libc:musl:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl_libc:musl:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl:musl:1.2.6-r3:*:*:*:*:*:*:*
+  - id: component:apk-alpine-musl-utils-1-2-6-r3-8c5b9bae6547afa4
+    name: musl-utils 1.2.6-r3
+    description: the musl c library (libc) implementation
+    component_kind: library
+    version: 1.2.6-r3
+    identifiers:
+      - pkg:apk/alpine/musl-utils@1.2.6-r3?arch=aarch64&distro=alpine-3.24.4&upstream=musl
+      - cpe:2.3:a:musl-utils:musl-utils:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl-utils:musl_utils:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl_utils:musl-utils:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl_utils:musl_utils:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl-libc:musl-utils:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl-libc:musl_utils:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl:musl-utils:1.2.6-r3:*:*:*:*:*:*:*
+      - cpe:2.3:a:musl:musl_utils:1.2.6-r3:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+      - component:apk-alpine-scanelf-1-3-9-r1-6b70a742ffb4f407
+  - id: component:apk-alpine-ncurses-terminfo-base-6-6-p20260516-r0-b84e399026bf351e
+    name: ncurses-terminfo-base 6.6_p20260516-r0
+    description: Descriptions of common terminals
+    component_kind: library
+    version: 6.6_p20260516-r0
+    identifiers:
+      - pkg:apk/alpine/ncurses-terminfo-base@6.6_p20260516-r0?arch=aarch64&distro=alpine-3.24.4&upstream=ncurses
+      - cpe:2.3:a:ncurses-terminfo-base:ncurses-terminfo-base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses-terminfo-base:ncurses_terminfo_base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses_terminfo_base:ncurses-terminfo-base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses_terminfo_base:ncurses_terminfo_base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses-terminfo:ncurses-terminfo-base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses-terminfo:ncurses_terminfo_base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses_terminfo:ncurses-terminfo-base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses_terminfo:ncurses_terminfo_base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses:ncurses-terminfo-base:6.6_p20260516-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:ncurses:ncurses_terminfo_base:6.6_p20260516-r0:*:*:*:*:*:*:*
+  - id: component:apk-alpine-python-rundeps-20261105-193009-c9286b85cba2ab4f
+    name: .python-rundeps 20261105.193009
+    description: virtual meta package
+    component_kind: library
+    version: '20261105.193009'
+    identifiers:
+      - pkg:apk/alpine/.python-rundeps@20261105.193009?arch=noarch&distro=alpine-3.24.4
+      - cpe:2.3:a:.python-rundeps:.python-rundeps:20261105.193009:*:*:*:*:*:*:*
+      - cpe:2.3:a:.python-rundeps:.python_rundeps:20261105.193009:*:*:*:*:*:*:*
+      - cpe:2.3:a:.python_rundeps:.python-rundeps:20261105.193009:*:*:*:*:*:*:*
+      - cpe:2.3:a:.python_rundeps:.python_rundeps:20261105.193009:*:*:*:*:*:*:*
+      - cpe:2.3:a:.python:.python-rundeps:20261105.193009:*:*:*:*:*:*:*
+      - cpe:2.3:a:.python:.python_rundeps:20261105.193009:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-gdbm-1-26-r0-291c9ada95255f95
+      - component:apk-alpine-libbz2-1-0-8-r6-e60efafa5c20013a
+      - component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+      - component:apk-alpine-libffi-3-5-2-r1-8475db476377c57a
+      - component:apk-alpine-libncursesw-6-6-p20260516-r0-522b69e0f0e4795c
+      - component:apk-alpine-libpanelw-6-6-p20260516-r0-afbd6f8b76086356
+      - component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+      - component:apk-alpine-libuuid-2-42-3-r1-294c6bab2884d823
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+      - component:apk-alpine-readline-8-3-3-r1-04bc5e2e86d3d575
+      - component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+      - component:apk-alpine-xz-libs-5-8-4-r0-3681ea2035f909b8
+      - component:apk-alpine-zlib-1-3-2-r1-3757b835d3edf116
+  - id: component:apk-alpine-readline-8-3-3-r1-04bc5e2e86d3d575
+    name: readline 8.3.3-r1
+    description: GNU readline library
+    component_kind: library
+    version: 8.3.3-r1
+    identifiers:
+      - pkg:apk/alpine/readline@8.3.3-r1?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:readline:readline:8.3.3-r1:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-libncursesw-6-6-p20260516-r0-522b69e0f0e4795c
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-scanelf-1-3-9-r1-6b70a742ffb4f407
+    name: scanelf 1.3.9-r1
+    description: Scan ELF binaries for stuff
+    component_kind: library
+    version: 1.3.9-r1
+    identifiers:
+      - pkg:apk/alpine/scanelf@1.3.9-r1?arch=aarch64&distro=alpine-3.24.4&upstream=pax-utils
+      - cpe:2.3:a:scanelf:scanelf:1.3.9-r1:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    name: sqlite-libs 3.53.4-r0
+    description: C library that implements an SQL database engine (libraries)
+    component_kind: library
+    version: 3.53.4-r0
+    identifiers:
+      - pkg:apk/alpine/sqlite-libs@3.53.4-r0?arch=aarch64&distro=alpine-3.24.4&upstream=sqlite
+      - cpe:2.3:a:sqlite-libs:sqlite-libs:3.53.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:sqlite-libs:sqlite_libs:3.53.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:sqlite_libs:sqlite-libs:3.53.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:sqlite_libs:sqlite_libs:3.53.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:sqlite:sqlite-libs:3.53.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:sqlite:sqlite_libs:3.53.4-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-ssl-client-1-37-0-r31-d7e4d300840392d1
+    name: ssl_client 1.37.0-r31
+    description: External ssl_client for busybox wget
+    component_kind: library
+    version: 1.37.0-r31
+    identifiers:
+      - pkg:apk/alpine/ssl_client@1.37.0-r31?arch=aarch64&distro=alpine-3.24.4&upstream=busybox
+      - cpe:2.3:a:ssl-client:ssl-client:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:ssl-client:ssl_client:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:ssl_client:ssl-client:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:ssl_client:ssl_client:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:ssl:ssl-client:1.37.0-r31:*:*:*:*:*:*:*
+      - cpe:2.3:a:ssl:ssl_client:1.37.0-r31:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+      - component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-tzdata-2026f-r0-bf8d6bc9d59b4170
+    name: tzdata 2026f-r0
+    description: Timezone data
+    component_kind: library
+    version: 2026f-r0
+    identifiers:
+      - pkg:apk/alpine/tzdata@2026f-r0?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:tzdata:tzdata:2026f-r0:*:*:*:*:*:*:*
+  - id: component:apk-alpine-xz-libs-5-8-4-r0-3681ea2035f909b8
+    name: xz-libs 5.8.4-r0
+    description: Library and CLI tools for XZ and LZMA compressed files (libraries)
+    component_kind: library
+    version: 5.8.4-r0
+    identifiers:
+      - pkg:apk/alpine/xz-libs@5.8.4-r0?arch=aarch64&distro=alpine-3.24.4&upstream=xz
+      - cpe:2.3:a:xz-libs:xz-libs:5.8.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:xz-libs:xz_libs:5.8.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:xz_libs:xz-libs:5.8.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:xz_libs:xz_libs:5.8.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:xz:xz-libs:5.8.4-r0:*:*:*:*:*:*:*
+      - cpe:2.3:a:xz:xz_libs:5.8.4-r0:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:apk-alpine-zlib-1-3-2-r1-3757b835d3edf116
+    name: zlib 1.3.2-r1
+    description: A compression/decompression Library
+    component_kind: library
+    version: 1.3.2-r1
+    identifiers:
+      - pkg:apk/alpine/zlib@1.3.2-r1?arch=aarch64&distro=alpine-3.24.4
+      - cpe:2.3:a:zlib:zlib:1.3.2-r1:*:*:*:*:*:*:*
+    uses_component:
+      - component:apk-alpine-musl-1-2-6-r3-e6a35d60bc915d2e
+  - id: component:application-simple-launcher-1-1-0-14-d6afbf8519640f6f
+    name: Simple Launcher 1.1.0.14
+    component_kind: application
+    version: 1.1.0.14
+    identifiers:
+      - cpe:2.3:a:Simple_Launcher:Simple_Launcher:1.1.0.14:*:*:*:*:*:*:*
+  - id: component:generic-python-3-13-18-0fdb1acb38fafb35
+    name: python 3.13.18
+    component_kind: application
+    version: 3.13.18
+    identifiers:
+      - pkg:generic/python@3.13.18
+      - cpe:2.3:a:python_software_foundation:python:3.13.18:*:*:*:*:*:*:*
+      - cpe:2.3:a:python:python:3.13.18:*:*:*:*:*:*:*
+  - id: component:operating-system-alpine-3-24-4-2b8c5489194aa8dc
+    name: alpine 3.24.4
+    description: Alpine Linux v3.24
+    component_kind: operating_system
+    version: 3.24.4
+  - id: component:pypi-pip-26-2-2-f03ca87d16b9055c
+    name: pip 26.2.2
+    component_kind: library
+    version: 26.2.2
+    identifiers:
+      - pkg:pypi/pip@26.2.2
+      - cpe:2.3:a:pip_developers_\<distutils_sig_project:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sig_project:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sigproject:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sigproject:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sig_project:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip-developers-\<distutils-sig:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip-developers-\<distutils-sig:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sig:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sig:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sigproject:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip-developers-\<distutils-sig:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip_developers_\<distutils_sig:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python-pip:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python-pip:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python_pip:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python_pip:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pypa:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pypa:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip:python-pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip:python_pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python-pip:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python_pip:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:python:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pypa:pip:26.2.2:*:*:*:*:*:*:*
+      - cpe:2.3:a:pip:pip:26.2.2:*:*:*:*:*:*:*
+weaknesses:
+  - id: weakness:cwe-119
+    name: CWE-119
+    catalog_ref: CWE-119
+  - id: weakness:cwe-125
+    name: CWE-125
+    catalog_ref: CWE-125
+  - id: weakness:cwe-158
+    name: CWE-158
+    catalog_ref: CWE-158
+  - id: weakness:cwe-284
+    name: CWE-284
+    catalog_ref: CWE-284
+  - id: weakness:cwe-295
+    name: CWE-295
+    catalog_ref: CWE-295
+  - id: weakness:cwe-319
+    name: CWE-319
+    catalog_ref: CWE-319
+  - id: weakness:cwe-325
+    name: CWE-325
+    catalog_ref: CWE-325
+  - id: weakness:cwe-346
+    name: CWE-346
+    catalog_ref: CWE-346
+  - id: weakness:cwe-400
+    name: CWE-400
+    catalog_ref: CWE-400
+  - id: weakness:cwe-401
+    name: CWE-401
+    catalog_ref: CWE-401
+  - id: weakness:cwe-407
+    name: CWE-407
+    catalog_ref: CWE-407
+  - id: weakness:cwe-416
+    name: CWE-416
+    catalog_ref: CWE-416
+  - id: weakness:cwe-444
+    name: CWE-444
+    catalog_ref: CWE-444
+  - id: weakness:cwe-457
+    name: CWE-457
+    catalog_ref: CWE-457
+  - id: weakness:cwe-476
+    name: CWE-476
+    catalog_ref: CWE-476
+  - id: weakness:cwe-674
+    name: CWE-674
+    catalog_ref: CWE-674
+  - id: weakness:cwe-74
+    name: CWE-74
+    catalog_ref: CWE-74
+  - id: weakness:cwe-77
+    name: CWE-77
+    catalog_ref: CWE-77
+  - id: weakness:cwe-770
+    name: CWE-770
+    catalog_ref: CWE-770
+  - id: weakness:cwe-787
+    name: CWE-787
+    catalog_ref: CWE-787
+  - id: weakness:cwe-829
+    name: CWE-829
+    catalog_ref: CWE-829
+  - id: weakness:cwe-835
+    name: CWE-835
+    catalog_ref: CWE-835
+  - id: weakness:cwe-863
+    name: CWE-863
+    catalog_ref: CWE-863
+  - id: weakness:cwe-908
+    name: CWE-908
+    catalog_ref: CWE-908
+vulnerabilities:
+  - id: vulnerability:cve-2025-15367
+    name: CVE-2025-15367
+    description: The poplib module, when passed a user-controlled command, can have additional commands injected using newlines. Mitigation rejects commands containing control characters.
+    catalog_ref: CVE-2025-15367
+  - id: vulnerability:cve-2025-60876
+    name: CVE-2025-60876
+    description: BusyBox wget thru 1.3.7 accepted raw CR (0x0D)/LF (0x0A) and other C0 control bytes in the HTTP request-target (path/query), allowing the request line to be split and attacker-controlled headers to be injected. To preserve the HTTP/1.1 request-line shape METHOD SP request-target SP HTTP/1.1, a raw space (0x20) in the request-target must also be rejected (clients should use %20).
+    catalog_ref: CVE-2025-60876
+  - id: vulnerability:cve-2026-103995
+    name: CVE-2026-103995
+    description: Response body and chunk parsing would handle non-hex or negative integers incorrectly which could result in misinterpreting HTTP response contents.
+    catalog_ref: CVE-2026-103995
+  - id: vulnerability:cve-2026-107493
+    name: CVE-2026-107493
+    description: 'Issue summary: When an application passes a stack to PEM_X509_INFO_read_bio_ex() to add entries to, and reading fails, OpenSSL frees every entry in the stack, both the old ones and any new ones, but leaves them in the stack. Impact summary: An application that passes an existing stack to PEM_X509_INFO_read_bio_ex() and keeps using it after a failed read may use memory that was already freed. This can cause a crash or, in principle, memory corruption. Malformed PEM data can make the read fail, but only applications that pass an existing stack are affected, and OpenSSL itself does not do this. CWE: CWE-416: Use After Free Description: PEM_X509_INFO_read_bio_ex() reads certificates, CRLs and private keys from PEM data and adds them to a stack of X509_INFO structures. If the application passes a stack that is not NULL, the function adds the new entries to it and must leave the entries that are already there unchanged. If reading fails, the function frees every entry in the stack. This includes the entries that were there before the call, and the entries added by the call. It does not remove these entries from the stack, so the stack keeps pointers to freed memory. The failure can happen at any point, even before any entry was added. A PEM item with invalid content is enough. This also happens if the stack was empty: entries added before the failure are freed but stay in the stack. An application that then reads or frees the stack will use memory that was already freed. This can crash the application or, in principle, corrupt memory. Only applications that pass a stack that is not NULL are affected. OpenSSL itself never does this. Its own callers, including the code that TLS uses to load CA certificates, always pass NULL. When the stack is NULL, the function frees only the entries that it created itself, which is safe. We expect that very few applications pass an existing stack. An attacker can make the read fail with malformed PEM data, but cannot make an application pass an existing stack. The same problem affects PEM_X509_INFO_read_bio(), PEM_X509_INFO_read() and PEM_X509_INFO_read_ex(), which use the same code. OpenSSL 1.1.1 and 1.0.2 have only the first two of these functions. FIPS impact: no The affected code is outside the FIPS module boundary.'
+    catalog_ref: CVE-2026-107493
+  - id: vulnerability:cve-2026-107494
+    name: CVE-2026-107494
+    description: 'Issue summary: The QUIC stack queues a RETIRE_CONNECTION_ID frame also for retransmitted NEW_CONNECTION_ID frames. This allows a remote malicious QUIC stack to queue an unlimited number of RETIRE_CONNECTION_ID frames. Impact summary: A malicious remote QUIC peer can trigger an out-of-memory condition causing a Denial of Service. CWE: CWE-770: Allocation of Resources Without Limits or Throttling Description: The earlier fix for CVE-2026-84784 was not complete. It failed to ignore retransmissions of the NEW_CONNECTION_ID frame. The QUIC implementation created and inserted a RETIRE_CONNECTION_ID frame for every retransmitted NEW_CONNECTION_ID frame it received and there was no limit on how many RETIRE_CONNECTION_ID frames were queued. This issue allows a malicious remote QUIC stack to trigger an unbounded allocation of memory and eventually an out-of-memory (OOM) condition. FIPS impact: no The FIPS module is not affected as the QUIC implementation is outside the OpenSSL FIPS module boundary.'
+    catalog_ref: CVE-2026-107494
+  - id: vulnerability:cve-2026-107496
+    name: CVE-2026-107496
+    description: 'Issue summary: Encrypting a CMS message to an EC certificate whose group order is 1 may cause CMS_encrypt() or CMS_encrypt_ex() to loop indefinitely. Impact summary: An attacker able to supply the recipient certificate to an application performing CMS encryption can cause that application to loop indefinitely, consuming CPU and resulting in Denial of Service. CWE: CWE-835: Loop with Unreachable Exit Condition (''Infinite Loop'') Description: CMS_encrypt() and CMS_encrypt_ex() encrypt a message to one or more recipient certificates and, for an EC recipient, generate an ephemeral key in the recipient''s group. If the certificate declares a group order of 1, random scalar generation can only produce zero. The key generation routine then retries without limit while waiting for a nonzero private scalar, so the call never returns. The OpenSSL TLS and QUIC implementations do not use this path. An application is exposed only if it calls CMS_encrypt() or CMS_encrypt_ex() with a recipient certificate whose EC parameters are attacker-controlled. Certificates with normal EC group orders do not trigger the loop. OpenSSL 4.0 and later reject unknown explicit EC groups in default builds. These versions are affected only when configured with the enable-ec_explicit_curves option. The result is a hang that consumes a CPU core until the process is interrupted, a Denial of Service. The severity is Low because the attacker must supply the recipient certificate and the application must choose to encrypt to it; ordinary CMS encryption to trusted recipients is unaffected. The fix makes EC key generation fail when the group has no valid nonzero private scalar, instead of retrying indefinitely. FIPS impact: no The FIPS modules in 4.1, 4.0, 3.5 and 3.0 are not affected. The FIPS provider does not support arbitrary explicit EC domain parameters, so an order-1 group is rejected during key import before the vulnerable key generation path is reached.'
+    catalog_ref: CVE-2026-107496
+  - id: vulnerability:cve-2026-115559
+    name: CVE-2026-115559
+    description: IMAP4.starttls() wraps the socket in TLS but leaves self._readbuf, imaplib's own read-ahead buffer, untouched. Any plaintext bytes that arrived in the same recv() as the tagged OK to STARTTLS are returned by readline() after the handshake, so the client treats them as the first responses on the protected channel. A network attacker who cannot break TLS can append forged lines after the server's OK, let the handshake complete with the real server and a valid certificate, and have the client accept the forged CAPABILITY and the forged tagged completion of the next command. This is the STARTTLS command/response injection class of CVE-2011-0411.
+    catalog_ref: CVE-2026-115559
+  - id: vulnerability:cve-2026-115791
+    name: CVE-2026-115791
+    description: When tarfile or zipfile command line interface (CLI) is used to decompress an archive, a Python script shadowing the stdlib can be created. Then if an error occurs during decompressing the next file, the newly created Python script is executed. This is especially true if the created Python is called traceback.py. The problem is that Python adds the current directory to sys.path when python -m MODULE is run, and the archive is also decompressed in the current directory. The fix removes sys.path[0] in gzip, tarfile and zipfile command line interface to prevent shadowing standard library modules from extracted files.
+    catalog_ref: CVE-2026-115791
+  - id: vulnerability:cve-2026-116566
+    name: CVE-2026-116566
+    description: socket.getaddrinfo() previously accepted null bytes within *host* and *port* parameters which can cause the values to be silently truncated.
+    catalog_ref: CVE-2026-116566
+  - id: vulnerability:cve-2026-119371
+    name: CVE-2026-119371
+    description: SQLite before 3.54.0 contains a stack exhaustion vulnerability that allows attackers to bypass the SQLITE_LIMIT_EXPR_DEPTH nesting limit because common table expressions are not counted against it. Attackers can supply a WITH clause chaining tens of thousands of CTEs, via plain SQL or a view in an untrusted database file, causing unbounded selectExpander() recursion that crashes the process.
+    catalog_ref: CVE-2026-119371
+  - id: vulnerability:cve-2026-119372
+    name: CVE-2026-119372
+    description: SQLite before 3.54.0 built with FTS3/FTS4 and SQLITE_ENABLE_FTS3_PARENTHESIS contains a use-after-free vulnerability in fts3BestSnippet() caused by dangling cached position-list pointers. Attackers can run a full-text MATCH query combining OR and NEAR operators with snippet() to read freed heap memory and crash the process.
+    catalog_ref: CVE-2026-119372
+  - id: vulnerability:cve-2026-119373
+    name: CVE-2026-119373
+    description: SQLite before 3.54.0 built with FTS5 contains a heap buffer overflow in fts5MergeRowidLists() that undersizes the output buffer when merging detail=none prefix doclists. Attackers who can populate a detail=none FTS5 table with negative rowids and run a prefix MATCH query can write past the allocation, corrupting heap memory and crashing the process.
+    catalog_ref: CVE-2026-119373
+  - id: vulnerability:cve-2026-119374
+    name: CVE-2026-119374
+    description: SQLite before 3.54.0 built with FTS5 contains a heap buffer overflow in fts5DoSecureDelete() that allows attackers to write past the leaf page buffer via crafted footer key offsets. Attackers can supply a database file with a corrupted FTS5 index that, when deleted from with secure-delete enabled, corrupts heap memory and crashes the application.
+    catalog_ref: CVE-2026-119374
+  - id: vulnerability:cve-2026-119375
+    name: CVE-2026-119375
+    description: SQLite before 3.54.0 contains an information disclosure vulnerability that allows attackers to read uninitialized page-cache memory by supplying a WAL file with an undersized page size. Attackers can craft a database and WAL file whose oversized record payload makes queries like substr() return stale bytes, disclosing other table rows and internal pointers.
+    catalog_ref: CVE-2026-119375
+  - id: vulnerability:cve-2026-119376
+    name: CVE-2026-119376
+    description: SQLite before 3.54.0 contains a stack exhaustion vulnerability that allows attackers to bypass the SQLITE_LIMIT_EXPR_DEPTH limit by chaining COLLATE postfix operators. Attackers can supply roughly 175,000 chained COLLATE operators in SQL or an untrusted database view to trigger unbounded recursion in sqlite3WalkExprNN() and crash the process.
+    catalog_ref: CVE-2026-119376
+  - id: vulnerability:cve-2026-119377
+    name: CVE-2026-119377
+    description: SQLite before 3.54.0 contains an authorization bypass vulnerability in lookupName() that invokes the authorizer only for the first joined table's USING column. Attackers able to submit SQL can query a shared USING column in a RIGHT or FULL JOIN to read columns denied via sqlite3_set_authorizer() SQLITE_READ restrictions.
+    catalog_ref: CVE-2026-119377
+  - id: vulnerability:cve-2026-119378
+    name: CVE-2026-119378
+    description: SQLite before 3.54.0 contains a use-after-free vulnerability in the R-Tree extension that allows attackers to make applications use freed heap memory by manipulating the %_node shadow table. Attackers can supply a database declaring %_node WITHOUT ROWID or with a RAISE(IGNORE) trigger so nodeWrite() hashes nodes as 0, crashing the process after node splits.
+    catalog_ref: CVE-2026-119378
+  - id: vulnerability:cve-2026-119379
+    name: CVE-2026-119379
+    description: SQLite before 3.54.0 built with the session extension contains a heap buffer overflow vulnerability in sqlite3changeset_apply() that allows attackers to corrupt heap memory by supplying crafted changesets. Attackers can repeat a table name in a second changeset block with a larger column count, causing sessionUpdateFind() to memset past the undersized aUpdateMask allocation.
+    catalog_ref: CVE-2026-119379
+  - id: vulnerability:cve-2026-119586
+    name: CVE-2026-119586
+    description: SQLite command-line shell through 3.54.1 contains a command injection vulnerability in the .recover command that emits attacker-planted dot-commands stored in sqlite_schema.sql values verbatim. Attackers can craft a database whose schema holds a valid CREATE statement followed by a .shell or .system line, executing OS commands when victims pipe .recover output into sqlite3.
+    catalog_ref: CVE-2026-119586
+  - id: vulnerability:cve-2026-119591
+    name: CVE-2026-119591
+    description: SQLite before 3.54.0 contains a stack exhaustion vulnerability in countOfViewOptimization() that allows attackers to crash the host process via count(*) over a large multi-row VALUES clause. Attackers supplying SQL or a database file with a crafted view can trigger deeply nested TK_PLUS expressions whose recursive freeing in sqlite3ExprDeleteNN() exhausts the C stack, causing denial of service.
+    catalog_ref: CVE-2026-119591
+  - id: vulnerability:cve-2026-121482
+    name: CVE-2026-121482
+    description: 'Issue summary: Verifying a maliciously crafted CMS or PKCS#7 SignedData message with CRL checking enabled may consume excessive CPU time, growing with the square of the message size. Impact summary: An attacker who can submit a CMS or PKCS#7 SignedData message to an application that verifies it with CRL checking enabled can occupy a CPU core for seconds to minutes, causing Denial of Service. Applications that leave CRL checking disabled are not affected. CWE: CWE-407: Inefficient Algorithmic Complexity Description: With CRL checking enabled, OpenSSL compares each CRL distribution point of a certificate against the issuing distribution point of every candidate CRL. For a nameRelativeToCRLIssuer distribution point, the full name is the CRL issuer name with the relative name appended. Since the change that deferred this computation, crl_crldp_check() rebuilds that full name for each candidate CRL and frees it again. CMS_verify() and PKCS7_verify() take both the distribution points and the candidate CRLs from the message, and this scoring runs before any signature is checked. An application is exposed only if it sets X509_V_FLAG_CRL_CHECK on the store and does not pass CMS_NOCRL or PKCS7_NOCRL; CRL checking is off by default. In TLS the CRLs come from the local store, so a peer controls only the distribution point count. The cost grows with the product of the distribution point count, the CRL count and the issuer name length, all chosen by the message author; a few hundred kilobytes can occupy a CPU core for tens of seconds. Verification still fails as it should, with no crash, no incorrect result and no memory growth. Requiring CRL checking is what limits the severity. FIPS impact: no The affected code is outside the FIPS module boundary.'
+    catalog_ref: CVE-2026-121482
+  - id: vulnerability:cve-2026-124249
+    name: CVE-2026-124249
+    description: http.cookiejar.CookieJar deleted a stored cookie when a response carried an already expired Set-Cookie header for it, using the Domain and Path attributes from the header without consulting the cookie policy. A server could therefore delete cookies belonging to other domains from a shared cookie jar, such as the one used by urllib's HTTPCookieProcessor. The fix consults the cookie policy before an expired cookie may delete an existing one, as required by RFC 6265 section 5.3.
+    catalog_ref: CVE-2026-124249
+  - id: vulnerability:cve-2026-124709
+    name: CVE-2026-124709
+    description: 'Issue summary: A QUIC server that rejects a stream opened by the peer may retain that stream''s state for the lifetime of the connection if the peer resets the stream before the rejection is signalled, even though the peer''s stream credit is returned. Impact summary: A remote client that completes a QUIC handshake can repeatedly open and reset streams, causing server memory to grow without bound until the process runs out of memory and every connection on it is lost. This is a Denial of Service. CWE: CWE-401: Missing Release of Memory after Effective Lifetime Description: QUIC servers track each stream the peer opens. When the incoming stream policy rejects a stream, OpenSSL schedules a STOP_SENDING frame, marks the stream deleted and returns the peer''s stream credit. A deleted stream is collected only once its receive part is fully drained, which for a rejected stream means the STOP_SENDING has been acknowledged. If the peer sends RESET_STREAM first, the reset cancels the pending STOP_SENDING, so it is never sent or acknowledged and the stream is never collected. The default configuration reaches this path. Once a connection has a default stream, meaning the application has read from or written to the connection as the tutorial server does, the effective incoming stream policy rejects streams the application does not accept. Applications that set the REJECT policy explicitly are affected too. Each retained stream costs about 300 bytes, and the peer''s stream credit window paces how quickly they accumulate. A client that keeps the connection open and keeps opening and resetting streams grows server memory without bound. The severity is Low because growth is slow, needs a long-lived connection, and causes no memory corruption or disclosure. FIPS impact: no The affected code is outside the FIPS module boundary.'
+    catalog_ref: CVE-2026-124709
+  - id: vulnerability:cve-2026-16052
+    name: CVE-2026-16052
+    description: The http.cookies.Morsel class allows separator semicolons in attribute values and includes them verbatim in all output formats. An attacker who can control these values could use this to relax the cookie's Domain or SameSite restrictions.
+    catalog_ref: CVE-2026-16052
+  - id: vulnerability:cve-2026-19552
+    name: CVE-2026-19552
+    description: When ca_certs parameter was supplied to ssl.get_server_certificate() function, the identity of the certificate is not checked.
+    catalog_ref: CVE-2026-19552
+  - id: vulnerability:cve-2026-35190
+    name: CVE-2026-35190
+    description: 'Issue summary: A server configured with the Suite B certificate flag through SSL_CTX_set_cert_flags() and with TLS 1.3 enabled may read past the end of a fixed group list when it processes a ClientHello whose supported_groups and key_share contain no Suite B group. Impact summary: A remote client can send a ClientHello that makes the server read past the end of a static array. The values read are never returned to the client, so no memory is disclosed; on builds with sanitizers or hardened allocators the read may crash the process, causing Denial of Service. CWE: CWE-125: Out-of-bounds Read Description: When the Suite B certificate flag is set, OpenSSL restricts the accepted groups to P-256 and P-384 by substituting a fixed two-element list for the configured group list. The tuple machinery used for key-share selection was not updated for this substitution: tls1_get_group_tuples() still returns the configured tuples, which by default describe eight groups. The server-side walk in tls_parse_ctos_key_share() then advances through the two-element list using those tuple counts without checking the cumulative offset against the number of groups present. Only applications that call SSL_CTX_set_cert_flags() with SSL_CERT_FLAG_SUITEB_128_LOS and leave TLS 1.3 enabled are affected. The openssl s_server -suiteB_128 option sets an X.509 verification parameter instead, so the stock command line server is not vulnerable. Default configurations do not reach this code. A client that offers only groups outside the Suite B set, such as X25519, forces every tuple to be walked and the read to run past the array. The bytes read are compared against client group IDs and never sent back, so no memory is disclosed. On builds with address sanitizers or hardened allocators the read can abort the process; in ordinary release builds it reads a few bytes of adjacent constant data. FIPS impact: no The affected code is outside the FIPS module boundary.'
+    catalog_ref: CVE-2026-35190
+  - id: vulnerability:cve-2026-4738
+    name: CVE-2026-4738
+    description: "Improper Restriction of Operations within the Bounds of a Memory Buffer vulnerability in OSGeo gdal (frmts/zlib/contrib/infback9 modules). This vulnerability is associated with program files inftree9.C‎. This issue affects gdal: before 3.11.0."
+    catalog_ref: CVE-2026-4738
+  - id: vulnerability:cve-2026-84786
+    name: CVE-2026-84786
+    description: 'Issue summary: A DANE-enabled TLS client may crash by dereferencing a NULL pointer when processing an unusual combination of certificate and TLSA records. Impact summary: The impact is limited to a client crash (potential Denial of Service). CWE: CWE-476: NULL Pointer Dereference Description: A DANE-enabled TLS client that supports TLSA records with at least one of the PKIX-TA(0) or PKIX-EE(1) usages alongside the DANE-TA(2) usage may crash by dereferencing a NULL pointer if the server claims a trusted CA''s certificate to be its end-entity certificate and has an unusual mix of associated TLSA records. DANE SMTP clients should not be affected since only the DANE-TA(2) and DANE-EE(3) TLSA record usages are specified applicable in SMTP. For example, the Postfix MTA is not affected, while the Exim MTA does not at present use OpenSSL''s DANE implementation. Use of DANE in validation of RFC7250 raw public keys (RPKs) is also unaffected, as these only use DANE-EE(3) TLSA records. Only applications that support combining the DANE PKI with a traditional PKI are potentially affected. A DANE-enabled browser or similar, that uses OpenSSL''s DANE API could be affected. FIPS impact: no The DANE API is outside the FIPS module boundary.'
+    catalog_ref: CVE-2026-84786
+  - id: vulnerability:cve-2026-88822
+    name: CVE-2026-88822
+    description: 'Issue summary: QUIC, when performing automated peer detection, may allow uninitialized stack data to leak into the received address which is then used as the destination for outgoing packets. Impact summary: Applications using QUIC''s automated peer detection mechanism may receive an invalid address, leading to connection loss and disclosure of uninitialized stack data to an attacker observing the outgoing network traffic. CWE: CWE-457 (Use of Uninitialized Variable) Description: The OpenSSL QUIC stack contains a feature in which, when using an already connected socket, it will auto-detect the peer address during the SSL handshake. This feature uses the getpeername() function, passing a buffer of sufficient length to hold any supported address family, but passes a buffer length that is only sized such that larger addresses, such as IPv6, cannot be retrieved. The getpeername() function however, still returns the full address length, which is accepted as the valid input buffer length, leading to the address buffer containing uninitialized stack data instead of the actual peer address. The invalid peer address is then used as destination for the outgoing packets which leads to a connectivity breakage and a leakage of the uninitialized stack data to passive network observers. FIPS impact: no The FIPS modules in 4.0, 3.6, 3.5, 3.4, and 3.0 are not affected by this CVE as the affected protocol is not implemented in the FIPS module.'
+    catalog_ref: CVE-2026-88822
+  - id: vulnerability:cve-2026-88823
+    name: CVE-2026-88823
+    description: 'Issue summary: The AES-GCM-SIV implementation treats a zero-length Additional Authenticated Data (AAD) update as a reset of all the AAD supplied so far, instead of leaving the AAD unchanged. An application that supplies its AAD in several fragments, one of which is empty, therefore produces or verifies messages whose authentication tag does not cover the AAD supplied before the empty fragment. Impact summary: Data an application intended to authenticate alongside a message is silently left unauthenticated. An attacker can forge the AAD of such a message. CWE: CWE-325: Missing Cryptographic Step Description: An application passing AAD in multiple chunks of which some have zero length will have the previous AAD chunks effectively unauthenticated. Also, on context re-initialisation, the AAD was not reset, which meant that any AAD accumulated from the previous context usage were also included in the AAD of the new message. The fix makes a zero-length AAD update a no-op and clears any accumulated AAD whenever the context is re-initialised with a key or a nonce. A re-initialisation that only changes parameters keeps the AAD. FIPS impact: no The FIPS modules are not affected, as AES-GCM-SIV is not a FIPS approved algorithm and is implemented only in the default provider, outside the OpenSSL FIPS module boundary.'
+    catalog_ref: CVE-2026-88823
+  - id: vulnerability:cve-2026-95690
+    name: CVE-2026-95690
+    description: 'Issue summary: Receiving crafted out-of-sequence DTLS handshake fragments may cause OpenSSL to allocate a full message-length reassembly buffer for each buffered message, so a small amount of wire data consumes a large amount of memory. Impact summary: A remote attacker can send a few small crafted DTLS handshake fragments to make a DTLS server or client allocate well over a megabyte of memory per connection, which may lead to memory exhaustion and Denial of Service if many connections are made. CWE: CWE-770: Allocation of Resources Without Limits or Throttling Description: DTLS handshake messages can arrive out of order and fragmented, so OpenSSL buffers fragments of up to ten out-of-sequence messages until reassembly is possible. When the first fragment of a new message arrives, OpenSSL allocates a buffer sized to the full message length declared in the fragment header, plus a reassembly bitmap, instead of storing only the bytes actually received. The declared length is capped by the maximum certificate list size, 128KB by default, and that cap applies to every handshake message type rather than only to Certificate messages. Only DTLS endpoints reach this code. TLS, QUIC and applications that do not use DTLS are unaffected. An attacker sends fragments that declare a large message length but carry almost no data, using up to ten distinct message sequence numbers. A single connection can then hold roughly 1.4MB of buffers from about 156 bytes on the wire. Because the number of buffered messages is capped, memory exhaustion requires many connections or many peers, which is why the severity is Low. FIPS impact: no The affected code is outside the FIPS module boundary.'
+    catalog_ref: CVE-2026-95690
+  - id: vulnerability:cve-2026-95691
+    name: CVE-2026-95691
+    description: 'Issue summary: A retransmitted QUIC CRYPTO frame can release packet storage while the TLS record layer retains a direct pointer into that storage causing use after free. Impact summary: A malicious QUIC server can cause a heap-use-after-free read in the OpenSSL QUIC client. The server can also identify one allocator-adjacent byte through the client''s protected Handshake response. CWE: CWE-416: Use After Free Description: During CRYPTO stream processing, a pointer into the first frame''s memory on the stream is lent to the TLS handshake processing. The memory must remain stable until it is processed and released. However the processing of retransmitted CRYPTO frames could release the memory if the retransmitted frame fully overlapped the existing frame. This then causes use-after-free read when the TLS handshake processing continues. The use-after-free read can lead to a Denial-of-Service of the client application or a minor leak of information about the heap memory contents that might be overwritten with other data, subsequently allocated by the application, to the peer. FIPS impact: no The FIPS module is not affected as the QUIC implementation is outside of the OpenSSL FIPS module boundary.'
+    catalog_ref: CVE-2026-95691
+  - id: vulnerability:cve-2026-95692
+    name: CVE-2026-95692
+    description: 'Issue summary: Setting an AES-GCM-SIV IV shorter than the expected nonce length via EVP_CipherInit_ex() may trigger a heap out-of-bounds read. Supplying a longer IV is silently truncated instead of rejected. Impact summary: An application passing a caller-supplied IV of the wrong length may crash or read beyond its buffer. Because trailing IV bytes are ignored, an attacker who knows one message and tag may forge messages under a different IV. CWE: CWE-125: Out-of-bounds Read Description: AES-GCM-SIV copies the caller-supplied IV or nonce into its internal state using a copy whose length is taken from the expected nonce size rather than from the length the caller actually provided. When the caller passes a shorter IV, the copy reads past the end of the caller''s buffer; AddressSanitizer confirms a heap out-of-bounds read reached through EVP_CipherInit_ex() into ossl_aes_gcm_siv_init(). When the caller passes a longer IV, the implementation silently discards the trailing bytes instead of rejecting the length. The truncation breaks the binding between the IV and the computed authentication tag. An attacker who has observed a message and its tag under one IV can produce a message and tag that verify under a different IV whose first bytes match, since the surplus bytes never influence the computation. The message itself is unchanged, so this is a failure of IV commitment rather than a classic existential forgery. Only applications that call EVP_CipherInit_ex() (or the equivalent provider cipher initialization) with an IV length other than the standard 12 bytes for AES-GCM-SIV are affected. The severity is limited because the out-of-bounds read is small and attacker-controlled only in length, and the forgery requires an unusual IV length choice by the application. FIPS impact: no The FIPS modules are not affected by this issue, as AES-GCM-SIV is not an approved algorithm.'
+    catalog_ref: CVE-2026-95692
+assertions:
+  - id: assertion:cve-2025-15367-cwe-77-from-cna-python-org-7743b53b3e001ce1
+    name: CVE-2025-15367 is an instance of CWE-77 (assigned by cna@python.org, proposed)
+    description: The scan's database records cna@python.org assigning CWE-77 to CVE-2025-15367 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2025-15367
+    predicate: instance_of
+    object: weakness:cwe-77
+    asserted_by: party:cna-python-org-82f3cd436cd4356d
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2025-15367-in-generic-python-3-13-18-3be53476a56666e6
+    name: CVE-2025-15367 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2025-15367 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.15.0a6 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2025-15367
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2025-60876-cwe-284-from-134c704f-9b21-4f2e-91b3-4a467353bcc-cf5db554dca6fc50
+    name: CVE-2025-60876 is an instance of CWE-284 (assigned by 134c704f-9b21-4f2e-91b3-4a467353bcc0, proposed)
+    description: The scan's database records 134c704f-9b21-4f2e-91b3-4a467353bcc0 assigning CWE-284 to CVE-2025-60876 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2025-60876
+    predicate: instance_of
+    object: weakness:cwe-284
+    asserted_by: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2025-60876-in-apk-alpine-busybox-1-37-0-r31-8e2ce008ff8afacc
+    name: CVE-2025-60876 is in busybox 1.37.0-r31 (Grype match, proposed)
+    description: Grype matched CVE-2025-60876 by cpe-match (apk-matcher) in nvd:cpe; affected versions <= 1.37.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2025-60876
+    predicate: propagates_to
+    object: component:apk-alpine-busybox-1-37-0-r31-aee192344c0c7e9e
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2025-60876-in-apk-alpine-busybox-binsh-1-37-0-r31-127a5b9ca1947633
+    name: CVE-2025-60876 is in busybox-binsh 1.37.0-r31 (Grype match, proposed)
+    description: Grype matched CVE-2025-60876 by cpe-match (apk-matcher) in nvd:cpe; affected versions <= 1.37.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2025-60876
+    predicate: propagates_to
+    object: component:apk-alpine-busybox-binsh-1-37-0-r31-a60d66cfaf250f7f
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2025-60876-in-apk-alpine-ssl-client-1-37-0-r31-4ad315c1f250f249
+    name: CVE-2025-60876 is in ssl_client 1.37.0-r31 (Grype match, proposed)
+    description: Grype matched CVE-2025-60876 by cpe-match (apk-matcher) in nvd:cpe; affected versions <= 1.37.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2025-60876
+    predicate: propagates_to
+    object: component:apk-alpine-ssl-client-1-37-0-r31-d7e4d300840392d1
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-103995-cwe-444-from-cna-python-org-6ba7fe1deba9a544
+    name: CVE-2026-103995 is an instance of CWE-444 (assigned by cna@python.org, proposed)
+    description: The scan's database records cna@python.org assigning CWE-444 to CVE-2026-103995 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-103995
+    predicate: instance_of
+    object: weakness:cwe-444
+    asserted_by: party:cna-python-org-82f3cd436cd4356d
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-103995-in-generic-python-3-13-18-459d0d87fe7d9ff9
+    name: CVE-2026-103995 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2026-103995 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.16.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-103995
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-107493-cwe-416-from-openssl-security-openssl-org-697ec8facbd1d5e0
+    name: CVE-2026-107493 is an instance of CWE-416 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-416 to CVE-2026-107493 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-107493
+    predicate: instance_of
+    object: weakness:cwe-416
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-107493-in-apk-alpine-libcrypto3-3-5-9-r0-6767156c58fd5b8c
+    name: CVE-2026-107493 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-107493 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 1.0.2, < 1.0.2zt||>= 1.1.1, < 1.1.1zk||>= 3.0.0, < 3.0.24||>= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-107493
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-107493-in-apk-alpine-libssl3-3-5-9-r0-c820299f8153afe5
+    name: CVE-2026-107493 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-107493 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 1.0.2, < 1.0.2zt||>= 1.1.1, < 1.1.1zk||>= 3.0.0, < 3.0.24||>= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-107493
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-107494-cwe-770-from-openssl-security-openssl-org-11ab30546758ae54
+    name: CVE-2026-107494 is an instance of CWE-770 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-770 to CVE-2026-107494 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-107494
+    predicate: instance_of
+    object: weakness:cwe-770
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-107494-in-apk-alpine-libcrypto3-3-5-9-r0-4e88ae5b0b440a39
+    name: CVE-2026-107494 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-107494 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-107494
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-107494-in-apk-alpine-libssl3-3-5-9-r0-981756e7f9eea601
+    name: CVE-2026-107494 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-107494 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-107494
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-107496-cwe-835-from-openssl-security-openssl-org-ab9b98412be584d7
+    name: CVE-2026-107496 is an instance of CWE-835 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-835 to CVE-2026-107496 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-107496
+    predicate: instance_of
+    object: weakness:cwe-835
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-107496-in-apk-alpine-libcrypto3-3-5-9-r0-408d7a7e82b2b101
+    name: CVE-2026-107496 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-107496 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-107496
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-107496-in-apk-alpine-libssl3-3-5-9-r0-b09bf8a0ba9ccc70
+    name: CVE-2026-107496 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-107496 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-107496
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-115559-cwe-319-from-134c704f-9b21-4f2e-91b3-4a467353bc-959a82e9deb9d979
+    name: CVE-2026-115559 is an instance of CWE-319 (assigned by 134c704f-9b21-4f2e-91b3-4a467353bcc0, proposed)
+    description: The scan's database records 134c704f-9b21-4f2e-91b3-4a467353bcc0 assigning CWE-319 to CVE-2026-115559 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-115559
+    predicate: instance_of
+    object: weakness:cwe-319
+    asserted_by: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-115559-in-generic-python-3-13-18-0db6ffbca96461ff
+    name: CVE-2026-115559 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2026-115559 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.16.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-115559
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-115791-cwe-829-from-134c704f-9b21-4f2e-91b3-4a467353bc-d2464460bed35c4a
+    name: CVE-2026-115791 is an instance of CWE-829 (assigned by 134c704f-9b21-4f2e-91b3-4a467353bcc0, proposed)
+    description: The scan's database records 134c704f-9b21-4f2e-91b3-4a467353bcc0 assigning CWE-829 to CVE-2026-115791 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-115791
+    predicate: instance_of
+    object: weakness:cwe-829
+    asserted_by: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-115791-in-generic-python-3-13-18-c213ec61c7529df9
+    name: CVE-2026-115791 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2026-115791 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.16.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-115791
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-116566-cwe-158-from-cna-python-org-2d4d292fcaaf5228
+    name: CVE-2026-116566 is an instance of CWE-158 (assigned by cna@python.org, proposed)
+    description: The scan's database records cna@python.org assigning CWE-158 to CVE-2026-116566 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-116566
+    predicate: instance_of
+    object: weakness:cwe-158
+    asserted_by: party:cna-python-org-82f3cd436cd4356d
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-116566-in-generic-python-3-13-18-a430265ff43af9c7
+    name: CVE-2026-116566 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2026-116566 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.16.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-116566
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119371-cwe-674-from-disclosure-vulncheck-com-120b3ac216cb1931
+    name: CVE-2026-119371 is an instance of CWE-674 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-674 to CVE-2026-119371 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119371
+    predicate: instance_of
+    object: weakness:cwe-674
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119371-in-apk-alpine-sqlite-libs-3-53-4-r0-cfc0b4e353b341f5
+    name: CVE-2026-119371 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119371 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119371
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119372-cwe-416-from-disclosure-vulncheck-com-5c590782989d0fbc
+    name: CVE-2026-119372 is an instance of CWE-416 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-416 to CVE-2026-119372 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119372
+    predicate: instance_of
+    object: weakness:cwe-416
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119372-in-apk-alpine-sqlite-libs-3-53-4-r0-f728e862e4055866
+    name: CVE-2026-119372 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119372 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119372
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119373-cwe-787-from-disclosure-vulncheck-com-5ec63d8d8d88960b
+    name: CVE-2026-119373 is an instance of CWE-787 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-787 to CVE-2026-119373 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119373
+    predicate: instance_of
+    object: weakness:cwe-787
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119373-in-apk-alpine-sqlite-libs-3-53-4-r0-db03bd10838f31ec
+    name: CVE-2026-119373 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119373 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119373
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119374-cwe-787-from-disclosure-vulncheck-com-388fbd833ffb7a16
+    name: CVE-2026-119374 is an instance of CWE-787 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-787 to CVE-2026-119374 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119374
+    predicate: instance_of
+    object: weakness:cwe-787
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119374-in-apk-alpine-sqlite-libs-3-53-4-r0-da26cb1b9e0c6343
+    name: CVE-2026-119374 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119374 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119374
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119375-cwe-908-from-disclosure-vulncheck-com-934a1b58bcee22f2
+    name: CVE-2026-119375 is an instance of CWE-908 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-908 to CVE-2026-119375 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119375
+    predicate: instance_of
+    object: weakness:cwe-908
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119375-in-apk-alpine-sqlite-libs-3-53-4-r0-3d91dabe229bb685
+    name: CVE-2026-119375 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119375 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119375
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119376-cwe-674-from-disclosure-vulncheck-com-4f361e23014c9b0e
+    name: CVE-2026-119376 is an instance of CWE-674 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-674 to CVE-2026-119376 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119376
+    predicate: instance_of
+    object: weakness:cwe-674
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119376-in-apk-alpine-sqlite-libs-3-53-4-r0-ea5bdb826765baa7
+    name: CVE-2026-119376 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119376 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119376
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119377-cwe-863-from-disclosure-vulncheck-com-a549d3100aff013f
+    name: CVE-2026-119377 is an instance of CWE-863 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-863 to CVE-2026-119377 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119377
+    predicate: instance_of
+    object: weakness:cwe-863
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119377-in-apk-alpine-sqlite-libs-3-53-4-r0-ae4f3850a549091c
+    name: CVE-2026-119377 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119377 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119377
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119378-cwe-416-from-disclosure-vulncheck-com-48ec3ef58489b0f1
+    name: CVE-2026-119378 is an instance of CWE-416 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-416 to CVE-2026-119378 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119378
+    predicate: instance_of
+    object: weakness:cwe-416
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119378-in-apk-alpine-sqlite-libs-3-53-4-r0-0f73e9d70f0d9ed8
+    name: CVE-2026-119378 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119378 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119378
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119379-cwe-787-from-disclosure-vulncheck-com-0fd8f072142c65f7
+    name: CVE-2026-119379 is an instance of CWE-787 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-787 to CVE-2026-119379 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119379
+    predicate: instance_of
+    object: weakness:cwe-787
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119379-in-apk-alpine-sqlite-libs-3-53-4-r0-6488e51afdb19632
+    name: CVE-2026-119379 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119379 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119379
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119586-cwe-77-from-disclosure-vulncheck-com-a1110d6d030e9a7a
+    name: CVE-2026-119586 is an instance of CWE-77 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-77 to CVE-2026-119586 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119586
+    predicate: instance_of
+    object: weakness:cwe-77
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119586-in-apk-alpine-sqlite-libs-3-53-4-r0-9eaf22cd595a1bc8
+    name: CVE-2026-119586 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119586 by cpe-match (apk-matcher) in nvd:cpe; affected versions <= 3.54.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119586
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-119591-cwe-674-from-disclosure-vulncheck-com-8751db5ff60a389d
+    name: CVE-2026-119591 is an instance of CWE-674 (assigned by disclosure@vulncheck.com, proposed)
+    description: The scan's database records disclosure@vulncheck.com assigning CWE-674 to CVE-2026-119591 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-119591
+    predicate: instance_of
+    object: weakness:cwe-674
+    asserted_by: party:disclosure-vulncheck-com-a12666b088d9c609
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-119591-in-apk-alpine-sqlite-libs-3-53-4-r0-42d387ce67728c47
+    name: CVE-2026-119591 is in sqlite-libs 3.53.4-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-119591 by cpe-match (apk-matcher) in nvd:cpe; affected versions < 3.54.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-119591
+    predicate: propagates_to
+    object: component:apk-alpine-sqlite-libs-3-53-4-r0-212dfa0f8e02e956
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-121482-cwe-400-from-134c704f-9b21-4f2e-91b3-4a467353bc-e2d95e1126610bc2
+    name: CVE-2026-121482 is an instance of CWE-400 (assigned by 134c704f-9b21-4f2e-91b3-4a467353bcc0, proposed)
+    description: The scan's database records 134c704f-9b21-4f2e-91b3-4a467353bcc0 assigning CWE-400 to CVE-2026-121482 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-121482
+    predicate: instance_of
+    object: weakness:cwe-400
+    asserted_by: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-121482-cwe-407-from-openssl-security-openssl-org-27e6c086ed5a3c55
+    name: CVE-2026-121482 is an instance of CWE-407 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-407 to CVE-2026-121482 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-121482
+    predicate: instance_of
+    object: weakness:cwe-407
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-121482-in-apk-alpine-libcrypto3-3-5-9-r0-ed5b8bce7dd72df4
+    name: CVE-2026-121482 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-121482 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-121482
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-121482-in-apk-alpine-libssl3-3-5-9-r0-a464990692ce0e63
+    name: CVE-2026-121482 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-121482 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-121482
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-124249-cwe-346-from-cna-python-org-e29ee53e72f9d8f1
+    name: CVE-2026-124249 is an instance of CWE-346 (assigned by cna@python.org, proposed)
+    description: The scan's database records cna@python.org assigning CWE-346 to CVE-2026-124249 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-124249
+    predicate: instance_of
+    object: weakness:cwe-346
+    asserted_by: party:cna-python-org-82f3cd436cd4356d
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-124249-in-generic-python-3-13-18-0e3db08f4e1c00e6
+    name: CVE-2026-124249 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2026-124249 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.16.0a2 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-124249
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-124709-cwe-401-from-openssl-security-openssl-org-6e2a6908f5c99afc
+    name: CVE-2026-124709 is an instance of CWE-401 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-401 to CVE-2026-124709 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-124709
+    predicate: instance_of
+    object: weakness:cwe-401
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-124709-in-apk-alpine-libcrypto3-3-5-9-r0-301afa7e3c6bc28f
+    name: CVE-2026-124709 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-124709 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-124709
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-124709-in-apk-alpine-libssl3-3-5-9-r0-4657bedb3a0f4101
+    name: CVE-2026-124709 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-124709 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-124709
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-16052-cwe-74-from-cna-python-org-390908fd6d60c111
+    name: CVE-2026-16052 is an instance of CWE-74 (assigned by cna@python.org, proposed)
+    description: The scan's database records cna@python.org assigning CWE-74 to CVE-2026-16052 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-16052
+    predicate: instance_of
+    object: weakness:cwe-74
+    asserted_by: party:cna-python-org-82f3cd436cd4356d
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-16052-in-generic-python-3-13-18-59596919ec5f3068
+    name: CVE-2026-16052 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2026-16052 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.16.0 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-16052
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-19552-cwe-295-from-134c704f-9b21-4f2e-91b3-4a467353bcc-47acbc370a3f467b
+    name: CVE-2026-19552 is an instance of CWE-295 (assigned by 134c704f-9b21-4f2e-91b3-4a467353bcc0, proposed)
+    description: The scan's database records 134c704f-9b21-4f2e-91b3-4a467353bcc0 assigning CWE-295 to CVE-2026-19552 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-19552
+    predicate: instance_of
+    object: weakness:cwe-295
+    asserted_by: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-19552-in-generic-python-3-13-18-6a2d61afd166e42d
+    name: CVE-2026-19552 is in python 3.13.18 (Grype match, proposed)
+    description: Grype matched CVE-2026-19552 by cpe-match (stock-matcher) in nvd:cpe; affected versions < 3.16.0a2 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-19552
+    predicate: propagates_to
+    object: component:generic-python-3-13-18-0fdb1acb38fafb35
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-35190-cwe-125-from-openssl-security-openssl-org-aa13c144310e47db
+    name: CVE-2026-35190 is an instance of CWE-125 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-125 to CVE-2026-35190 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-35190
+    predicate: instance_of
+    object: weakness:cwe-125
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-35190-in-apk-alpine-libcrypto3-3-5-9-r0-7e1b9561a33de92d
+    name: CVE-2026-35190 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-35190 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-35190
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-35190-in-apk-alpine-libssl3-3-5-9-r0-8814ab8766b98e6f
+    name: CVE-2026-35190 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-35190 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-35190
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-4738-cwe-119-from-cve-disclosure-tech-gov-sg-8490a05255d2326f
+    name: CVE-2026-4738 is an instance of CWE-119 (assigned by cve_disclosure@tech.gov.sg, proposed)
+    description: The scan's database records cve_disclosure@tech.gov.sg assigning CWE-119 to CVE-2026-4738 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-4738
+    predicate: instance_of
+    object: weakness:cwe-119
+    asserted_by: party:cve-disclosure-tech-gov-sg-0b55ba41ec899090
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-4738-in-apk-alpine-zlib-1-3-2-r1-b457cf63532c1904
+    name: CVE-2026-4738 is in zlib 1.3.2-r1 (Grype match, proposed)
+    description: Grype matched CVE-2026-4738 by exact-direct-match, exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 1.4-r0 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-4738
+    predicate: propagates_to
+    object: component:apk-alpine-zlib-1-3-2-r1-3757b835d3edf116
+    confidence: high
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-84786-cwe-476-from-134c704f-9b21-4f2e-91b3-4a467353bcc-31b147372bfee702
+    name: CVE-2026-84786 is an instance of CWE-476 (assigned by 134c704f-9b21-4f2e-91b3-4a467353bcc0, proposed)
+    description: The scan's database records 134c704f-9b21-4f2e-91b3-4a467353bcc0 assigning CWE-476 to CVE-2026-84786 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-84786
+    predicate: instance_of
+    object: weakness:cwe-476
+    asserted_by: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-84786-cwe-476-from-openssl-security-openssl-org-c820b0d952f37759
+    name: CVE-2026-84786 is an instance of CWE-476 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-476 to CVE-2026-84786 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-84786
+    predicate: instance_of
+    object: weakness:cwe-476
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-84786-in-apk-alpine-libcrypto3-3-5-9-r0-14c14382c293be89
+    name: CVE-2026-84786 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-84786 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 1.1.1, < 1.1.1zk||>= 3.0.0, < 3.0.24||>= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-84786
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-84786-in-apk-alpine-libssl3-3-5-9-r0-e82ac54ec4b0cb04
+    name: CVE-2026-84786 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-84786 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 1.1.1, < 1.1.1zk||>= 3.0.0, < 3.0.24||>= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-84786
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-88822-cwe-457-from-openssl-security-openssl-org-26d2d37b0c6f4913
+    name: CVE-2026-88822 is an instance of CWE-457 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-457 to CVE-2026-88822 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-88822
+    predicate: instance_of
+    object: weakness:cwe-457
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-88822-in-apk-alpine-libcrypto3-3-5-9-r0-36a95f528833d491
+    name: CVE-2026-88822 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-88822 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-88822
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-88822-in-apk-alpine-libssl3-3-5-9-r0-5906a8ea6638194e
+    name: CVE-2026-88822 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-88822 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-88822
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-88823-cwe-325-from-openssl-security-openssl-org-598803611bf3aada
+    name: CVE-2026-88823 is an instance of CWE-325 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-325 to CVE-2026-88823 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-88823
+    predicate: instance_of
+    object: weakness:cwe-325
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-88823-in-apk-alpine-libcrypto3-3-5-9-r0-4e1d34268171399a
+    name: CVE-2026-88823 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-88823 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-88823
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-88823-in-apk-alpine-libssl3-3-5-9-r0-130d4a690e09a3e8
+    name: CVE-2026-88823 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-88823 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-88823
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-95690-cwe-400-from-134c704f-9b21-4f2e-91b3-4a467353bcc-53ca9e28ae4021c1
+    name: CVE-2026-95690 is an instance of CWE-400 (assigned by 134c704f-9b21-4f2e-91b3-4a467353bcc0, proposed)
+    description: The scan's database records 134c704f-9b21-4f2e-91b3-4a467353bcc0 assigning CWE-400 to CVE-2026-95690 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-95690
+    predicate: instance_of
+    object: weakness:cwe-400
+    asserted_by: party:134c704f-9b21-4f2e-91b3-4a467353bcc0-f4a0bb939b7237c4
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-95690-cwe-770-from-openssl-security-openssl-org-e192a7c4a479b047
+    name: CVE-2026-95690 is an instance of CWE-770 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-770 to CVE-2026-95690 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-95690
+    predicate: instance_of
+    object: weakness:cwe-770
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-95690-in-apk-alpine-libcrypto3-3-5-9-r0-e79ee69053d54a9e
+    name: CVE-2026-95690 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-95690 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 1.0.2, < 1.0.2zt||>= 1.1.1, < 1.1.1zk||>= 3.0.0, < 3.0.24||>= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-95690
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-95690-in-apk-alpine-libssl3-3-5-9-r0-ca828a8a1246d328
+    name: CVE-2026-95690 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-95690 by cpe-match (apk-matcher) in nvd:cpe; affected versions >= 1.0.2, < 1.0.2zt||>= 1.1.1, < 1.1.1zk||>= 3.0.0, < 3.0.24||>= 3.5.0, < 3.5.10||>= 4.0.0, < 4.0.4||>= 4.1.0, < 4.1.1 (unknown). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-95690
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: low
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-95691-cwe-416-from-openssl-security-openssl-org-ab4349b96869883b
+    name: CVE-2026-95691 is an instance of CWE-416 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-416 to CVE-2026-95691 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-95691
+    predicate: instance_of
+    object: weakness:cwe-416
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-95691-in-apk-alpine-libcrypto3-3-5-9-r0-b810cc2b96f10121
+    name: CVE-2026-95691 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-95691 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-95691
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-95691-in-apk-alpine-libssl3-3-5-9-r0-b7eccd7ae82e6525
+    name: CVE-2026-95691 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-95691 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-95691
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-95692-cwe-125-from-openssl-security-openssl-org-603068babadf5d07
+    name: CVE-2026-95692 is an instance of CWE-125 (assigned by openssl-security@openssl.org, proposed)
+    description: The scan's database records openssl-security@openssl.org assigning CWE-125 to CVE-2026-95692 as Secondary (R-CWE-1).
+    subject: vulnerability:cve-2026-95692
+    predicate: instance_of
+    object: weakness:cwe-125
+    asserted_by: party:openssl-security-openssl-org-0849714927d4c08b
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+  - id: assertion:cve-2026-95692-in-apk-alpine-libcrypto3-3-5-9-r0-47159d56da264128
+    name: CVE-2026-95692 is in libcrypto3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-95692 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-95692
+    predicate: propagates_to
+    object: component:apk-alpine-libcrypto3-3-5-9-r0-411d192e1ea75510
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb
+  - id: assertion:cve-2026-95692-in-apk-alpine-libssl3-3-5-9-r0-b3904ec2fe2561fd
+    name: CVE-2026-95692 is in libssl3 3.5.9-r0 (Grype match, proposed)
+    description: Grype matched CVE-2026-95692 by exact-indirect-match (apk-matcher) in alpine:distro:alpine:3.24; affected versions < 3.5.9-r1 (apk). A match is a lead, not a verdict (R-MATCH-1).
+    subject: vulnerability:cve-2026-95692
+    predicate: propagates_to
+    object: component:apk-alpine-libssl3-3-5-9-r0-9e4cae14330b8f6b
+    confidence: medium
+    asserted_by: party:grype
+    assertion_status: proposed
+    asserted_at: '2026-12-06T20:36:38Z'
+    generated_by: Grype 0.119.0, vulnerability database v6.1.10 built 2026-11-25T06:22:21Z
+    evidence:
+      - sha256:fd4cd0ef589dae2a1ad66ac589aa922614b4235801a94ea968624a976a51f479
+      - sha256:25e07baf0c7b40c0b4250819a9f7a39e7768ce2d29a95b2196da75baf8d64bfb

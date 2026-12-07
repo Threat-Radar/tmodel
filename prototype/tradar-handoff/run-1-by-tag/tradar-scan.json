@@ -1,0 +1,1046 @@
+{
+  "sbom_file": "python-3.13-alpine.cdx.json",
+  "total_vulnerabilities": 47,
+  "severity_counts": {
+    "high": 22,
+    "critical": 1,
+    "medium": 20,
+    "low": 3,
+    "negligible": 1
+  },
+  "vulnerabilities": [
+    {
+      "id": "CVE-2026-119586",
+      "severity": "high",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite command-line shell through 3.54.1 contains a command injection vulnerability in the .recover command that emits attacker-planted dot-commands stored in sqlite_schema.sql values verbatim. Attackers can craft a database whose schema holds a valid CREATE statement followed by a .shell or .system line, executing OS commands when victims pipe .recover output into sqlite3.",
+      "cvss_score": 8.5,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-cli-recover",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.54.1/ext/recover/sqlite3recover.c#L1221-L1223",
+        "https://github.com/sqlite/sqlite/blob/version-3.54.1/src/shell.c.in#L7877-L7891",
+        "https://www.vulncheck.com/advisories/sqlite-cli-through-3.54.1-command-injection-via-recover-output"
+      ]
+    },
+    {
+      "id": "CVE-2026-124709",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: A QUIC server that rejects a stream opened by the peer may\nretain that stream's state for the lifetime of the connection if the peer\nresets the stream before the rejection is signalled, even though the peer's\nstream credit is returned.\n\nImpact summary: A remote client that completes a QUIC handshake can repeatedly\nopen and reset streams, causing server memory to grow without bound until the\nprocess runs out of memory and every connection on it is lost. This is a\nDenial of Service.\n\nCWE: CWE-401: Missing Release of Memory after Effective Lifetime\n\nDescription: QUIC servers track each stream the peer opens. When the incoming\nstream policy rejects a stream, OpenSSL schedules a STOP_SENDING frame, marks\nthe stream deleted and returns the peer's stream credit. A deleted stream is\ncollected only once its receive part is fully drained, which for a rejected\nstream means the STOP_SENDING has been acknowledged. If the peer sends\nRESET_STREAM first, the reset cancels the pending STOP_SENDING, so it is never\nsent or acknowledged and the stream is never collected.\n\nThe default configuration reaches this path. Once a connection has a default\nstream, meaning the application has read from or written to the connection as\nthe tutorial server does, the effective incoming stream policy rejects streams\nthe application does not accept. Applications that set the REJECT policy\nexplicitly are affected too.\n\nEach retained stream costs about 300 bytes, and the peer's stream credit\nwindow paces how quickly they accumulate. A client that keeps the connection\nopen and keeps opening and resetting streams grows server memory without\nbound. The severity is Low because growth is slow, needs a long-lived\nconnection, and causes no memory corruption or disclosure.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/22291a6af12f158fbb13bfbd572a33dbdbf290d2",
+        "https://github.com/openssl/openssl/commit/ead311df1037e7994a6d86c7e862d71ad59c52c7",
+        "https://github.com/openssl/openssl/commit/f3acb0a3328046741479482c51cec815839e1b05",
+        "https://openssl-library.org/news/secadv/20261117.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-124709",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: A QUIC server that rejects a stream opened by the peer may\nretain that stream's state for the lifetime of the connection if the peer\nresets the stream before the rejection is signalled, even though the peer's\nstream credit is returned.\n\nImpact summary: A remote client that completes a QUIC handshake can repeatedly\nopen and reset streams, causing server memory to grow without bound until the\nprocess runs out of memory and every connection on it is lost. This is a\nDenial of Service.\n\nCWE: CWE-401: Missing Release of Memory after Effective Lifetime\n\nDescription: QUIC servers track each stream the peer opens. When the incoming\nstream policy rejects a stream, OpenSSL schedules a STOP_SENDING frame, marks\nthe stream deleted and returns the peer's stream credit. A deleted stream is\ncollected only once its receive part is fully drained, which for a rejected\nstream means the STOP_SENDING has been acknowledged. If the peer sends\nRESET_STREAM first, the reset cancels the pending STOP_SENDING, so it is never\nsent or acknowledged and the stream is never collected.\n\nThe default configuration reaches this path. Once a connection has a default\nstream, meaning the application has read from or written to the connection as\nthe tutorial server does, the effective incoming stream policy rejects streams\nthe application does not accept. Applications that set the REJECT policy\nexplicitly are affected too.\n\nEach retained stream costs about 300 bytes, and the peer's stream credit\nwindow paces how quickly they accumulate. A client that keeps the connection\nopen and keeps opening and resetting streams grows server memory without\nbound. The severity is Low because growth is slow, needs a long-lived\nconnection, and causes no memory corruption or disclosure.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/22291a6af12f158fbb13bfbd572a33dbdbf290d2",
+        "https://github.com/openssl/openssl/commit/ead311df1037e7994a6d86c7e862d71ad59c52c7",
+        "https://github.com/openssl/openssl/commit/f3acb0a3328046741479482c51cec815839e1b05",
+        "https://openssl-library.org/news/secadv/20261117.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-95692",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 7.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-95692",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 7.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-107496",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 7.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-107496",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 7.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-107494",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: The QUIC stack queues a RETIRE_CONNECTION_ID frame also for\nretransmitted NEW_CONNECTION_ID frames. This allows a remote malicious\nQUIC stack to queue an unlimited number of RETIRE_CONNECTION_ID frames.\n\nImpact summary: A malicious remote QUIC peer can trigger an out-of-memory\ncondition causing a Denial of Service.\n\nCWE: CWE-770: Allocation of Resources Without Limits or Throttling\n\nDescription: The earlier fix for CVE-2026-84784 was not complete. It\nfailed to ignore retransmissions of the NEW_CONNECTION_ID frame. The QUIC\nimplementation created and inserted a RETIRE_CONNECTION_ID frame for every\nretransmitted NEW_CONNECTION_ID frame it received and there was no limit\non how many RETIRE_CONNECTION_ID frames were queued.\n\nThis issue allows a malicious remote QUIC stack to trigger an unbounded\nallocation of memory and eventually an out-of-memory (OOM) condition.\n\nFIPS impact: no\nThe FIPS module is not affected as the QUIC implementation is outside the\nOpenSSL FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/734c6cd7444bdbf589bfec917e47598c1b21ddd3",
+        "https://github.com/openssl/openssl/commit/c94e74a0d6273109ac86ad98ce42354c60499d1d",
+        "https://github.com/openssl/openssl/commit/dec00b87a89e8f81cef0e50cbbecdfad4d377849",
+        "https://openssl-library.org/news/secadv/20261124.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-107494",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: The QUIC stack queues a RETIRE_CONNECTION_ID frame also for\nretransmitted NEW_CONNECTION_ID frames. This allows a remote malicious\nQUIC stack to queue an unlimited number of RETIRE_CONNECTION_ID frames.\n\nImpact summary: A malicious remote QUIC peer can trigger an out-of-memory\ncondition causing a Denial of Service.\n\nCWE: CWE-770: Allocation of Resources Without Limits or Throttling\n\nDescription: The earlier fix for CVE-2026-84784 was not complete. It\nfailed to ignore retransmissions of the NEW_CONNECTION_ID frame. The QUIC\nimplementation created and inserted a RETIRE_CONNECTION_ID frame for every\nretransmitted NEW_CONNECTION_ID frame it received and there was no limit\non how many RETIRE_CONNECTION_ID frames were queued.\n\nThis issue allows a malicious remote QUIC stack to trigger an unbounded\nallocation of memory and eventually an out-of-memory (OOM) condition.\n\nFIPS impact: no\nThe FIPS module is not affected as the QUIC implementation is outside the\nOpenSSL FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/734c6cd7444bdbf589bfec917e47598c1b21ddd3",
+        "https://github.com/openssl/openssl/commit/c94e74a0d6273109ac86ad98ce42354c60499d1d",
+        "https://github.com/openssl/openssl/commit/dec00b87a89e8f81cef0e50cbbecdfad4d377849",
+        "https://openssl-library.org/news/secadv/20261124.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-4738",
+      "severity": "critical",
+      "package": "zlib@1.3.2-r1",
+      "package_type": "apk",
+      "fixed_in": "1.4-r0",
+      "description": null,
+      "cvss_score": 9.4,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-121482",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: Verifying a maliciously crafted CMS or PKCS#7 SignedData\nmessage with CRL checking enabled may consume excessive CPU time, growing with\nthe square of the message size.\n\nImpact summary: An attacker who can submit a CMS or PKCS#7 SignedData message\nto an application that verifies it with CRL checking enabled can occupy a CPU\ncore for seconds to minutes, causing Denial of Service. Applications that\nleave CRL checking disabled are not affected.\n\nCWE: CWE-407: Inefficient Algorithmic Complexity\n\nDescription: With CRL checking enabled, OpenSSL compares each CRL distribution\npoint of a certificate against the issuing distribution point of every\ncandidate CRL. For a nameRelativeToCRLIssuer distribution point, the full name\nis the CRL issuer name with the relative name appended. Since the change that\ndeferred this computation, crl_crldp_check() rebuilds that full name for each\ncandidate CRL and frees it again.\n\nCMS_verify() and PKCS7_verify() take both the distribution points and the\ncandidate CRLs from the message, and this scoring runs before any signature is\nchecked. An application is exposed only if it sets X509_V_FLAG_CRL_CHECK on\nthe store and does not pass CMS_NOCRL or PKCS7_NOCRL; CRL checking is off by\ndefault. In TLS the CRLs come from the local store, so a peer controls only\nthe distribution point count.\n\nThe cost grows with the product of the distribution point count, the CRL count\nand the issuer name length, all chosen by the message author; a few hundred\nkilobytes can occupy a CPU core for tens of seconds. Verification still fails\nas it should, with no crash, no incorrect result and no memory growth.\nRequiring CRL checking is what limits the severity.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/14a9f9ad6e8a17437fb75545f33e4fc56e9d41f6",
+        "https://github.com/openssl/openssl/commit/468c287cf451a834b370b69ab321b8ffdfac23aa",
+        "https://github.com/openssl/openssl/commit/c37874e29c43e86f5ed94d02275f1c31cf68afb3",
+        "https://openssl-library.org/news/secadv/20261124.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-121482",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: Verifying a maliciously crafted CMS or PKCS#7 SignedData\nmessage with CRL checking enabled may consume excessive CPU time, growing with\nthe square of the message size.\n\nImpact summary: An attacker who can submit a CMS or PKCS#7 SignedData message\nto an application that verifies it with CRL checking enabled can occupy a CPU\ncore for seconds to minutes, causing Denial of Service. Applications that\nleave CRL checking disabled are not affected.\n\nCWE: CWE-407: Inefficient Algorithmic Complexity\n\nDescription: With CRL checking enabled, OpenSSL compares each CRL distribution\npoint of a certificate against the issuing distribution point of every\ncandidate CRL. For a nameRelativeToCRLIssuer distribution point, the full name\nis the CRL issuer name with the relative name appended. Since the change that\ndeferred this computation, crl_crldp_check() rebuilds that full name for each\ncandidate CRL and frees it again.\n\nCMS_verify() and PKCS7_verify() take both the distribution points and the\ncandidate CRLs from the message, and this scoring runs before any signature is\nchecked. An application is exposed only if it sets X509_V_FLAG_CRL_CHECK on\nthe store and does not pass CMS_NOCRL or PKCS7_NOCRL; CRL checking is off by\ndefault. In TLS the CRLs come from the local store, so a peer controls only\nthe distribution point count.\n\nThe cost grows with the product of the distribution point count, the CRL count\nand the issuer name length, all chosen by the message author; a few hundred\nkilobytes can occupy a CPU core for tens of seconds. Verification still fails\nas it should, with no crash, no incorrect result and no memory growth.\nRequiring CRL checking is what limits the severity.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/14a9f9ad6e8a17437fb75545f33e4fc56e9d41f6",
+        "https://github.com/openssl/openssl/commit/468c287cf451a834b370b69ab321b8ffdfac23aa",
+        "https://github.com/openssl/openssl/commit/c37874e29c43e86f5ed94d02275f1c31cf68afb3",
+        "https://openssl-library.org/news/secadv/20261124.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-95691",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 8.1,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-95691",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 8.1,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-119379",
+      "severity": "high",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 built with the session extension contains a heap buffer overflow vulnerability in sqlite3changeset_apply() that allows attackers to corrupt heap memory by supplying crafted changesets. Attackers can repeat a table name in a second changeset block with a larger column count, causing sessionUpdateFind() to memset past the undersized aUpdateMask allocation.",
+      "cvss_score": 8.5,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-session-ncol",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/ext/session/sqlite3session.c#L5619",
+        "https://github.com/sqlite/sqlite/commit/64459c87cc702d600704fb77ee40ca1782398a52",
+        "https://sqlite.org/bugs/info/2026-08-16T10:15:25Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/3f57024aecea0f3b",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-heap-buffer-overflow-via-session-extension-sessionupdatefind"
+      ]
+    },
+    {
+      "id": "CVE-2025-15367",
+      "severity": "medium",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.15.0a6",
+      "description": "The poplib module, when passed a user-controlled command, can have\nadditional commands injected using newlines. Mitigation rejects commands\ncontaining control characters.",
+      "cvss_score": 5.9,
+      "urls": [
+        "https://github.com/python/cpython/commit/b234a2b67539f787e191d2ef19a7cbdce32874e7",
+        "https://github.com/python/cpython/issues/143923",
+        "https://github.com/python/cpython/pull/143924",
+        "https://mail.python.org/archives/list/security-announce@python.org/thread/CBFBOWVGGUJFSGITQCCBZS4GEYYZ7ZNE/"
+      ]
+    },
+    {
+      "id": "CVE-2026-88823",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 7.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-88823",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 7.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-119375",
+      "severity": "medium",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 contains an information disclosure vulnerability that allows attackers to read uninitialized page-cache memory by supplying a WAL file with an undersized page size. Attackers can craft a database and WAL file whose oversized record payload makes queries like substr() return stale bytes, disclosing other table rows and internal pointers.",
+      "cvss_score": 6.8,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-wal-pagesize",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/src/wal.c#L3672",
+        "https://github.com/sqlite/sqlite/commit/e5bf119821f25be1d7f10ef0a2edbe175289166e",
+        "https://sqlite.org/bugs/info/2026-08-17T15:54:41Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/f9b4ee369557c36c",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-information-disclosure-via-wal-page-size-mismatch"
+      ]
+    },
+    {
+      "id": "CVE-2026-119376",
+      "severity": "medium",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 contains a stack exhaustion vulnerability that allows attackers to bypass the SQLITE_LIMIT_EXPR_DEPTH limit by chaining COLLATE postfix operators. Attackers can supply roughly 175,000 chained COLLATE operators in SQL or an untrusted database view to trigger unbounded recursion in sqlite3WalkExprNN() and crash the process.",
+      "cvss_score": 6.8,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-collate-depth",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/src/expr.c#L175",
+        "https://github.com/sqlite/sqlite/commit/d54522a5b832422ab893a1e9fa7a99ab314ea4e2",
+        "https://sqlite.org/bugs/info/2026-10-04T04:50:56Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/252c0b7bf5a727d2",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-stack-exhaustion-via-collate-operator-chain"
+      ]
+    },
+    {
+      "id": "CVE-2026-119374",
+      "severity": "high",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 built with FTS5 contains a heap buffer overflow in fts5DoSecureDelete() that allows attackers to write past the leaf page buffer via crafted footer key offsets. Attackers can supply a database file with a corrupted FTS5 index that, when deleted from with secure-delete enabled, corrupts heap memory and crashes the application.",
+      "cvss_score": 8.5,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-fts5-securedel",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/ext/fts5/fts5_index.c#L5525",
+        "https://github.com/sqlite/sqlite/commit/d9de6eedbe918c074c7556400fa21df5960704d9",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/9cd4f9e920",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-heap-buffer-overflow-via-fts5-fts5dosecuredelete"
+      ]
+    },
+    {
+      "id": "CVE-2025-60876",
+      "severity": "medium",
+      "package": "busybox@1.37.0-r31",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "BusyBox wget thru 1.3.7 accepted raw CR (0x0D)/LF (0x0A) and other C0 control bytes in the HTTP request-target (path/query), allowing the request line to be split and attacker-controlled headers to be injected. To preserve the HTTP/1.1 request-line shape METHOD SP request-target SP HTTP/1.1, a raw space (0x20) in the request-target must also be rejected (clients should use %20).",
+      "cvss_score": 6.5,
+      "urls": [
+        "https://gist.github.com/subyumatest/41554af6a72aedaacaec026adc311092",
+        "https://lists.busybox.net/pipermail/busybox/attachments/20250823/ccdc96ef/attachment-0001.htm",
+        "https://lists.busybox.net/pipermail/busybox/attachments/20250828/e7f90492/attachment.htm",
+        "https://cert-portal.siemens.com/productcert/html/ssa-253495.html"
+      ]
+    },
+    {
+      "id": "CVE-2025-60876",
+      "severity": "medium",
+      "package": "busybox-binsh@1.37.0-r31",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "BusyBox wget thru 1.3.7 accepted raw CR (0x0D)/LF (0x0A) and other C0 control bytes in the HTTP request-target (path/query), allowing the request line to be split and attacker-controlled headers to be injected. To preserve the HTTP/1.1 request-line shape METHOD SP request-target SP HTTP/1.1, a raw space (0x20) in the request-target must also be rejected (clients should use %20).",
+      "cvss_score": 6.5,
+      "urls": [
+        "https://gist.github.com/subyumatest/41554af6a72aedaacaec026adc311092",
+        "https://lists.busybox.net/pipermail/busybox/attachments/20250823/ccdc96ef/attachment-0001.htm",
+        "https://lists.busybox.net/pipermail/busybox/attachments/20250828/e7f90492/attachment.htm",
+        "https://cert-portal.siemens.com/productcert/html/ssa-253495.html"
+      ]
+    },
+    {
+      "id": "CVE-2025-60876",
+      "severity": "medium",
+      "package": "ssl_client@1.37.0-r31",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "BusyBox wget thru 1.3.7 accepted raw CR (0x0D)/LF (0x0A) and other C0 control bytes in the HTTP request-target (path/query), allowing the request line to be split and attacker-controlled headers to be injected. To preserve the HTTP/1.1 request-line shape METHOD SP request-target SP HTTP/1.1, a raw space (0x20) in the request-target must also be rejected (clients should use %20).",
+      "cvss_score": 6.5,
+      "urls": [
+        "https://gist.github.com/subyumatest/41554af6a72aedaacaec026adc311092",
+        "https://lists.busybox.net/pipermail/busybox/attachments/20250823/ccdc96ef/attachment-0001.htm",
+        "https://lists.busybox.net/pipermail/busybox/attachments/20250828/e7f90492/attachment.htm",
+        "https://cert-portal.siemens.com/productcert/html/ssa-253495.html"
+      ]
+    },
+    {
+      "id": "CVE-2026-119378",
+      "severity": "medium",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 contains a use-after-free vulnerability in the R-Tree extension that allows attackers to make applications use freed heap memory by manipulating the %_node shadow table. Attackers can supply a database declaring %_node WITHOUT ROWID or with a RAISE(IGNORE) trigger so nodeWrite() hashes nodes as 0, crashing the process after node splits.",
+      "cvss_score": 6.8,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-rtree-rowid0",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/ext/rtree/rtree.c#L905",
+        "https://github.com/sqlite/sqlite/commit/d21bd37c7cfc1b85b17a6703555f0926b6236e04",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/6a9e1415659f9e75",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-use-after-free-in-r-tree-nodewrite"
+      ]
+    },
+    {
+      "id": "CVE-2026-84786",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: A DANE-enabled TLS client may crash by dereferencing a NULL\npointer when processing an unusual combination of certificate and TLSA\nrecords.\n\nImpact summary: The impact is limited to a client crash (potential Denial\nof Service).\n\nCWE: CWE-476: NULL Pointer Dereference\n\nDescription: A DANE-enabled TLS client that supports TLSA records with at\nleast one of the PKIX-TA(0) or PKIX-EE(1) usages alongside the DANE-TA(2)\nusage may crash by dereferencing a NULL pointer if the server claims a trusted\nCA's certificate to be its end-entity certificate and has an unusual mix of\nassociated TLSA records.\n\nDANE SMTP clients should not be affected since only the\nDANE-TA(2) and DANE-EE(3) TLSA record usages are specified applicable\nin SMTP.  For example, the Postfix MTA is not affected, while the Exim\nMTA does not at present use OpenSSL's DANE implementation.\n\nUse of DANE in validation of RFC7250 raw public keys (RPKs) is also\nunaffected, as these only use DANE-EE(3) TLSA records.\n\nOnly applications that support combining the DANE PKI with a traditional PKI\nare potentially affected.  A DANE-enabled browser or similar, that uses\nOpenSSL's DANE API could be affected.\n\nFIPS impact: no\nThe DANE API is outside the FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/1ad851363d5b8588b0d40edcc045fd633e93f0c2",
+        "https://github.com/openssl/openssl/commit/a7e57082ccb27330a42f5f116a4e125b13bdcfef",
+        "https://github.com/openssl/openssl/commit/fecc9ee387f3be48afdaced3aeef243dc1566aab",
+        "https://openssl-library.org/news/secadv/20261124.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-84786",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: A DANE-enabled TLS client may crash by dereferencing a NULL\npointer when processing an unusual combination of certificate and TLSA\nrecords.\n\nImpact summary: The impact is limited to a client crash (potential Denial\nof Service).\n\nCWE: CWE-476: NULL Pointer Dereference\n\nDescription: A DANE-enabled TLS client that supports TLSA records with at\nleast one of the PKIX-TA(0) or PKIX-EE(1) usages alongside the DANE-TA(2)\nusage may crash by dereferencing a NULL pointer if the server claims a trusted\nCA's certificate to be its end-entity certificate and has an unusual mix of\nassociated TLSA records.\n\nDANE SMTP clients should not be affected since only the\nDANE-TA(2) and DANE-EE(3) TLSA record usages are specified applicable\nin SMTP.  For example, the Postfix MTA is not affected, while the Exim\nMTA does not at present use OpenSSL's DANE implementation.\n\nUse of DANE in validation of RFC7250 raw public keys (RPKs) is also\nunaffected, as these only use DANE-EE(3) TLSA records.\n\nOnly applications that support combining the DANE PKI with a traditional PKI\nare potentially affected.  A DANE-enabled browser or similar, that uses\nOpenSSL's DANE API could be affected.\n\nFIPS impact: no\nThe DANE API is outside the FIPS module boundary.",
+      "cvss_score": 7.5,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/1ad851363d5b8588b0d40edcc045fd633e93f0c2",
+        "https://github.com/openssl/openssl/commit/a7e57082ccb27330a42f5f116a4e125b13bdcfef",
+        "https://github.com/openssl/openssl/commit/fecc9ee387f3be48afdaced3aeef243dc1566aab",
+        "https://openssl-library.org/news/secadv/20261124.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-119373",
+      "severity": "high",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 built with FTS5 contains a heap buffer overflow in fts5MergeRowidLists() that undersizes the output buffer when merging detail=none prefix doclists. Attackers who can populate a detail=none FTS5 table with negative rowids and run a prefix MATCH query can write past the allocation, corrupting heap memory and crashing the process.",
+      "cvss_score": 8.5,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-fts5-rowidmerge",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/ext/fts5/fts5_index.c#L6107",
+        "https://github.com/sqlite/sqlite/commit/e1c9934f9f11a499029abb020ea715a08970da80",
+        "https://sqlite.org/bugs/info/2026-08-04T08:49:27Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/a7f8c92f62",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-fts5-heap-buffer-overflow-via-fts5mergerowidlists"
+      ]
+    },
+    {
+      "id": "CVE-2026-119591",
+      "severity": "medium",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 contains a stack exhaustion vulnerability in countOfViewOptimization() that allows attackers to crash the host process via count(*) over a large multi-row VALUES clause. Attackers supplying SQL or a database file with a crafted view can trigger deeply nested TK_PLUS expressions whose recursive freeing in sqlite3ExprDeleteNN() exhausts the C stack, causing denial of service.",
+      "cvss_score": 6.8,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-values-union",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/src/select.c#L7199",
+        "https://github.com/sqlite/sqlite/commit/eff50a067c55f972909e7780e506e91382d08de2",
+        "https://sqlite.org/bugs/info/2026-10-04T05:34:47Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/ab621a3e11ee4acc",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-stack-exhaustion-via-countofviewoptimization-in-values-clause"
+      ]
+    },
+    {
+      "id": "CVE-2026-124249",
+      "severity": "medium",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.16.0a2",
+      "description": "http.cookiejar.CookieJar deleted a stored cookie when a response carried an\nalready expired Set-Cookie header for it, using the Domain and Path\nattributes from the header without consulting the cookie policy. A server\ncould therefore delete cookies belonging to other domains from a shared\ncookie jar, such as the one used by urllib's HTTPCookieProcessor. The fix\nconsults the cookie policy before an expired cookie may delete an existing\none, as required by RFC 6265 section 5.3.",
+      "cvss_score": 6.3,
+      "urls": [
+        "https://github.com/python/cpython/commit/4e9d037f1cfc8e29efcb1f67bc668e06ff2b6643",
+        "https://github.com/python/cpython/commit/8eb3d2c1c41ca7ce628554413981c1eb763a1494",
+        "https://github.com/python/cpython/commit/ac1d49f4fbb33941475c5aa3cb663ab39d64cb73",
+        "https://github.com/python/cpython/issues/161569",
+        "https://github.com/python/cpython/pull/161570",
+        "https://mail.python.org/archives/list/security-announce@python.org/thread/Y6IKNZ2VZUS2L6CLQICSFUEMCLT7OLTY/",
+        "http://www.openwall.com/lists/oss-security/2026/11/09/24"
+      ]
+    },
+    {
+      "id": "CVE-2026-88822",
+      "severity": "medium",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 6.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-88822",
+      "severity": "medium",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": "3.5.9-r1",
+      "description": null,
+      "cvss_score": 6.5,
+      "urls": []
+    },
+    {
+      "id": "CVE-2026-95690",
+      "severity": "medium",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: Receiving crafted out-of-sequence DTLS handshake fragments may\ncause OpenSSL to allocate a full message-length reassembly buffer for each\nbuffered message, so a small amount of wire data consumes a large amount of\nmemory.\n\nImpact summary: A remote attacker can send a few small crafted DTLS handshake\nfragments to make a DTLS server or client allocate well over a megabyte of\nmemory per connection, which may lead to memory exhaustion and Denial of\nService if many connections are made.\n\nCWE: CWE-770: Allocation of Resources Without Limits or Throttling\n\nDescription: DTLS handshake messages can arrive out of order and fragmented,\nso OpenSSL buffers fragments of up to ten out-of-sequence messages until\nreassembly is possible. When the first fragment of a new message arrives,\nOpenSSL allocates a buffer sized to the full message length declared in the\nfragment header, plus a reassembly bitmap, instead of storing only the bytes\nactually received. The declared length is capped by the maximum certificate\nlist size, 128KB by default, and that cap applies to every handshake message\ntype rather than only to Certificate messages.\n\nOnly DTLS endpoints reach this code. TLS, QUIC and applications that do not\nuse DTLS are unaffected. An attacker sends fragments that declare a large\nmessage length but carry almost no data, using up to ten distinct message\nsequence numbers.\n\nA single connection can then hold roughly 1.4MB of buffers from about 156\nbytes on the wire. Because the number of buffered messages is capped, memory\nexhaustion requires many connections or many peers, which is why the severity\nis Low.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 5.3,
+      "urls": [
+        "https://github.com/openssl/openssl/pull/33620",
+        "https://github.com/openssl/openssl/pull/33729"
+      ]
+    },
+    {
+      "id": "CVE-2026-95690",
+      "severity": "medium",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: Receiving crafted out-of-sequence DTLS handshake fragments may\ncause OpenSSL to allocate a full message-length reassembly buffer for each\nbuffered message, so a small amount of wire data consumes a large amount of\nmemory.\n\nImpact summary: A remote attacker can send a few small crafted DTLS handshake\nfragments to make a DTLS server or client allocate well over a megabyte of\nmemory per connection, which may lead to memory exhaustion and Denial of\nService if many connections are made.\n\nCWE: CWE-770: Allocation of Resources Without Limits or Throttling\n\nDescription: DTLS handshake messages can arrive out of order and fragmented,\nso OpenSSL buffers fragments of up to ten out-of-sequence messages until\nreassembly is possible. When the first fragment of a new message arrives,\nOpenSSL allocates a buffer sized to the full message length declared in the\nfragment header, plus a reassembly bitmap, instead of storing only the bytes\nactually received. The declared length is capped by the maximum certificate\nlist size, 128KB by default, and that cap applies to every handshake message\ntype rather than only to Certificate messages.\n\nOnly DTLS endpoints reach this code. TLS, QUIC and applications that do not\nuse DTLS are unaffected. An attacker sends fragments that declare a large\nmessage length but carry almost no data, using up to ten distinct message\nsequence numbers.\n\nA single connection can then hold roughly 1.4MB of buffers from about 156\nbytes on the wire. Because the number of buffered messages is capped, memory\nexhaustion requires many connections or many peers, which is why the severity\nis Low.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 5.3,
+      "urls": [
+        "https://github.com/openssl/openssl/pull/33620",
+        "https://github.com/openssl/openssl/pull/33729"
+      ]
+    },
+    {
+      "id": "CVE-2026-116566",
+      "severity": "medium",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.16.0",
+      "description": "socket.getaddrinfo() previously accepted null bytes within *host* and *port* parameters which can cause the values to be silently truncated.",
+      "cvss_score": 5.3,
+      "urls": [
+        "https://github.com/python/cpython/commit/131a3a66c5f400b588f9fd2732a5ed4e89623ee3",
+        "https://github.com/python/cpython/issues/160898",
+        "https://github.com/python/cpython/pull/160899",
+        "https://mail.python.org/archives/list/security-announce@python.org/thread/HCHE62VYTPYI6WOPJQDWUBR4CINBPSM7/",
+        "http://www.openwall.com/lists/oss-security/2026/10/29/4"
+      ]
+    },
+    {
+      "id": "CVE-2026-35190",
+      "severity": "medium",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: A server configured with the Suite B certificate flag through\nSSL_CTX_set_cert_flags() and with TLS 1.3 enabled may read past the end of a\nfixed group list when it processes a ClientHello whose supported_groups and\nkey_share contain no Suite B group.\n\nImpact summary: A remote client can send a ClientHello that makes the server\nread past the end of a static array. The values read are never returned to the\nclient, so no memory is disclosed; on builds with sanitizers or hardened\nallocators the read may crash the process, causing Denial of Service.\n\nCWE: CWE-125: Out-of-bounds Read\n\nDescription: When the Suite B certificate flag is set, OpenSSL restricts the\naccepted groups to P-256 and P-384 by substituting a fixed two-element list\nfor the configured group list. The tuple machinery used for key-share\nselection was not updated for this substitution: tls1_get_group_tuples() still\nreturns the configured tuples, which by default describe eight groups. The\nserver-side walk in tls_parse_ctos_key_share() then advances through the\ntwo-element list using those tuple counts without checking the cumulative\noffset against the number of groups present.\n\nOnly applications that call SSL_CTX_set_cert_flags() with\nSSL_CERT_FLAG_SUITEB_128_LOS and leave TLS 1.3 enabled are affected. The\nopenssl s_server -suiteB_128 option sets an X.509 verification parameter\ninstead, so the stock command line server is not vulnerable. Default\nconfigurations do not reach this code.\n\nA client that offers only groups outside the Suite B set, such as X25519,\nforces every tuple to be walked and the read to run past the array. The bytes\nread are compared against client group IDs and never sent back, so no memory\nis disclosed. On builds with address sanitizers or hardened allocators the\nread can abort the process; in ordinary release builds it reads a few bytes of\nadjacent constant data.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 5.3,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/9491b0d9cc7950af1f3dc89499bd5433b9cd4f43",
+        "https://github.com/openssl/openssl/commit/9a812981b927c5714b7c2e5d138618105cea2152",
+        "https://github.com/openssl/openssl/commit/ade64619df04056b3e5fd1c1befe9425a7c80eb6",
+        "https://openssl-library.org/news/secadv/20261117.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-35190",
+      "severity": "medium",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: A server configured with the Suite B certificate flag through\nSSL_CTX_set_cert_flags() and with TLS 1.3 enabled may read past the end of a\nfixed group list when it processes a ClientHello whose supported_groups and\nkey_share contain no Suite B group.\n\nImpact summary: A remote client can send a ClientHello that makes the server\nread past the end of a static array. The values read are never returned to the\nclient, so no memory is disclosed; on builds with sanitizers or hardened\nallocators the read may crash the process, causing Denial of Service.\n\nCWE: CWE-125: Out-of-bounds Read\n\nDescription: When the Suite B certificate flag is set, OpenSSL restricts the\naccepted groups to P-256 and P-384 by substituting a fixed two-element list\nfor the configured group list. The tuple machinery used for key-share\nselection was not updated for this substitution: tls1_get_group_tuples() still\nreturns the configured tuples, which by default describe eight groups. The\nserver-side walk in tls_parse_ctos_key_share() then advances through the\ntwo-element list using those tuple counts without checking the cumulative\noffset against the number of groups present.\n\nOnly applications that call SSL_CTX_set_cert_flags() with\nSSL_CERT_FLAG_SUITEB_128_LOS and leave TLS 1.3 enabled are affected. The\nopenssl s_server -suiteB_128 option sets an X.509 verification parameter\ninstead, so the stock command line server is not vulnerable. Default\nconfigurations do not reach this code.\n\nA client that offers only groups outside the Suite B set, such as X25519,\nforces every tuple to be walked and the read to run past the array. The bytes\nread are compared against client group IDs and never sent back, so no memory\nis disclosed. On builds with address sanitizers or hardened allocators the\nread can abort the process; in ordinary release builds it reads a few bytes of\nadjacent constant data.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 5.3,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/9491b0d9cc7950af1f3dc89499bd5433b9cd4f43",
+        "https://github.com/openssl/openssl/commit/9a812981b927c5714b7c2e5d138618105cea2152",
+        "https://github.com/openssl/openssl/commit/ade64619df04056b3e5fd1c1befe9425a7c80eb6",
+        "https://openssl-library.org/news/secadv/20261117.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-107493",
+      "severity": "high",
+      "package": "libcrypto3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: When an application passes a stack to\nPEM_X509_INFO_read_bio_ex() to add entries to, and reading fails,\nOpenSSL frees every entry in the stack, both the old ones and any new\nones, but leaves them in the stack.\n\nImpact summary: An application that passes an existing stack to\nPEM_X509_INFO_read_bio_ex() and keeps using it after a failed read may\nuse memory that was already freed. This can cause a crash or, in\nprinciple, memory corruption. Malformed PEM data can make the read fail,\nbut only applications that pass an existing stack are affected, and\nOpenSSL itself does not do this.\n\nCWE: CWE-416: Use After Free\n\nDescription: PEM_X509_INFO_read_bio_ex() reads certificates, CRLs and\nprivate keys from PEM data and adds them to a stack of X509_INFO\nstructures. If the application passes a stack that is not NULL, the\nfunction adds the new entries to it and must leave the entries that are\nalready there unchanged.\n\nIf reading fails, the function frees every entry in the stack. This\nincludes the entries that were there before the call, and the entries\nadded by the call. It does not remove these entries from the stack, so\nthe stack keeps pointers to freed memory. The failure can happen at any\npoint, even before any entry was added. A PEM item with invalid content\nis enough.  This also happens if the stack was empty: entries added\nbefore the failure are freed but stay in the stack.\n\nAn application that then reads or frees the stack will use memory that\nwas already freed. This can crash the application or, in principle,\ncorrupt memory.\n\nOnly applications that pass a stack that is not NULL are affected.\nOpenSSL itself never does this. Its own callers, including the code that\nTLS uses to load CA certificates, always pass NULL. When the stack is\nNULL, the function frees only the entries that it created itself, which\nis safe. We expect that very few applications pass an existing stack. An\nattacker can make the read fail with malformed PEM data, but cannot make\nan application pass an existing stack.\n\nThe same problem affects PEM_X509_INFO_read_bio(), PEM_X509_INFO_read()\nand PEM_X509_INFO_read_ex(), which use the same code. OpenSSL 1.1.1 and\n1.0.2 have only the first two of these functions.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 7.7,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/0486dfadfec558e1808f59d35a8d79e541c4e7d7",
+        "https://github.com/openssl/openssl/commit/c57a5ccf0c060755b5494a6870922b7c6cdd7dd8",
+        "https://github.com/openssl/openssl/commit/c8f6d04f8e6d40b1bf83334e4a2ec9daf5943a3d",
+        "https://openssl-library.org/news/secadv/20261117.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-107493",
+      "severity": "high",
+      "package": "libssl3@3.5.9-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "Issue summary: When an application passes a stack to\nPEM_X509_INFO_read_bio_ex() to add entries to, and reading fails,\nOpenSSL frees every entry in the stack, both the old ones and any new\nones, but leaves them in the stack.\n\nImpact summary: An application that passes an existing stack to\nPEM_X509_INFO_read_bio_ex() and keeps using it after a failed read may\nuse memory that was already freed. This can cause a crash or, in\nprinciple, memory corruption. Malformed PEM data can make the read fail,\nbut only applications that pass an existing stack are affected, and\nOpenSSL itself does not do this.\n\nCWE: CWE-416: Use After Free\n\nDescription: PEM_X509_INFO_read_bio_ex() reads certificates, CRLs and\nprivate keys from PEM data and adds them to a stack of X509_INFO\nstructures. If the application passes a stack that is not NULL, the\nfunction adds the new entries to it and must leave the entries that are\nalready there unchanged.\n\nIf reading fails, the function frees every entry in the stack. This\nincludes the entries that were there before the call, and the entries\nadded by the call. It does not remove these entries from the stack, so\nthe stack keeps pointers to freed memory. The failure can happen at any\npoint, even before any entry was added. A PEM item with invalid content\nis enough.  This also happens if the stack was empty: entries added\nbefore the failure are freed but stay in the stack.\n\nAn application that then reads or frees the stack will use memory that\nwas already freed. This can crash the application or, in principle,\ncorrupt memory.\n\nOnly applications that pass a stack that is not NULL are affected.\nOpenSSL itself never does this. Its own callers, including the code that\nTLS uses to load CA certificates, always pass NULL. When the stack is\nNULL, the function frees only the entries that it created itself, which\nis safe. We expect that very few applications pass an existing stack. An\nattacker can make the read fail with malformed PEM data, but cannot make\nan application pass an existing stack.\n\nThe same problem affects PEM_X509_INFO_read_bio(), PEM_X509_INFO_read()\nand PEM_X509_INFO_read_ex(), which use the same code. OpenSSL 1.1.1 and\n1.0.2 have only the first two of these functions.\n\nFIPS impact: no\nThe affected code is outside the FIPS module boundary.",
+      "cvss_score": 7.7,
+      "urls": [
+        "https://github.com/openssl/openssl/commit/0486dfadfec558e1808f59d35a8d79e541c4e7d7",
+        "https://github.com/openssl/openssl/commit/c57a5ccf0c060755b5494a6870922b7c6cdd7dd8",
+        "https://github.com/openssl/openssl/commit/c8f6d04f8e6d40b1bf83334e4a2ec9daf5943a3d",
+        "https://openssl-library.org/news/secadv/20261117.txt"
+      ]
+    },
+    {
+      "id": "CVE-2026-115559",
+      "severity": "medium",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.16.0",
+      "description": "IMAP4.starttls() wraps the socket in TLS but leaves self._readbuf, imaplib's own read-ahead buffer, untouched. Any plaintext bytes that arrived in the same recv() as the tagged OK to STARTTLS are returned by readline() after the handshake, so the client treats them as the first responses on the protected channel. A network attacker who cannot break TLS can append forged lines after the server's OK, let the handshake complete with the real server and a valid certificate, and have the client accept the forged CAPABILITY and the forged tagged completion of the next command. This is the STARTTLS command/response injection class of CVE-2011-0411.",
+      "cvss_score": 6.3,
+      "urls": [
+        "https://github.com/python/cpython/issues/160369",
+        "https://github.com/python/cpython/pull/160370",
+        "https://mail.python.org/archives/list/security-announce@python.org/thread/LVAGFOFG26QVXEM6VXXPRMMOZBHM4CVB/"
+      ]
+    },
+    {
+      "id": "CVE-2026-119371",
+      "severity": "medium",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 contains a stack exhaustion vulnerability that allows attackers to bypass the SQLITE_LIMIT_EXPR_DEPTH nesting limit because common table expressions are not counted against it. Attackers can supply a WITH clause chaining tens of thousands of CTEs, via plain SQL or a view in an untrusted database file, causing unbounded selectExpander() recursion that crashes the process.",
+      "cvss_score": 6.8,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-cte-nest",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/src/select.c#L5754",
+        "https://github.com/sqlite/sqlite/commit/e6ff280c839fdfc7418fd5add12e8f32702a17fb",
+        "https://sqlite.org/bugs/info/2026-10-04T04:58:58Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/f54730871303e655",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-stack-exhaustion-via-cte-chain-in-selectexpander"
+      ]
+    },
+    {
+      "id": "CVE-2026-119372",
+      "severity": "medium",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 built with FTS3/FTS4 and SQLITE_ENABLE_FTS3_PARENTHESIS contains a use-after-free vulnerability in fts3BestSnippet() caused by dangling cached position-list pointers. Attackers can run a full-text MATCH query combining OR and NEAR operators with snippet() to read freed heap memory and crash the process.",
+      "cvss_score": 6.8,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-fts3-snippet",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/ext/fts3/fts3_snippet.c#L561",
+        "https://github.com/sqlite/sqlite/commit/a87bd2471a9c0606e78d3c3678bcd9cecaa0e731",
+        "https://sqlite.org/bugs/info/2026-08-17T09:18:24Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/e4635c4153",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-use-after-free-in-fts3-fts3bestsnippet-via-snippet"
+      ]
+    },
+    {
+      "id": "CVE-2026-103995",
+      "severity": "low",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.16.0",
+      "description": "Response body and chunk parsing would handle non-hex or negative integers incorrectly which could result in misinterpreting HTTP response contents.",
+      "cvss_score": 2,
+      "urls": [
+        "https://github.com/python/cpython/commit/2eb2af805c156ca52b316bb4ced5e0ab3971d0ae",
+        "https://github.com/python/cpython/commit/9f52b443c002cccfb54bda0706a9276b6b4a109d",
+        "https://github.com/python/cpython/issues/150751",
+        "https://github.com/python/cpython/pull/150752"
+      ]
+    },
+    {
+      "id": "CVE-2026-115791",
+      "severity": "medium",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.16.0",
+      "description": "When tarfile or zipfile command line interface (CLI) is used to\n\ndecompress an archive, a Python script shadowing the stdlib can be\n\ncreated. Then if an error occurs during decompressing the next file,\n\nthe newly created Python script is executed. This is especially true\n\nif the created Python is called traceback.py. The problem is that\n\nPython adds the current directory to sys.path when python -m MODULE is\n\nrun, and the archive is also decompressed in the current directory.\n\n\n\nThe fix removes sys.path[0] in gzip, tarfile and zipfile command line\n\ninterface to prevent shadowing standard library modules from extracted\n\nfiles.",
+      "cvss_score": 5.3,
+      "urls": [
+        "https://github.com/python/cpython/issues/161705",
+        "https://github.com/python/cpython/pull/161706",
+        "https://mail.python.org/archives/list/security-announce@python.org/thread/ZKKA4Q7B35JEHSDIJNZ6TYKRDQJUHDAG/",
+        "http://www.openwall.com/lists/oss-security/2026/11/10/30"
+      ]
+    },
+    {
+      "id": "CVE-2026-16052",
+      "severity": "low",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.16.0",
+      "description": "The http.cookies.Morsel class allows separator semicolons in attribute\nvalues\nand includes them verbatim in all output formats. An attacker who can\ncontrol\nthese values could use this to relax the cookie's Domain or SameSite\nrestrictions.",
+      "cvss_score": 2.3,
+      "urls": [
+        "https://github.com/python/cpython/issues/161707",
+        "https://github.com/python/cpython/pull/161711",
+        "https://mail.python.org/archives/list/security-announce@python.org/thread/IZL4QUFV7PKGT2JYSU2DCBMLTWYJDGKZ/"
+      ]
+    },
+    {
+      "id": "CVE-2026-119377",
+      "severity": "low",
+      "package": "sqlite-libs@3.53.4-r0",
+      "package_type": "apk",
+      "fixed_in": null,
+      "description": "SQLite before 3.54.0 contains an authorization bypass vulnerability in lookupName() that invokes the authorizer only for the first joined table's USING column. Attackers able to submit SQL can query a shared USING column in a RIGHT or FULL JOIN to read columns denied via sqlite3_set_authorizer() SQLITE_READ restrictions.",
+      "cvss_score": 3.3,
+      "urls": [
+        "https://abraxaslabs.tech/research/sqlite-fj-using-auth",
+        "https://github.com/sqlite/sqlite",
+        "https://github.com/sqlite/sqlite/blob/version-3.53.4/src/resolve.c#L775",
+        "https://github.com/sqlite/sqlite/commit/5694c3bb2a6a40770ecd2f65910eea756734dfd8",
+        "https://github.com/sqlite/sqlite/commit/7ff247c5b9ead3ad8a69c26d3fd264878e127237",
+        "https://sqlite.org/bugs/info/2026-07-05T08:15:45Z",
+        "https://sqlite.org/releaselog/3_54_0.html",
+        "https://sqlite.org/src/info/2cb22877683680c1",
+        "https://sqlite.org/src/info/bbd69ce274620008",
+        "https://www.vulncheck.com/advisories/sqlite-before-3.54.0-authorizer-bypass-via-right-or-full-join-using"
+      ]
+    },
+    {
+      "id": "CVE-2026-19552",
+      "severity": "negligible",
+      "package": "python@3.13.18",
+      "package_type": "binary",
+      "fixed_in": "3.16.0a2",
+      "description": "When ca_certs parameter was supplied to ssl.get_server_certificate() function, the identity of the certificate is not checked.",
+      "cvss_score": null,
+      "urls": [
+        "https://github.com/python/cpython/commit/8dde46eaa6baf5f027a7234845b20d50b509624e",
+        "https://github.com/python/cpython/issues/161503",
+        "https://github.com/python/cpython/pull/161507",
+        "https://mail.python.org/archives/list/security-announce@python.org/thread/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/",
+        "http://www.openwall.com/lists/oss-security/2026/11/09/25"
+      ]
+    }
+  ],
+  "scan_metadata": {
+    "source": {
+      "type": "image",
+      "target": {
+        "userInput": "python",
+        "imageID": "8f3aef2d7b245ab8",
+        "manifestDigest": "3.13-alpine",
+        "mediaType": "",
+        "tags": [],
+        "imageSize": 0,
+        "layers": null,
+        "manifest": null,
+        "config": null,
+        "repoDigests": [],
+        "architecture": "",
+        "os": ""
+      }
+    },
+    "descriptor": {
+      "name": "grype",
+      "version": "0.119.0",
+      "configuration": {
+        "output": [
+          "json"
+        ],
+        "file": "",
+        "pretty": false,
+        "distro": "",
+        "add-cpes-if-none": false,
+        "output-template-file": "",
+        "check-for-app-update": false,
+        "only-fixed": false,
+        "only-notfixed": false,
+        "ignore-wontfix": "",
+        "platform": "",
+        "search": {
+          "scope": "squashed",
+          "unindexed-archives": false,
+          "indexed-archives": true
+        },
+        "ignore": [
+          {
+            "vulnerability": "",
+            "include-aliases": false,
+            "reason": "",
+            "namespace": "",
+            "fix-state": "",
+            "package": {
+              "name": "kernel-headers",
+              "version": "",
+              "language": "",
+              "type": "rpm",
+              "location": "",
+              "upstream-name": "kernel"
+            },
+            "vex-status": "",
+            "vex-justification": "",
+            "match-type": "exact-indirect-match"
+          },
+          {
+            "vulnerability": "",
+            "include-aliases": false,
+            "reason": "",
+            "namespace": "",
+            "fix-state": "",
+            "package": {
+              "name": "linux(-.*)?-headers-.*",
+              "version": "",
+              "language": "",
+              "type": "deb",
+              "location": "",
+              "upstream-name": "linux.*"
+            },
+            "vex-status": "",
+            "vex-justification": "",
+            "match-type": "exact-indirect-match"
+          },
+          {
+            "vulnerability": "",
+            "include-aliases": false,
+            "reason": "",
+            "namespace": "",
+            "fix-state": "",
+            "package": {
+              "name": "linux-libc-dev",
+              "version": "",
+              "language": "",
+              "type": "deb",
+              "location": "",
+              "upstream-name": "linux"
+            },
+            "vex-status": "",
+            "vex-justification": "",
+            "match-type": "exact-indirect-match"
+          },
+          {
+            "vulnerability": "",
+            "include-aliases": false,
+            "reason": "",
+            "namespace": "",
+            "fix-state": "",
+            "package": {
+              "name": "linux-kbuild-.*",
+              "version": "",
+              "language": "",
+              "type": "deb",
+              "location": "",
+              "upstream-name": "linux.*"
+            },
+            "vex-status": "",
+            "vex-justification": "",
+            "match-type": "exact-indirect-match"
+          }
+        ],
+        "exclude": [],
+        "externalSources": {
+          "enable": false,
+          "maven": {
+            "searchUpstreamBySha1": true,
+            "baseUrl": "https://search.maven.org/solrsearch/select",
+            "rateLimit": 300000000
+          }
+        },
+        "match": {
+          "java": {
+            "using-cpes": false
+          },
+          "jvm": {
+            "using-cpes": true
+          },
+          "dotnet": {
+            "using-cpes": false
+          },
+          "golang": {
+            "using-cpes": false,
+            "always-use-cpe-for-stdlib": false,
+            "allow-main-module-pseudo-version-comparison": false
+          },
+          "javascript": {
+            "using-cpes": false
+          },
+          "python": {
+            "using-cpes": false
+          },
+          "ruby": {
+            "using-cpes": false
+          },
+          "rust": {
+            "using-cpes": false
+          },
+          "hex": {
+            "using-cpes": false
+          },
+          "stock": {
+            "using-cpes": true
+          },
+          "dpkg": {
+            "using-cpes": false,
+            "missing-epoch-strategy": "zero",
+            "use-cpes-for-eol": false
+          },
+          "rpm": {
+            "using-cpes": false,
+            "missing-epoch-strategy": "auto",
+            "use-cpes-for-eol": false
+          }
+        },
+        "fail-on-severity": "",
+        "registry": {
+          "insecure-skip-tls-verify": false,
+          "insecure-use-http": false,
+          "ca-cert": ""
+        },
+        "show-suppressed": false,
+        "include-matcher-suppressions": false,
+        "by-cve": false,
+        "SortBy": {
+          "sort-by": "risk"
+        },
+        "name": "",
+        "default-image-pull-source": "",
+        "from": null,
+        "vex-documents": [],
+        "vex-add": [],
+        "match-upstream-kernel-headers": false,
+        "fix-channel": {
+          "redhat-eus": {
+            "apply": "auto",
+            "versions": ">= 8.0"
+          },
+          "ubuntu-esm": {
+            "apply": "auto",
+            "versions": ""
+          }
+        },
+        "timestamp": true,
+        "alerts": {
+          "enable-eol-distro-warnings": true
+        },
+        "db": {
+          "cache-dir": "~/Library/Caches/grype/db",
+          "update-url": "https://grype.anchore.io/databases",
+          "ca-cert": "",
+          "auto-update": false,
+          "validate-by-hash-on-start": true,
+          "validate-age": false,
+          "max-allowed-built-age": 432000000000000,
+          "require-update-check": false,
+          "update-available-timeout": 30000000000,
+          "update-download-timeout": 300000000000,
+          "max-update-check-frequency": 7200000000000
+        },
+        "exp": {},
+        "dev": {
+          "db": {
+            "debug": false
+          }
+        }
+      },
+      "db": {
+        "status": {
+          "schemaVersion": "v6.1.10",
+          "from": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-11-24T00:23:39Z_1795587741.tar.zst?checksum=sha256%3A8a5df903f7a5362233738dbf4f4b1066e6b121e4da881e596f2fc7ec81fdd3aa",
+          "built": "2026-11-25T06:22:21Z",
+          "path": "~/Library/Caches/grype/db/6/vulnerability.db",
+          "valid": true
+        },
+        "providers": {
+          "alma": {
+            "captured": "2026-11-25T00:22:10Z",
+            "input": "xxh64:bc27c039373f5c0b"
+          },
+          "alpine": {
+            "captured": "2026-11-25T00:22:07Z",
+            "input": "xxh64:a5cda4d5a16ff407"
+          },
+          "amazon": {
+            "captured": "2026-11-25T00:22:07Z",
+            "input": "xxh64:4dc3d9ed3a743bac"
+          },
+          "arch": {
+            "captured": "2026-11-25T00:22:07Z",
+            "input": "xxh64:a817c5293e506b09"
+          },
+          "bitnami": {
+            "captured": "2026-11-25T00:22:10Z",
+            "input": "xxh64:96dc03ff16e82ec3"
+          },
+          "chainguard": {
+            "captured": "2026-11-25T00:22:17Z",
+            "input": "xxh64:ebc5a498039ec9a3"
+          },
+          "chainguard-libraries": {
+            "captured": "2026-11-25T00:22:41Z",
+            "input": "xxh64:1f249689d6ed753e"
+          },
+          "debian": {
+            "captured": "2026-11-25T00:22:21Z",
+            "input": "xxh64:40e488690c2e318b"
+          },
+          "dhi": {
+            "captured": "2026-11-25T00:22:22Z",
+            "input": "xxh64:02d4d40937a0bdde"
+          },
+          "echo": {
+            "captured": "2026-11-25T00:22:17Z",
+            "input": "xxh64:8f43a18147ae675a"
+          },
+          "eol": {
+            "captured": "2026-11-25T00:22:23Z",
+            "input": "xxh64:e990e8759ea59e60"
+          },
+          "epss": {
+            "captured": "2026-11-25T00:22:00Z",
+            "input": "xxh64:e3e15daee3488f04"
+          },
+          "fedora": {
+            "captured": "2026-11-25T00:22:10Z",
+            "input": "xxh64:39b5aa0e11d5ff7f"
+          },
+          "github": {
+            "captured": "2026-11-25T00:22:26Z",
+            "input": "xxh64:e493f5b16d310f3f"
+          },
+          "govulndb": {
+            "captured": "2026-11-25T00:22:18Z",
+            "input": "xxh64:3162ae4844707801"
+          },
+          "hummingbird": {
+            "captured": "2026-11-24T00:23:39Z",
+            "input": "xxh64:7eb7c7de72eb2c07"
+          },
+          "kev": {
+            "captured": "2026-11-25T00:22:13Z",
+            "input": "xxh64:aaa715a877858a20"
+          },
+          "mariner": {
+            "captured": "2026-11-25T00:22:07Z",
+            "input": "xxh64:68441fd4e0e1b3bc"
+          },
+          "minimos": {
+            "captured": "2026-11-25T00:22:12Z",
+            "input": "xxh64:a6199bb92aaabcaf"
+          },
+          "nvd": {
+            "captured": "2026-11-25T00:22:48Z",
+            "input": "xxh64:c2ef807cafb0717d"
+          },
+          "oracle": {
+            "captured": "2026-11-25T00:22:17Z",
+            "input": "xxh64:9521ac890fcec187"
+          },
+          "photon": {
+            "captured": "2026-11-25T00:22:10Z",
+            "input": "xxh64:03540e0de9af51a2"
+          },
+          "rhel": {
+            "captured": "2026-11-25T00:23:31Z",
+            "input": "xxh64:28272fc20d0b3b27"
+          },
+          "secureos": {
+            "captured": "2026-11-25T00:22:09Z",
+            "input": "xxh64:dd1295290dbc2bfd"
+          },
+          "sles": {
+            "captured": "2026-11-25T00:23:57Z",
+            "input": "xxh64:02630f51b3b9a8ff"
+          },
+          "ubuntu": {
+            "captured": "2026-11-25T00:22:40Z",
+            "input": "xxh64:e0480505d7cb27e5"
+          },
+          "wolfi": {
+            "captured": "2026-11-25T00:22:07Z",
+            "input": "xxh64:a82702f529d9e027"
+          }
+        }
+      },
+      "timestamp": "2026-12-06T12:35:48.355795-08:00"
+    },
+    "grype_version": "0.119.0",
+    "grype_db": null
+  }
+}
