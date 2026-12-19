@@ -2,11 +2,11 @@
 
 ## Request
 
-The sponsor (Paul Lambert) asked an agent (Claude Code), on 2026-12-18, for a tool that
+The sponsor (@nymble) asked an agent (Claude Code), on 2026-12-18, for a tool that
 measures the packages and code in a distribution release (size, categories, risk,
 provenance, review), reads the system and its SBOMs, builds a repo-resident knowledge
-graph, and gives per-release dashboard data with a summary at the top. He asked to look
-at m-of-n and tradar for trust schema practice, then at tmodel. He chose "tradar
+graph, and gives per-release dashboard data with a summary at the top. The sponsor asked to look
+at m-of-n and tradar for trust schema practice, then at tmodel, chose "tradar
 measures, tmodel models" on 2026-12-18 and asked for the plans to be written into the
 repositories.
 
